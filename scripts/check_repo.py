@@ -431,9 +431,37 @@ def check_architecture(errors: list[str]) -> None:
                 f"{package_name} package violates dependency direction: {sorted(found)}"
             )
 
+    package_source_rules = {
+        "packages/domain/src": (
+            "electron",
+            "window.",
+            "document.",
+            "fetch(",
+            "node:",
+            "@touranki/protocol",
+        ),
+        "packages/protocol/src": (
+            "electron",
+            "window.",
+            "document.",
+            "fetch(",
+            "node:",
+            "@touranki/domain",
+        ),
+    }
+    for relative_root, forbidden_tokens in package_source_rules.items():
+        for path in sorted((ROOT / relative_root).rglob("*.ts")):
+            if path.name.endswith(".test.ts"):
+                continue
+            text = path.read_text(encoding="utf-8")
+            relative = path.relative_to(ROOT)
+            for token in forbidden_tokens:
+                if token in text:
+                    errors.append(
+                        f"{relative} contains forbidden architecture token {token!r}"
+                    )
+
     source_rules = {
-        "packages/domain/src/index.ts": ("electron", "window.", "document.", "fetch(", "node:http"),
-        "packages/protocol/src/index.ts": ("electron", "window.", "document.", "fetch("),
         "apps/web/src/App.tsx": ('from "electron"', 'from "@touranki/domain"'),
         "apps/server/src/index.ts": ("apps/web", "apps/desktop", 'from "electron"'),
     }
