@@ -1,0 +1,167 @@
+location_system:
+
+  location_count: 6
+
+  slots:
+    - slot_A1
+    - slot_A2
+    - slot_B1
+    - slot_B2
+    - slot_C1
+    - slot_C2
+
+  ranges:
+    range_A:
+      - slot_A1
+      - slot_A2
+
+    range_B:
+      - slot_B1
+      - slot_B2
+
+    range_C:
+      - slot_C1
+      - slot_C2
+
+  randomized_each_game: true
+
+locations:
+
+  - id: hakurei_shrine
+    name_ja: "博麗神社"
+    name_zh: "博丽神社"
+
+    number_candidates:
+      - 6
+
+    action:
+      type: draw
+      deck: hakurei
+      mandatory: false
+
+    provenance:
+      existence: original_confirmed
+      action: original_confirmed
+      number: original_secondary
+
+    evidence:
+      - AYUYA_2012_ANNOUNCEMENT
+      - PTT_2012_DISCUSSION
+
+  - id: moriya_shrine
+    name_ja: "守矢神社"
+    name_zh: "守矢神社"
+
+    number: unknown
+
+    action:
+      type: draw
+      deck: moriya
+      mandatory: false
+
+    provenance:
+      existence: original_secondary
+      action: original_secondary
+
+    evidence:
+      - BAHA_2012_PLAY_REPORT
+
+  - id: myourenji
+    name_ja: "命蓮寺"
+    name_zh: "命莲寺"
+
+    number: unknown
+
+    action:
+      type: draw_information
+      deck: myourenji
+
+    provenance:
+      existence: original_confirmed
+      action: original_confirmed
+
+    evidence:
+      - AYUYA_2012_ANNOUNCEMENT
+
+  # ------------------------------------------------
+  # Remaining 3 locations
+  #
+  # 目前暂时以功能槽表示。
+  # 不应在没有新证据时声称其原名。
+  # ------------------------------------------------
+
+  - id: flexible_draw_location
+    original_name: unknown
+
+    action:
+      type: choose_deck_and_draw
+
+      allowed_decks:
+        - hakurei
+        - moriya
+        - myourenji
+
+    provenance:
+      action: shadow_hunters_reconstruction
+
+    shadow_hunters_analogue:
+      name: "Underworld Gate"
+
+  - id: damage_heal_location
+    original_name: unknown
+
+    action:
+      type: choose_one
+
+      options:
+
+        damage:
+          target: any_player
+          amount: 2
+
+        heal:
+          target: any_player
+          amount: 1
+
+    provenance:
+      action: shadow_hunters_reconstruction
+
+    shadow_hunters_analogue:
+      name: "Weird Woods"
+
+  - id: equipment_steal_location
+    original_name: unknown
+
+    action:
+      type: steal_equipment
+      target: another_player
+      amount: 1
+
+    provenance:
+      action: shadow_hunters_reconstruction
+
+    shadow_hunters_analogue:
+      name: "Erstwhile Altar"
+
+# --------------------------------------------------
+# Research hypotheses
+# NEVER expose these as original facts.
+# --------------------------------------------------
+
+historical_hypotheses:
+
+  candidate_original_names:
+    flexible_draw_location:
+      candidate: "人間の里"
+      confidence: low
+      status: needs_photo_verification
+
+    damage_heal_location:
+      candidate: "永遠亭"
+      confidence: low
+      status: needs_photo_verification
+
+    equipment_steal_location:
+      candidate: "魔法の森"
+      confidence: low
+      status: needs_photo_verification

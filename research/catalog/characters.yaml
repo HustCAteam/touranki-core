@@ -1,0 +1,227 @@
+character_count_original: 22
+
+characters:
+
+  # ==================================================
+  # CONFIRMED / PARTIALLY CONFIRMED
+  # ==================================================
+
+  - id: reimu_hakurei
+
+    name_ja: "博麗霊夢"
+    name_zh: "博丽灵梦"
+
+    faction: protagonist
+
+    hp: 11
+
+    victory:
+      type: faction
+      condition: all_boss_dead
+
+    ability:
+      status: unknown
+      text: null
+
+    provenance:
+      existence: original_confirmed
+      faction: original_confirmed
+      hp: original_secondary
+      victory: original_secondary
+      ability: unknown
+
+    evidence:
+      - AYUYA_2012_ANNOUNCEMENT
+      - PTT_2012_DISCUSSION
+
+
+  - id: youmu_konpaku
+
+    name_ja: "魂魄妖夢"
+    name_zh: "魂魄妖梦"
+
+    faction: unknown
+
+    hp: 13
+
+    reveal_restriction:
+      partial_evidence: >
+        同期玩家文章的搜索索引显示，
+        其公开/一般能力与当前累计伤害为4、5等特定数值有关。
+        完整条件尚未恢复。
+      exact_rule: unknown
+
+    ability:
+      status: unknown
+
+    provenance:
+      existence: original_secondary
+      hp: original_secondary
+      faction: unknown
+      reveal_restriction: original_secondary
+
+    evidence:
+      - BAHA_2012_PLAY_REPORT
+
+
+  # ==================================================
+  # CANDIDATE ROSTER
+  #
+  # 以下姓名来自此前对同期玩家介绍的整理线索。
+  # 当前未逐项得到足够强的独立验证。
+  #
+  # Agent MUST NOT invent HP or abilities.
+  # ==================================================
+
+  - id: marisa_kirisame
+    name_ja: "霧雨魔理沙"
+    name_zh: "雾雨魔理沙"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: sakuya_izayoi
+    name_ja: "十六夜咲夜"
+    name_zh: "十六夜咲夜"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: sanae_kochiya
+    name_ja: "東風谷早苗"
+    name_zh: "东风谷早苗"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: remilia_scarlet
+    name_ja: "レミリア・スカーレット"
+    name_zh: "蕾米莉亚·斯卡蕾特"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: yuyuko_saigyouji
+    name_ja: "西行寺幽々子"
+    name_zh: "西行寺幽幽子"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: yukari_yakumo
+    name_ja: "八雲紫"
+    name_zh: "八云紫"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: utsuho_reiuji
+    name_ja: "霊烏路空"
+    name_zh: "灵乌路空"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: nue_houjuu
+    name_ja: "封獣ぬえ"
+    name_zh: "封兽鵺"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: komachi_onozuka
+    name_ja: "小野塚小町"
+    name_zh: "小野塚小町"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: kaguya_houraisan
+    name_ja: "蓬莱山輝夜"
+    name_zh: "蓬莱山辉夜"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: eirin_yagokoro
+    name_ja: "八意永琳"
+    name_zh: "八意永琳"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: parsee_mizuhashi
+    name_ja: "水橋パルスィ"
+    name_zh: "水桥帕露西"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: kanako_yasaka
+    name_ja: "八坂神奈子"
+    name_zh: "八坂神奈子"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+  - id: cirno
+    name_ja: "チルノ"
+    name_zh: "琪露诺"
+    faction: unknown
+    hp: unknown
+    ability: unknown
+    provenance:
+      existence: needs_verification
+
+unknown_character_slots:
+
+  total_original: 22
+
+  currently_named_candidates: 16
+
+  unnamed_slots:
+    - unknown_17
+    - unknown_18
+    - unknown_19
+    - unknown_20
+    - unknown_21
+    - unknown_22
+
+agent_rules:
+
+  - "禁止自行给 unknown HP 填值。"
+
+  - "禁止依据东方原作角色强弱推测 HP。"
+
+  - "禁止因为某角色看起来像 Shadow Hunters 某角色，就直接复制能力。"
+
+  - >
+    如果需要 MVP，
+    请创建单独的 characters_reconstruction.yaml，
+    不要修改本文件中的 original research 数据。

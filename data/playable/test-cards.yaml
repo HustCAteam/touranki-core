@@ -1,0 +1,77 @@
+schema_version: 1
+schema: "../../schemas/playable.schema.yaml"
+layer: playable
+dataset_id: playable.test_cards.v1
+entries:
+  - id: playable.card.hakurei.heal_self_1
+    subject: card.test.hakurei.heal_self_1
+    field: definition
+    value: {deck: hakurei, type: instant, effect: {heal: {target: self, amount: 1}}}
+    provenance: project_reconstruction
+    disclosure: playable_project_reconstruction
+    rationale: "为测试治疗和牌堆流程而创作，不代表原版卡牌。"
+    legacy_id: H_TEST_HEAL_1
+
+  - id: playable.card.hakurei.heal_any_2
+    subject: card.test.hakurei.heal_any_2
+    field: definition
+    value: {deck: hakurei, type: instant, effect: {heal: {target: any, amount: 2}}}
+    provenance: project_reconstruction
+    disclosure: playable_project_reconstruction
+    rationale: "为测试选取目标与治疗而创作，不代表原版卡牌。"
+    legacy_id: H_TEST_HEAL_ANY
+
+  - id: playable.card.hakurei.armor
+    subject: card.test.hakurei.armor
+    field: definition
+    value: {deck: hakurei, type: equipment, effect: {incoming_attack_damage_modifier: -1}}
+    provenance: project_reconstruction
+    disclosure: playable_project_reconstruction
+    rationale: "为测试装备 modifier 而创作，不代表原版卡牌。"
+    legacy_id: H_TEST_ARMOR
+
+  - id: playable.card.moriya.damage_any_2
+    subject: card.test.moriya.damage_any_2
+    field: definition
+    value: {deck: moriya, type: instant, effect: {damage: {target: any, amount: 2}}}
+    provenance: project_reconstruction
+    disclosure: playable_project_reconstruction
+    rationale: "为测试直接伤害而创作，不代表原版卡牌。"
+    legacy_id: M_TEST_DAMAGE
+
+  - id: playable.card.moriya.weapon
+    subject: card.test.moriya.weapon
+    field: definition
+    value: {deck: moriya, type: equipment, effect: {outgoing_attack_damage_modifier: 1}}
+    provenance: project_reconstruction
+    disclosure: playable_project_reconstruction
+    rationale: "为测试装备 modifier 而创作，不代表原版卡牌。"
+    legacy_id: M_TEST_WEAPON
+
+  - id: playable.card.myourenji.boss_damage
+    subject: card.test.myourenji.boss_damage
+    field: definition
+    value:
+      deck: myourenji
+      type: secret_information
+      condition: {target_faction: boss}
+      on_true: {damage: {target: target, amount: 1}}
+      on_false: {type: no_effect}
+    provenance: project_reconstruction
+    disclosure: playable_project_reconstruction
+    rationale: "为测试秘密调查流程而创作，不代表原版卡牌。"
+    legacy_id: Y_TEST_BOSS_DAMAGE
+
+  - id: playable.card.myourenji.protagonist_heal
+    subject: card.test.myourenji.protagonist_heal
+    field: definition
+    value:
+      deck: myourenji
+      type: secret_information
+      condition: {target_faction: protagonist}
+      on_true: {heal: {target: target, amount: 1}}
+      on_false: {type: no_effect}
+    provenance: project_reconstruction
+    disclosure: playable_project_reconstruction
+    rationale: "为测试秘密调查流程而创作，不代表原版卡牌。"
+    legacy_id: Y_TEST_PROTAGONIST_HEAL

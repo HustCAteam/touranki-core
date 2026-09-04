@@ -1,0 +1,38 @@
+$schema: "https://json-schema.org/draft/2020-12/schema"
+$id: "https://touhou-hitman.local/schemas/historical.schema.yaml"
+title: Historical fact dataset
+type: object
+required: [schema_version, schema, layer, dataset_id, entries]
+additionalProperties: false
+properties:
+  schema_version:
+    const: 1
+  schema:
+    type: string
+  layer:
+    const: historical
+  dataset_id:
+    type: string
+    pattern: "^[a-z][a-z0-9._-]+$"
+  entries:
+    type: array
+    minItems: 1
+    items:
+      type: object
+      required: [id, subject, field, value, provenance, sources, evidence_scope]
+      additionalProperties: false
+      properties:
+        id: {type: string, pattern: "^fact\\.[a-z0-9._-]+$"}
+        subject: {type: string, pattern: "^[a-z][a-z0-9._-]+$"}
+        field: {type: string, pattern: "^[a-z][a-z0-9._-]+$"}
+        value: {}
+        provenance:
+          enum: [original_confirmed, original_secondary]
+        sources:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: {type: string}
+        evidence_scope:
+          enum: [official_primary, cross_source_confirmation, contemporary_secondary, search_index_excerpt]
+        note: {type: string}

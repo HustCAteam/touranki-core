@@ -1,0 +1,143 @@
+schema_version: 1
+schema: "../../schemas/reconstruction.schema.yaml"
+layer: reconstruction
+dataset_id: reconstruction.core_rules.v1
+entries:
+  - id: recon.component.dice
+    subject: component.dice
+    field: types_and_count
+    value: {count: 2, types: [d6, d4]}
+    provenance: shadow_hunters_reconstruction
+    basis: &shadow_basis
+      sources: [SHADOW_HUNTERS_RULEBOOK]
+      historical_claims: [fact.game.design_basis.shadow_hunters]
+      rationale: "原作与 Shadow Hunters 的设计关系有历史证据；该具体行为来自参考游戏规则，尚无原作文本直接确认。"
+
+  - id: recon.setup.faction_distribution
+    subject: rules.setup
+    field: faction_distribution
+    value:
+      4: {protagonist: 2, boss: 2, spectator: 0}
+      5: {protagonist: 2, boss: 2, spectator: 1}
+      6: {protagonist: 2, boss: 2, spectator: 2}
+      7: {protagonist: 2, boss: 2, spectator: 3}
+      8: {protagonist: 3, boss: 3, spectator: 2}
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+    note: "3 人配置保持未知，未放入本条。"
+
+  - id: recon.setup.locations
+    subject: rules.setup
+    field: locations
+    value: {shuffle: true, assign_to_six_slots: true}
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+
+  - id: recon.setup.characters
+    subject: rules.setup
+    field: characters
+    value:
+      select_by_faction_distribution: true
+      deal_secretly: true
+      unused_characters_hidden: true
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+
+  - id: recon.setup.initial_state
+    subject: rules.setup
+    field: initial_state
+    value:
+      accumulated_damage: 0
+      starting_player: random_or_shared_convention
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+
+  - id: recon.turn.sequence
+    subject: rules.turn
+    field: sequence
+    value:
+      - {phase: movement, mandatory: true}
+      - {phase: location_action, mandatory: false}
+      - {phase: attack, mandatory: false}
+      - {phase: victory_check, mandatory: true}
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+
+  - id: recon.movement.core
+    subject: rules.movement
+    field: core
+    value:
+      dice: [d6, d4]
+      operation: sum
+      possible_totals: {min: 2, max: 10}
+      on_seven: choose_any_other_location
+      current_location_result: reroll_until_legal
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+
+  - id: recon.attack.core
+    subject: rules.attack
+    field: core
+    value:
+      optional: true
+      timing: after_location_action
+      target_requirements: [target_alive, target_not_self, target_in_same_attack_range]
+      dice: [d6, d4]
+      damage_formula: "abs(d6 - d4)"
+      damage_range: {min: 0, max: 5}
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+
+  - id: recon.damage.model
+    subject: rules.damage
+    field: model
+    value:
+      representation: accumulated_damage
+      initial: 0
+      death_condition: "damage >= character.hp"
+      minimum: 0
+      healing: "damage = max(0, damage - amount)"
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+
+  - id: recon.death.core
+    subject: rules.death
+    field: core
+    value:
+      remove_from_board: true
+      reveal_identity: true
+      can_take_turns: false
+      equipment:
+        killer_may_take: 1
+        remainder: discard
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+
+  - id: recon.reveal.core
+    subject: rules.reveal
+    field: core
+    value:
+      default_voluntary: true
+      irreversible: true
+      effects: [identity_becomes_public, character_ability_may_become_available]
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+    note: "具体角色可以有不同公开条件，但未知条件不得由本默认值覆盖。"
+
+  - id: recon.victory.resolution
+    subject: rules.victory
+    field: resolution
+    value:
+      simultaneous_winners: true
+      dead_players_can_win: true
+      check_after_state_changing_effect: true
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+    note: "不包含尚未验证的 Boss 默认胜利条件，也不把灵梦个人资料扩展为全阵营默认。"
+
+  - id: recon.deck.exhaustion
+    subject: rules.deck
+    field: exhaustion
+    value: shuffle_discard_into_new_draw_pile
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis

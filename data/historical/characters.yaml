@@ -1,0 +1,54 @@
+schema_version: 1
+schema: "../../schemas/historical.schema.yaml"
+layer: historical
+dataset_id: historical.characters.v1
+entries:
+  - id: fact.character.reimu.identity
+    subject: character.reimu_hakurei
+    field: identity
+    value: {name_ja: "博麗霊夢", faction: protagonist}
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.character.reimu.hp
+    subject: character.reimu_hakurei
+    field: hp
+    value: 11
+    provenance: original_secondary
+    sources: [PTT_2012_DISCUSSION]
+    evidence_scope: contemporary_secondary
+
+  - id: fact.character.reimu.victory
+    subject: character.reimu_hakurei
+    field: victory
+    value: {type: faction, condition: all_boss_dead}
+    provenance: original_secondary
+    sources: [PTT_2012_DISCUSSION]
+    evidence_scope: contemporary_secondary
+    note: "只记录灵梦条目，不把它扩展为所有主役角色的默认胜利条件。"
+
+  - id: fact.character.youmu.existence
+    subject: character.youmu_konpaku
+    field: identity
+    value: {name_ja: "魂魄妖夢"}
+    provenance: original_secondary
+    sources: [BAHA_2012_PLAY_REPORT]
+    evidence_scope: search_index_excerpt
+
+  - id: fact.character.youmu.hp
+    subject: character.youmu_konpaku
+    field: hp
+    value: 13
+    provenance: original_secondary
+    sources: [BAHA_2012_PLAY_REPORT]
+    evidence_scope: search_index_excerpt
+
+  - id: fact.character.youmu.reveal_excerpt
+    subject: character.youmu_konpaku
+    field: reveal_condition.partial_observation
+    value: "搜索索引摘要显示，其公开或一般能力与累计伤害为 4、5 等特定数值有关。"
+    provenance: original_secondary
+    sources: [BAHA_2012_PLAY_REPORT]
+    evidence_scope: search_index_excerpt
+    note: "完整条件和准确规则均未恢复，不得实现为具体阈值规则。"

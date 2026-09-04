@@ -1,0 +1,147 @@
+schema_version: 1
+schema: "../../schemas/historical.schema.yaml"
+layer: historical
+dataset_id: historical.core.v1
+entries:
+  - id: fact.game.title.ja
+    subject: game.gensokyo_touranki
+    field: name.ja
+    value: "幻想郷闘乱記"
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.game.release.year
+    subject: game.gensokyo_touranki
+    field: release.year
+    value: 2012
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.game.publisher
+    subject: game.gensokyo_touranki
+    field: publisher
+    value: "あゆ屋"
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.game.designers
+    subject: game.gensokyo_touranki
+    field: designers
+    value:
+      group: "Drei Dilemma"
+      people: ["総督D", "M.shi", "まこと/konoe"]
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.game.player_count
+    subject: game.gensokyo_touranki
+    field: player_count
+    value: {min: 3, max: 8}
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.game.play_time_minutes
+    subject: game.gensokyo_touranki
+    field: play_time_minutes
+    value: {min: 30, max: 60}
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.game.hidden_identity
+    subject: game.gensokyo_touranki
+    field: system.hidden_identity
+    value: true
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.game.factions
+    subject: game.gensokyo_touranki
+    field: factions
+    value:
+      - {id: protagonist, original_name: "主役", observed_alias: "自機"}
+      - {id: boss, original_name: "ボス"}
+      - {id: spectator, original_name: "野次馬"}
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.game.design_basis.shadow_hunters
+    subject: game.gensokyo_touranki
+    field: design_basis.shadow_hunters
+    value: true
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT, PTT_2012_DISCUSSION]
+    evidence_scope: cross_source_confirmation
+    note: "此事实只证明设计关系，不证明两款游戏的任意具体规则或卡牌完全相同。"
+
+  - id: fact.component.manual.count
+    subject: component.manual
+    field: count
+    value: 1
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.component.board.count
+    subject: component.board
+    field: count
+    value: 1
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.component.character_cards.count
+    subject: component.character_cards
+    field: count
+    value: 22
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.component.hakurei_cards.count
+    subject: component.hakurei_cards
+    field: count
+    value: 16
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.component.moriya_cards.count
+    subject: component.moriya_cards
+    field: count
+    value: 16
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.component.myourenji_cards.count
+    subject: component.myourenji_cards
+    field: count
+    value: 19
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.component.bashu_cards
+    subject: component.bashu_cards
+    field: identity_and_count
+    value: {original_label: "馬首カード", count: 6}
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+    note: "用途未确认；本条不采用其可能对应地点牌的推断。"
+
+  - id: fact.component.wooden_pieces.count
+    subject: component.wooden_pieces
+    field: count
+    value: 8
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary

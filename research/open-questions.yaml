@@ -1,0 +1,71 @@
+schema_version: 1
+kind: research_open_questions
+authority: non_canonical
+entries:
+  - id: question.setup.three_player_distribution
+    subject: rules.setup.faction_distribution.3
+    status: unknown
+    missing: [protagonist_count, boss_count, spectator_count]
+    catalog_refs: [research/catalog/rules.yaml]
+
+  - id: question.characters.complete_roster
+    subject: characters.roster
+    status: needs_verification
+    catalog_candidate_count: 14
+    catalog_refs: [research/catalog/characters.yaml]
+    note: "候选姓名没有逐项获得足够强的独立验证，因此未进入 historical 数据层。"
+
+  - id: question.characters.remaining_slots
+    subject: characters.roster
+    status: unknown
+    missing_slots: 6
+    catalog_refs: [research/catalog/characters.yaml]
+
+  - id: question.characters.details
+    subject: characters
+    status: mostly_unknown
+    missing: [factions, hp, abilities, reveal_conditions, victory_conditions]
+    catalog_refs: [research/catalog/characters.yaml]
+
+  - id: question.decks.exact_cards
+    subject: decks
+    status: unknown
+    missing:
+      hakurei: 16
+      moriya: 16
+      myourenji: 19
+    catalog_refs: [research/catalog/decks.yaml]
+
+  - id: question.locations.remaining_names
+    subject: locations
+    status: needs_photo_verification
+    missing_original_names: 3
+    low_confidence_candidates: ["人間の里", "永遠亭", "魔法の森"]
+    catalog_refs: [research/catalog/locations.yaml]
+    note: "候选名称不得进入 historical 或 UI 的原版模式。"
+
+  - id: question.components.bashu_purpose
+    subject: component.bashu_cards
+    status: unknown
+    missing: [purpose, exact_names, exact_text]
+    catalog_refs: [research/catalog/game.yaml]
+
+  - id: question.victory.boss_default
+    subject: rules.victory.boss
+    status: unknown
+    missing: [default_condition, character_overrides]
+    catalog_refs: [research/catalog/rules.yaml]
+
+  - id: question.playable.myourenji_hp_threshold
+    subject: playable.cards.myourenji
+    status: project_design_incomplete
+    missing: [hp_intervals, outcomes, public_observation]
+    legacy_id: Y_TEST_HP_THRESHOLD
+    catalog_refs: [research/catalog/decks.yaml]
+    note: "初始目录只有概念摘要，未达到可执行卡牌定义，因此没有提升到 data/playable。"
+
+  - id: question.rules.faq
+    subject: rules.edge_cases
+    status: unknown
+    missing: [full_faq, timing_conflicts, equipment_edge_cases]
+    catalog_refs: [docs/legacy/initial-agent-brief.md]

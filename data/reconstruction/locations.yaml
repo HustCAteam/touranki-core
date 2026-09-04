@@ -1,0 +1,57 @@
+schema_version: 1
+schema: "../../schemas/reconstruction.schema.yaml"
+layer: reconstruction
+dataset_id: reconstruction.locations.v1
+entries:
+  - id: recon.location.system
+    subject: rules.locations
+    field: board_system
+    value:
+      location_count: 6
+      slots: [slot_a1, slot_a2, slot_b1, slot_b2, slot_c1, slot_c2]
+      attack_ranges:
+        - [slot_a1, slot_a2]
+        - [slot_b1, slot_b2]
+        - [slot_c1, slot_c2]
+      randomized_each_game: true
+    provenance: shadow_hunters_reconstruction
+    basis: &shadow_basis
+      sources: [SHADOW_HUNTERS_RULEBOOK]
+      historical_claims: [fact.game.design_basis.shadow_hunters]
+      rationale: "版图槽、随机地点与攻击范围按参考游戏规则重建，未声称为原作文字。"
+
+  - id: recon.location.flexible_draw
+    subject: location.reconstruction.flexible_draw
+    field: action
+    value:
+      type: choose_deck_and_draw
+      allowed_decks: [hakurei, moriya, myourenji]
+      shadow_hunters_analogue: "Underworld Gate"
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+    note: "原作地点名称未知；null 不得由候选名称替换。"
+
+  - id: recon.location.damage_heal
+    subject: location.reconstruction.damage_heal
+    field: action
+    value:
+      type: choose_one
+      options:
+        - {type: damage, target: any_player, amount: 2}
+        - {type: heal, target: any_player, amount: 1}
+      shadow_hunters_analogue: "Weird Woods"
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+    note: "原作地点名称未知；null 不得由候选名称替换。"
+
+  - id: recon.location.equipment_steal
+    subject: location.reconstruction.equipment_steal
+    field: action
+    value:
+      type: steal_equipment
+      target: another_player
+      amount: 1
+      shadow_hunters_analogue: "Erstwhile Altar"
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+    note: "原作地点名称未知；null 不得由候选名称替换。"

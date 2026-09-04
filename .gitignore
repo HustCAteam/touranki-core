@@ -1,0 +1,22 @@
+# OS/archive metadata
+.DS_Store
+._*
+__MACOSX/
+
+# Unreviewed local imports. Keep the policy and inventory notes tracked.
+assets/inbox/**
+!assets/inbox/README.md
+!assets/inbox/IMPORTS.md
+
+# Python tooling
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+node_modules/
+dist/
+out/
+.vite/
+
+# Local reports
+reports/local/

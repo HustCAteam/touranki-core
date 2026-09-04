@@ -1,0 +1,25 @@
+{
+  "name": "gensokyo-touranki-reconstruction",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Clean-room historical reconstruction and playable client for Gensokyo Touranki",
+  "packageManager": "pnpm@11.3.0",
+  "engines": {
+    "node": ">=22.12 <27"
+  },
+  "scripts": {
+    "setup:desktop": "pnpm --filter @touranki/desktop run install:runtime",
+    "dev:web": "pnpm --config.offline=true --parallel --filter @touranki/server --filter @touranki/web dev",
+    "dev:desktop": "pnpm --config.offline=true --parallel --filter @touranki/server --filter @touranki/web --filter @touranki/desktop dev",
+    "build": "pnpm --config.offline=true --filter @touranki/web build",
+    "typecheck": "pnpm --config.offline=true --recursive run typecheck",
+    "test:js": "pnpm --config.offline=true --recursive run test",
+    "check:repo": "python3 scripts/check_repo.py",
+    "check": "pnpm check:repo && pnpm typecheck && pnpm test:js && pnpm build"
+  },
+  "devDependencies": {
+    "@types/node": "26.4.1",
+    "tsx": "4.23.13",
+    "typescript": "7.0.2"
+  }
+}

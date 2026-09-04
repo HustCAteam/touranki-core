@@ -1,0 +1,44 @@
+schema_version: 1
+schema: "../../schemas/historical.schema.yaml"
+layer: historical
+dataset_id: historical.decks.v1
+entries:
+  - id: fact.deck.hakurei.identity
+    subject: deck.hakurei
+    field: identity
+    value: {original_name: "博麗神社カード", count: 16}
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.deck.moriya.identity
+    subject: deck.moriya
+    field: identity
+    value: {original_name: "守矢神社カード", count: 16}
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.deck.myourenji.identity
+    subject: deck.myourenji
+    field: identity
+    value: {original_name: "命蓮寺カード", count: 19}
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.deck.myourenji.purpose
+    subject: deck.myourenji
+    field: purpose.identity_deduction
+    value: true
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.setup.three_decks
+    subject: rules.setup
+    field: decks
+    value: {separate: true, face_down: true, shuffled: true}
+    provenance: original_secondary
+    sources: [BAHA_2012_PLAY_REPORT]
+    evidence_scope: search_index_excerpt

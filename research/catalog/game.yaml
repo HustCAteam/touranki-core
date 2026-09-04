@@ -1,0 +1,127 @@
+id: gensokyo_touranki
+name_ja: "幻想郷闘乱記"
+name_zh: "幻想乡斗乱记"
+name_en: "Gensokyo Touranki"
+
+metadata:
+  release_year: 2012
+  publisher: "あゆ屋"
+  designer_group: "Drei Dilemma"
+
+  designers:
+    - "総督D"
+    - "M.shi"
+    - "まこと/konoe"
+
+  player_count:
+    min: 3
+    max: 8
+    provenance: original_confirmed
+
+  play_time_minutes:
+    min: 30
+    max: 60
+    provenance: original_confirmed
+
+core_genres:
+  - hidden_identity
+  - deduction
+  - asymmetric_characters
+  - team_combat
+  - neutral_personal_objectives
+  - dice_movement
+  - equipment
+
+factions:
+
+  protagonist:
+    original_name: "主役"
+    aliases:
+      - "自機"
+      - protagonist
+    description: "解决异变的一方。"
+    provenance: original_confirmed
+
+  boss:
+    original_name: "ボス"
+    aliases:
+      - boss
+    description: "引发或维持异变的一方。"
+    provenance: original_confirmed
+
+  spectator:
+    original_name: "野次馬"
+    aliases:
+      - neutral
+      - bystander
+    description: >
+      不属于前两方的角色。
+      通常具有自己的个人胜利条件。
+    provenance: original_confirmed
+
+components:
+
+  manual:
+    count: 1
+    provenance: original_confirmed
+
+  board:
+    count: 1
+    provenance: original_confirmed
+
+  character_cards:
+    count: 22
+    provenance: original_confirmed
+
+  hakurei_cards:
+    count: 16
+    provenance: original_confirmed
+
+  moriya_cards:
+    count: 16
+    provenance: original_confirmed
+
+  myourenji_cards:
+    count: 19
+    provenance: original_confirmed
+
+  bashu_cards:
+    original_label: "馬首カード"
+    count: 6
+    purpose: unknown
+    provenance: original_confirmed
+    notes: >
+      数量确定为6。
+      很可能对应 Shadow Hunters 的六张地点卡，
+      但“馬首カード”的准确含义仍需实物确认。
+
+  wooden_pieces:
+    count: 8
+    provenance: original_confirmed
+
+  dice:
+    count: 2
+    likely_types:
+      - d6
+      - d4
+    provenance: shadow_hunters_reconstruction
+
+information_model:
+
+  character_identity:
+    default_visibility: owner_only
+
+  faction:
+    default_visibility: owner_only
+
+  damage:
+    visibility: public
+
+  location:
+    visibility: public
+
+  equipment:
+    visibility: public
+
+  revealed_character:
+    visibility: public

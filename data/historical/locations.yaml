@@ -1,0 +1,60 @@
+schema_version: 1
+schema: "../../schemas/historical.schema.yaml"
+layer: historical
+dataset_id: historical.locations.v1
+entries:
+  - id: fact.location.hakurei.identity
+    subject: location.hakurei_shrine
+    field: identity
+    value: {name_ja: "博麗神社"}
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.location.hakurei.action
+    subject: location.hakurei_shrine
+    field: action
+    value: {type: draw, deck: hakurei}
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.location.hakurei.number
+    subject: location.hakurei_shrine
+    field: number
+    value: 6
+    provenance: original_secondary
+    sources: [PTT_2012_DISCUSSION]
+    evidence_scope: contemporary_secondary
+
+  - id: fact.location.moriya.identity
+    subject: location.moriya_shrine
+    field: identity
+    value: {name_ja: "守矢神社"}
+    provenance: original_secondary
+    sources: [BAHA_2012_PLAY_REPORT]
+    evidence_scope: search_index_excerpt
+
+  - id: fact.location.moriya.action
+    subject: location.moriya_shrine
+    field: action
+    value: {type: draw, deck: moriya}
+    provenance: original_secondary
+    sources: [BAHA_2012_PLAY_REPORT]
+    evidence_scope: search_index_excerpt
+
+  - id: fact.location.myourenji.identity
+    subject: location.myourenji
+    field: identity
+    value: {name_ja: "命蓮寺"}
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary
+
+  - id: fact.location.myourenji.action
+    subject: location.myourenji
+    field: action
+    value: {type: draw_information, deck: myourenji}
+    provenance: original_confirmed
+    sources: [AYUYA_2012_ANNOUNCEMENT]
+    evidence_scope: official_primary

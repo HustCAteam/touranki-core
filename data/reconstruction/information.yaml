@@ -1,0 +1,35 @@
+schema_version: 1
+schema: "../../schemas/reconstruction.schema.yaml"
+layer: reconstruction
+dataset_id: reconstruction.information.v1
+entries:
+  - id: recon.information.visibility
+    subject: rules.information
+    field: default_visibility
+    value:
+      character_identity: owner_only
+      faction: owner_only
+      damage: public
+      location: public
+      equipment: public
+      revealed_character: public
+      unused_character_identities: secret
+    provenance: shadow_hunters_reconstruction
+    basis: &shadow_basis
+      sources: [SHADOW_HUNTERS_RULEBOOK]
+      historical_claims: [fact.game.design_basis.shadow_hunters]
+      rationale: "隐藏信息边界参考 Shadow Hunters 重建，并与已确认的隐藏身份结构一致。"
+
+  - id: recon.information.myourenji_flow
+    subject: rules.information.myourenji
+    field: interaction
+    value:
+      - {step: draw, visibility: drawer_only}
+      - {step: choose_target, required: true}
+      - {step: pass_card, face_down: true}
+      - {step: target_reads, visibility: target_only}
+      - {step: resolve, based_on_hidden_character_information: true}
+      - {step: discard, visibility: hidden}
+    provenance: shadow_hunters_reconstruction
+    basis: *shadow_basis
+    note: "历史层只确认命蓮寺牌用于身份推断；此处具体交互顺序为重建。"

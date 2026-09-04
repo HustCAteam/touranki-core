@@ -1,0 +1,168 @@
+decks:
+
+  hakurei:
+
+    original_name: "博麗神社カード"
+
+    original_count: 16
+
+    theme:
+      status: reconstruction
+      expected_role:
+        - defensive
+        - healing
+        - equipment
+
+    provenance:
+      existence: original_confirmed
+      count: original_confirmed
+      exact_cards: unknown
+
+    draw_behavior:
+      reconstructed_default:
+        draw: 1
+        reveal_if_required: true
+
+    cards:
+      status: unknown
+      recovered_exact_count: 0
+
+
+  moriya:
+
+    original_name: "守矢神社カード"
+
+    original_count: 16
+
+    theme:
+      status: reconstruction
+      expected_role:
+        - offensive
+        - damage
+        - equipment
+
+    provenance:
+      existence: original_confirmed
+      count: original_confirmed
+      exact_cards: unknown
+
+    cards:
+      status: unknown
+      recovered_exact_count: 0
+
+
+  myourenji:
+
+    original_name: "命蓮寺カード"
+
+    original_count: 19
+
+    purpose:
+      identity_deduction: true
+
+    provenance:
+      existence: original_confirmed
+      count: original_confirmed
+      purpose: original_confirmed
+
+    interaction_model:
+
+      draw:
+        visibility: drawer_only
+
+      choose_target:
+        required: true
+
+      pass_card:
+        face_down: true
+
+      target_reads:
+        visibility: target_only
+
+      resolve:
+        based_on_hidden_character_information: true
+
+      discard:
+        visibility: hidden
+
+    reconstructed_from_shadow_hunters: true
+
+    cards:
+      status: unknown
+      recovered_exact_count: 0
+
+# ==================================================
+# CLEAN-ROOM MVP DECK
+#
+# 这些不是原卡。
+# 用于在原始卡表尚未恢复之前测试系统。
+# ==================================================
+
+mvp_reconstruction:
+
+  enabled: false
+
+  warning: >
+    以下仅仅是测试核心循环的项目卡牌，
+    必须在 UI 上明确写“重制测试卡”。
+
+  hakurei_templates:
+
+    - id: H_TEST_HEAL_1
+      type: instant
+      effect:
+        heal:
+          target: self
+          amount: 1
+
+    - id: H_TEST_HEAL_ANY
+      type: instant
+      effect:
+        heal:
+          target: any
+          amount: 2
+
+    - id: H_TEST_ARMOR
+      type: equipment
+      effect:
+        incoming_attack_damage_modifier: -1
+
+
+  moriya_templates:
+
+    - id: M_TEST_DAMAGE
+      type: instant
+      effect:
+        damage:
+          target: any
+          amount: 2
+
+    - id: M_TEST_WEAPON
+      type: equipment
+      effect:
+        outgoing_attack_damage_modifier: 1
+
+
+  myourenji_templates:
+
+    - id: Y_TEST_BOSS_DAMAGE
+      type: secret_information
+
+      instruction_summary: >
+        如果目标属于 Boss，
+        目标受到1点伤害；
+        否则没有事情发生。
+
+    - id: Y_TEST_PROTAGONIST_HEAL
+      type: secret_information
+
+      instruction_summary: >
+        如果目标属于主役，
+        目标恢复1点伤害；
+        否则没有事情发生。
+
+    - id: Y_TEST_HP_THRESHOLD
+      type: secret_information
+
+      instruction_summary: >
+        根据目标角色的HP区间产生不同公开结果。

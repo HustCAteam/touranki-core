@@ -1,0 +1,121 @@
+schema_version: 1
+
+confidence_levels:
+  original_confirmed:
+    score: 1.0
+    meaning: "原作官方资料直接确认"
+
+  original_secondary:
+    score: 0.85
+    meaning: "2012年前后同期玩家实物记录或照片说明"
+
+  shadow_hunters_reconstruction:
+    score: 0.75
+    meaning: >
+      原版已确定基于 Shadow Hunters，
+      当前条目由 Shadow Hunters 官方规则恢复，
+      但尚缺幻想郷闘乱記自身规则文本直接确认。
+
+  project_reconstruction:
+    score: 0.40
+    meaning: "为了形成可玩版本，由本项目补全"
+
+  unknown:
+    score: 0.0
+    meaning: "尚无足够证据"
+
+sources:
+
+  AYUYA_2012_ANNOUNCEMENT:
+    type: official_original
+    date: "2012-07-01"
+    title: "夏コミの新作ゲーム「幻想郷闘乱記」の発表ですよ"
+    publisher: "あゆ屋"
+    supports:
+      - title
+      - factions
+      - hidden_identity
+      - player_count
+      - play_time
+      - component_counts
+      - designer
+      - publisher
+      - relationship_to_existing_game
+      - hakurei_shrine_cards
+      - myourenji_information_role
+
+  BAHA_2012_PLAY_REPORT:
+    type: contemporary_secondary
+    date: "2012-08-15"
+    title: "不負責任遊戲介紹－幻想郷闘乱記"
+    author: "senger0321"
+    supports:
+      - physical_copy_observations
+      - setup
+      - card_decks
+      - location_actions
+      - some_character_information
+      - some_card_information
+    access_note: >
+      当前页面直接访问存在限制，
+      搜索索引仍保留部分正文摘要。
+      条目必须逐项验证，不得假设整篇内容已恢复。
+
+  PTT_2012_DISCUSSION:
+    type: contemporary_secondary
+    date: "2012-07-01"
+    title: "Re: [情報] 幻想郷闘乱記"
+    supports:
+      - reimu_hp_11
+      - reimu_basic_win_condition
+      - hakurei_shrine_location_number_6
+      - relationship_to_shadow_hunters
+
+  SHADOW_HUNTERS_RULEBOOK:
+    type: official_reference_game
+    title: "Shadow Hunters Rulebook"
+    designer: "Yasutaka Ikeda"
+    supports:
+      - movement
+      - attack
+      - range
+      - setup
+      - faction_distribution_4_to_8
+      - location_system
+      - death
+      - reveal
+      - information_cards
+      - equipment
+      - victory_resolution
+
+  TGIW_2012:
+    type: contemporary_news
+    date: "2012-09-07"
+    title: "東方シャドウハンターズ頒布中止"
+    supports:
+      - release_history
+      - withdrawal
+      - relationship_to_shadow_hunters
+
+provenance_rules:
+
+  - >
+    SHADOW_HUNTERS_RULEBOOK 只能用于标记
+    shadow_hunters_reconstruction，
+    不能单独产生 original_confirmed 条目。
+
+  - >
+    如果 AYUYA_2012_ANNOUNCEMENT 和同期实物资料均直接支持同一事实，
+    可标 original_confirmed。
+
+  - >
+    只有二手玩家记录时，
+    使用 original_secondary。
+
+  - >
+    搜索摘要中只出现角色姓名，
+    不代表该角色全部数据均已恢复。
+
+  - >
+    任何由现代项目成员重新设计的内容，
+    必须为 project_reconstruction。

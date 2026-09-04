@@ -1,0 +1,172 @@
+effect_engine:
+
+  philosophy: event_driven
+
+events:
+
+  game:
+    - GAME_SETUP
+    - GAME_START
+    - VICTORY_CHECK
+    - GAME_END
+
+  turn:
+    - TURN_START
+    - TURN_END
+
+  movement:
+    - BEFORE_MOVE
+    - MOVE_ROLL
+    - MOVE_RESULT
+    - BEFORE_ENTER_LOCATION
+    - ENTER_LOCATION
+    - AFTER_MOVE
+
+  location:
+    - LOCATION_ACTION_START
+    - DRAW_CARD
+    - LOCATION_ACTION_END
+
+  reveal:
+    - BEFORE_REVEAL
+    - CHARACTER_REVEALED
+
+  combat:
+    - BEFORE_ATTACK
+    - SELECT_ATTACK_TARGET
+    - ATTACK_ROLL
+    - BEFORE_ATTACK_DAMAGE
+    - ATTACK_DAMAGE
+    - AFTER_ATTACK
+
+  hp:
+    - BEFORE_DAMAGE
+    - DAMAGE_APPLIED
+    - BEFORE_HEAL
+    - HEAL_APPLIED
+    - PLAYER_DEATH
+
+  cards:
+    - CARD_DRAWN
+    - CARD_RESOLVE
+    - EQUIPMENT_GAINED
+    - EQUIPMENT_LOST
+    - CARD_DISCARDED
+
+effect_schema:
+
+  fields:
+
+    id:
+      type: string
+
+    trigger:
+      type: event
+
+    source:
+      type:
+        - character
+        - equipment
+        - card
+        - location
+        - global
+
+    visibility:
+      type:
+        - public
+        - owner_only
+        - source_and_target
+        - secret
+
+    condition:
+      type: expression
+
+    target:
+      type:
+        - self
+        - attacker
+        - defender
+        - chosen_player
+        - all_players
+        - all_players_in_range
+        - all_players_at_location
+
+    operations:
+      type: list
+
+operations:
+
+  - DAMAGE
+  - HEAL
+  - MODIFY_DAMAGE
+  - SET_DAMAGE
+  - DRAW
+  - DISCARD
+  - STEAL_EQUIPMENT
+  - GIVE_EQUIPMENT
+  - MOVE
+  - REROLL
+  - REVEAL
+  - PREVENT_REVEAL
+  - MODIFY_DIE
+  - EXTRA_TURN
+  - SKIP_PHASE
+  - SET_FLAG
+  - INCREMENT_COUNTER
+
+example_character_ability:
+
+  id: example_counterattack
+
+  trigger: AFTER_ATTACK
+
+  source: character
+
+  visibility: public
+
+  condition:
+    all:
+      - owner.revealed == true
+      - owner == defender
+      - attack.damage > 0
+
+  target: attacker
+
+  operations:
+    - type: START_ATTACK
+      ignore_range: true
+
+
+example_equipment:
+
+  id: example_weapon
+
+  trigger: BEFORE_ATTACK_DAMAGE
+
+  source: equipment
+
+  condition:
+    owner == attacker
+
+  target: defender
+
+  operations:
+    - type: MODIFY_DAMAGE
+      amount: 1
+
+
+example_secret_information_card:
+
+  id: example_identity_probe
+
+  trigger: CARD_RESOLVE
+
+  visibility: source_and_target
+
+  condition:
+    target.faction == boss
+
+  operations:
+    - type: DAMAGE
+      target: target
+      amount: 1
