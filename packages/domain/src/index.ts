@@ -1,3 +1,4 @@
+export * from "./demo.ts";
 export * from "./model.ts";
 export * from "./rng.ts";
 export * from "./engine.ts";

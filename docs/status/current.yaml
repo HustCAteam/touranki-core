@@ -3,14 +3,15 @@ updated_at: "2026-09-05"
 repository: "HustCAteam/touranki-core"
 overall_status: active
 current_focus:
-  task_id: ENG-002
-  status: ready
-  summary: "为权威 GameState 建立按观察者裁剪的隐藏信息投影视图。"
-  next_action: "定义公开、本人、来源-目标和秘密字段的 DTO，并写不泄漏测试。"
+  task_id: DEMO-001
+  status: done
+  summary: "完成独立 Demo 规则、观察者投影、机器人和 0.2.0 协议。"
+  next_action: "服务端和前端接入 0.2.0；通用 ENG-002 仍待后续实现。"
 verified:
   - check: deterministic_domain_engine
     command: "pnpm --filter @hustcateam/domain test"
     result: pass
 known_limits:
+  - "Demo 为项目原创简化规则，见 spec/demo-rules.md；不代表原作事实。"
   - "点数到槽位映射、地点行动、装备处置、胜利条件和隐藏信息投影尚未完成。"
   - "静态检查和单元测试不是可玩端到端证据。"

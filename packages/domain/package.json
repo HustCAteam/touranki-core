@@ -1,9 +1,10 @@
 {
   "name": "@hustcateam/domain",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "exports": "./src/index.ts",
   "files": ["src", "README.md"],
+  "dependencies": { "@hustcateam/protocol": "workspace:^" },
   "repository": {
     "type": "git",
     "url": "https://github.com/HustCAteam/touranki-core.git",

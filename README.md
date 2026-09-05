@@ -12,6 +12,8 @@
 
 ## 验收
 
+可游玩 Demo 的规则和边界见 [demo-rules](spec/demo-rules.md)。0.2.0 新增四人隐藏阵营战、有限回合结算、观察者投影和只使用可见信息的机器人。
+
 ```bash
 corepack enable
 pnpm install

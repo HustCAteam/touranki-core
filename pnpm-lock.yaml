@@ -18,7 +18,11 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
-  packages/domain: {}
+  packages/domain:
+    dependencies:
+      '@hustcateam/protocol':
+        specifier: workspace:^
+        version: link:../protocol
 
   packages/protocol: {}
 
