@@ -1,9 +1,17 @@
 {
-  "name": "@touranki/protocol",
-  "version": "0.0.0",
-  "private": true,
+  "name": "@hustcateam/protocol",
+  "version": "0.1.0",
   "type": "module",
   "exports": "./src/index.ts",
+  "files": ["src"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HustCAteam/touranki-core.git",
+    "directory": "packages/protocol"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
   "scripts": {
     "typecheck": "tsc --project tsconfig.json --noEmit",
     "test": "node --import tsx --test src/*.test.ts"

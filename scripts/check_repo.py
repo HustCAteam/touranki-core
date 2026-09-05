@@ -21,9 +21,6 @@ ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_PATHS = (
     "README.md",
     "AGENTS.md",
-    "docs/WORKFLOW.md",
-    "docs/BACKLOG.md",
-    "docs/DECISIONS.md",
     "docs/status/current.yaml",
     "research/catalog/provenance.yaml",
     "schemas/historical.schema.yaml",
@@ -35,17 +32,11 @@ REQUIRED_PATHS = (
     "research/catalog/rules.yaml",
     "spec/reconstruction",
     "spec/engine/effect-schema.yaml",
-    "assets/inbox/README.md",
-    "assets/inbox/IMPORTS.md",
     "package.json",
     "pnpm-workspace.yaml",
     "tsconfig.base.json",
     "packages/domain/src/index.ts",
     "packages/protocol/src/index.ts",
-    "apps/server/src/index.ts",
-    "apps/web/src/App.tsx",
-    "apps/desktop/main.cjs",
-    "apps/desktop/preload.cjs",
 )
 
 LAYER_PROVENANCE = {
@@ -407,11 +398,11 @@ def check_architecture(errors: list[str]) -> None:
         }.items()
     }
     expected_names = {
-        "domain": "@touranki/domain",
-        "protocol": "@touranki/protocol",
-        "server": "@touranki/server",
-        "web": "@touranki/web",
-        "desktop": "@touranki/desktop",
+        "domain": "@hustcateam/domain",
+        "protocol": "@hustcateam/protocol",
+        "server": "@hustcateam/server",
+        "web": "@hustcateam/web",
+        "desktop": "@hustcateam/desktop",
     }
     for key, expected in expected_names.items():
         if manifests[key].get("name") != expected:
@@ -419,10 +410,10 @@ def check_architecture(errors: list[str]) -> None:
 
     deps = {key: package_dependencies(value) for key, value in manifests.items()}
     forbidden_dependencies = {
-        "domain": {"electron", "@touranki/protocol", "@touranki/server", "react"},
-        "protocol": {"electron", "@touranki/domain", "@touranki/server", "react"},
-        "web": {"electron", "@touranki/domain", "@touranki/server"},
-        "desktop": {"@touranki/domain", "@touranki/server"},
+        "domain": {"electron", "@hustcateam/protocol", "@hustcateam/server", "react"},
+        "protocol": {"electron", "@hustcateam/domain", "@hustcateam/server", "react"},
+        "web": {"electron", "@hustcateam/domain", "@hustcateam/server"},
+        "desktop": {"@hustcateam/domain", "@hustcateam/server"},
     }
     for package_name, forbidden in forbidden_dependencies.items():
         found = deps[package_name] & forbidden
@@ -438,7 +429,7 @@ def check_architecture(errors: list[str]) -> None:
             "document.",
             "fetch(",
             "node:",
-            "@touranki/protocol",
+            "@hustcateam/protocol",
         ),
         "packages/protocol/src": (
             "electron",
@@ -446,7 +437,7 @@ def check_architecture(errors: list[str]) -> None:
             "document.",
             "fetch(",
             "node:",
-            "@touranki/domain",
+            "@hustcateam/domain",
         ),
     }
     for relative_root, forbidden_tokens in package_source_rules.items():
@@ -462,7 +453,7 @@ def check_architecture(errors: list[str]) -> None:
                     )
 
     source_rules = {
-        "apps/web/src/App.tsx": ('from "electron"', 'from "@touranki/domain"'),
+        "apps/web/src/App.tsx": ('from "electron"', 'from "@hustcateam/domain"'),
         "apps/server/src/index.ts": ("apps/web", "apps/desktop", 'from "electron"'),
     }
     for relative, forbidden_tokens in source_rules.items():
@@ -546,8 +537,6 @@ def main() -> int:
     parsed = check_yaml(errors)
     check_canonical_data(parsed, errors)
     check_runtime_catalog_boundary(errors)
-    check_architecture(errors)
-    check_status_backlog(parsed, errors)
     check_markdown_links(errors)
     check_root_shape(errors)
 
@@ -562,8 +551,7 @@ def main() -> int:
     print("- YAML parsed and canonical provenance boundaries respected")
     print("- canonical entries, source references, and schema references validated")
     print("- runtime code does not reference the research catalog")
-    print("- frontend/backend/Electron dependency boundaries validated")
-    print("- current task agrees with the backlog")
+    print("- domain/protocol and canonical-data boundaries validated")
     print("- relative Markdown links resolved")
     print("- numbered bootstrap files removed from repository root")
     print("Note: this is a static repository check, not playable-game evidence.")

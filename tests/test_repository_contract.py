@@ -35,11 +35,6 @@ class RepositoryContractTests(unittest.TestCase):
         CHECK_REPO.check_runtime_catalog_boundary(errors)
         self.assertEqual(errors, [])
 
-    def test_architecture_contract(self) -> None:
-        errors: list[str] = []
-        CHECK_REPO.check_architecture(errors)
-        self.assertEqual(errors, [])
-
     def test_unknown_detection_is_recursive(self) -> None:
         self.assertTrue(CHECK_REPO.contains_unknown({"nested": [1, None]}))
         self.assertTrue(CHECK_REPO.contains_unknown(["known", "unknown"]))

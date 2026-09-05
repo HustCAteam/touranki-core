@@ -1,6 +1,6 @@
 # Domain engine
 
-`@touranki/domain` is the deterministic, serializable rules boundary. It has no
+`@hustcateam/domain` is the deterministic, serializable rules boundary. It has no
 filesystem, network, DOM, Electron, protocol, or canonical-data dependency.
 
 The server or a future data adapter must assemble `EngineRules` explicitly and
