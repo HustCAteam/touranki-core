@@ -136,6 +136,10 @@ func (r *runner) validateAbility(action Action) error {
 	if !r.usageAvailable(p, action.Ability, spec) {
 		return fmt.Errorf("engine: ability %q: no uses left: %w", action.Ability, ErrIllegalAction)
 	}
+	// 标为「回合开始」的能力只能在自己回合开始时使用（规则 §四 的「在自己回合开始时使用」窗口）。
+	if spec.TurnStart && r.game.Turn.Step != model.StepTurnStart {
+		return fmt.Errorf("engine: ability %q: only usable at turn start: %w", action.Ability, ErrIllegalAction)
+	}
 	return nil
 }
 

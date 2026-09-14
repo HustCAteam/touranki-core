@@ -63,20 +63,20 @@ Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touran
 
 | 编号 | 场景 | 验证内容（引用） | 状态 |
 | :---: | :--- | :--- | :---: |
-| S09 | `klein_obey_nothing` | 命莲寺 obey / nothing、宣言公开、卡入弃牌堆（规则 §二·命莲寺卡） | ☐ |
-| S10 | `klein_nue_lie` | 鵺一致但宣言 nothing / 不一致但 obey（规则 §四·鵺） | ☐ |
-| S11 | `klein_refill` | 卡组耗尽洗弃牌补充 + `no_deck_refill` 不补充（规则 §三·山切れ；歧义 10） | ☐ |
-| S12 | `area_magic_forest` | 夺装备 + 全场无装备空转视为已执行（规则 §二·魔法之森；Q3） | ☐ |
-| S13 | `equip_bonus_and_multi` | 死神之镰 +1、歌仙多目标一骰（Q1） | ☐ |
-| S14 | `death_loot` | 死亡→公开→击杀者挑 1→其余弃牌→Q4 多尸各 1 件 | ☐ |
-| S15 | `cirno_freeze` | 琪露诺 ≥9 濒死公开归零（规则 §四·琪露诺） | ☐ |
-| S16 | `youmu_counter` | 妖梦受击反击、可越射程、致死先于死亡（规则 §四·妖梦） | ☐ |
-| S17 | `yuyuko_extra_turn` | 幽幽子按死亡数追加回合（规则 §四·幽幽子） | ☐ |
-| S18 | `sanae_reroll` | 早苗失败重掷、按骰差−1 回复、可选询问（规则 §四·早苗；歧义 4） | ☐ |
-| S19 | `komachi_second_strike` | 小町自伤 2 再攻同目标；自伤致死则不再攻（规则 §四·小町；歧义 6） | ☐ |
-| S20 | `short_time_round` | 时间缩短规则开局命莲寺轮（规则 §三·时间缩短） | ☐ |
-| S21 | `win_checks` | BOSS 两分支 / 自机 / 野次马个人（帕露希）胜利（规则 §一·阵营、§四） | ☐ |
-| S22 | `ability_windows` | 能力次数耗尽 / 未公开不可用 / `reveal_condition` 开启（规则 §三·公开条件） | ☐ |
+| S09 | `s09_klein_obey` | 命莲寺卡交给「一致」的接收者（卡面说 BOSS，接收者 p-3 正是封兽鳺）→ 遵从 → 受 1 伤、卡入弃牌堆（规则 §二·命莲寺卡） | ✅ |
+| S10 | `s10_klein_lie` | 同样的卡与接收者，但宣言「什么都不会发生」→ **无伤害**（鳺式撒谎；引擎不校验一致性以免泄露阵营） | ✅ |
+| S11 | `klein_refill` | 卡组耗尽洗弃牌补充 + `no_deck_refill` 不补充（规则 §三·山切れ；歧义 10） | 由 `TestArea_KleinjiDeckRefill` 覆盖（可注入 1 张卡组） |
+| S12 | `area_magic_forest` | 夺装备 + 全场无装备空转视为已执行（规则 §二·魔法之森；Q3） | 由 `TestArea_MagicForest` 覆盖 |
+| S13 | `equip_bonus_and_multi` | 死神之镰 +1、歌仙多目标一骰（Q1） | 由 `TestAttack_MultiTargetWithEquipment` + `TestEquipmentComboQ1` 覆盖 |
+| S14 | `death_loot` | 死亡→公开→击杀者挑 1→其余弃牌→Q4 多尸各 1 件 | 由 `TestDeath_LootAndJudge` + `TestEquipmentComboQ1` 覆盖 |
+| S15 | `cirno_freeze` | 琪露诺 ≥9 濒死公开归零（规则 §四·琪露诺） | 由 `TestAbilityCirnoFreezeAtmosphere` 覆盖 |
+| S16 | `youmu_counter` | 妖梦受击反击、可越射程、致死先于死亡（规则 §四·妖梦） | 由 `TestAbilityYoumuSatelliteSlash` 覆盖 |
+| S17 | `yuyuko_extra_turn` | 幽幽子按死亡数追加回合（规则 §四·幽幽子） | 由 `TestAbilityYuyukoBloom` 覆盖 |
+| S18 | `sanae_reroll` | 早苗失败重掷、按骰差−1 回复、可选询问（规则 §四·早苗；歧义 4） | 由 `TestAbilitySanaeMiracleFruit` 覆盖 |
+| S19 | `komachi_second_strike` | 小町自伤 2 再攻同目标；自伤致死则不再攻（规则 §四·小町；歧义 6） | 由 `TestAbilityKomachiHiganRetour*` 覆盖 |
+| S20 | `s20_short_time_round` | 时间缩短规则：6 人开局各用一次命莲寺卡（接收者依次为左邻、最后一位对最初行动者），之后才进正式回合（规则 §三·时间缩短） | ✅ |
+| S21 | `win_checks` | BOSS 两分支 / 自机 / 野次马个人（帕露希）胜利（规则 §一·阵营、§四） | 由 `internal/rules` 的 16 角色正反例覆盖，并将在 S23/S24 整局场景重现 |
+| S22 | `s22_ability_windows` | 未公开就用能力 → `ILLEGAL_ACTION`；公开后但不在「回合开始」窗口用回合开始专用能力 → 再次 `ILLEGAL_ACTION`（规则 §三·公开条件与 §四 的使用时机） | ✅ |
 
 ### P0：整局与专项
 
