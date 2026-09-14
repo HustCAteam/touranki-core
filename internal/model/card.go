@@ -52,3 +52,10 @@ type CardRef struct {
 	ID   string `json:"id"`
 	Text string `json:"text,omitempty"`
 }
+
+// 规则实现需要按 id 识别的卡牌；卡表由 content 提供，id 取值统一在这里定义，避免两处漂移。
+const (
+	// CardExpandedOnbashira 是守矢神社装备「エクスパンデッド・オンバシラ」：
+	// 八坂神奈子的公开限制与胜利条件追加判定都要按 id 识别它（规则 §四・八坂神奈子）。
+	CardExpandedOnbashira = "expanded_onbashira"
+)

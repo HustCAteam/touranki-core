@@ -53,6 +53,9 @@ type Player struct {
 	Kills        []KillRecord   `json:"kills,omitempty"`        // 由自己的攻击造成的击杀
 	AbilityUses  map[string]int `json:"ability_uses,omitempty"` // 能力 id → 已使用次数（含每回合计数的能力）
 	IsJudge      bool           `json:"is_judge"`               // 是否为审判员（困难 / Lunatic 模式的死亡玩家）
+	// RevealPermission 是「无视公开限制公开身份」的许可，例如蕾米莉亚受到『サーヴァントフライ』
+	// 伤害后的公开（规则 §四・公开限制）。它持久保存，公开之后由 Revealed 接管。
+	RevealPermission bool `json:"reveal_permission,omitempty"`
 }
 
 // Uses 返回某能力已使用的次数；未使用过时返回 0。

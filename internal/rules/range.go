@@ -1,0 +1,80 @@
+package rules
+
+import "touranki-core/internal/model"
+
+// SlotCount 是场所格总数；射程与相邻判断都以它为上界。
+const SlotCount = 6
+
+// InRange 报告两个场所格是否互为射程内（含同一格）。
+//
+// 射程由「成对的 2 张场所卡」构成，共 3 组（DESIGN 6.3）；因此同一场所格恒为射程内。
+func InRange(board model.Board, fromSlot, toSlot int) bool {
+	if !validSlot(fromSlot) || !validSlot(toSlot) {
+		return false
+	}
+	if fromSlot == toSlot {
+		return true
+	}
+	for _, pair := range board.Ranges {
+		if (pair[0] == fromSlot && pair[1] == toSlot) || (pair[0] == toSlot && pair[1] == fromSlot) {
+			return true
+		}
+	}
+	return false
+}
+
+// Adjacent 报告两个场所格是否相邻；相邻移动能力（八云紫 / 博丽灵梦）使用本函数。
+//
+// 注意事项：相邻关系取决于场所卡的摆放位置，与射程无关——按 Q6，相邻移动可以跨射程。
+//
+// TODO(OPEN-2): 相邻关系目前按「6 格成环」占位（格号相差 1 或 5），实物核对棋盘摆放后
+// 应改为棋盘数据；board 参数先保留位置，届时由棋盘数据参与判断。
+func Adjacent(_ model.Board, fromSlot, toSlot int) bool {
+	if !validSlot(fromSlot) || !validSlot(toSlot) || fromSlot == toSlot {
+		return false
+	}
+	diff := fromSlot - toSlot
+	if diff < 0 {
+		diff = -diff
+	}
+	return diff == 1 || diff == SlotCount-1
+}
+
+// LegalAttackTargets 返回攻击者此刻可选的攻击目标，按座位顺序排列。
+//
+// 参数：
+//   - g *model.Game：对局状态，只读。
+//   - attacker string：攻击者玩家 id。
+//
+// 返回值：射程内两个场所（含攻击者所在场所）中的其他存活玩家 id；攻击者不存在或已死亡时返回 nil。
+//
+// 注意事项：装备「歌仙与动物」时要求攻击上述全部目标，属于攻击结算的强制多目标要求（Q1），
+// 目标集合本身与本函数返回值一致，由引擎决定是否全部命中。
+func LegalAttackTargets(g *model.Game, attacker string) []string {
+	if g == nil {
+		return nil
+	}
+	attackerPlayer := playerByID(g, attacker)
+	if attackerPlayer == nil || !attackerPlayer.Alive {
+		return nil
+	}
+
+	targets := make([]string, 0, len(g.Players))
+	for _, p := range g.Players {
+		if p == nil || p.ID == attacker || !p.Alive {
+			continue
+		}
+		if InRange(g.Board, attackerPlayer.Slot, p.Slot) {
+			targets = append(targets, p.ID)
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	return targets
+}
+
+// validSlot 报告场所格编号是否落在棋盘范围内。
+func validSlot(slot int) bool {
+	return slot >= 0 && slot < SlotCount
+}
