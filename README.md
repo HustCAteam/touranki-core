@@ -307,6 +307,17 @@ Server 只做三件事：
 - `result`：`phase:"finished"` 时给出，例如
   `{"reason":"boss_all_dead","winners":[{"player":"p-2","camp":"jiki"}]}`。
 
+  `result.reason` 取值：
+
+  | 取值 | 含义 |
+  | --- | --- |
+  | `boss_all_dead` | BOSS 阵营全灭 |
+  | `jiki_all_dead` | 自机阵营全灭 |
+  | `yajiuma_deaths` | 野次马阵营死亡 3 人以上 |
+  | `yajiuma_win` | 野次马达成个人胜利条件 |
+
+  同一检查点可能同时成立多个条件（DESIGN 4.5）：`reason` 取先判定成立的那一个，`winners` 为本次检查点的全部胜者。
+
 ### 5.3 `views[player_id]`
 
 ```json
@@ -383,6 +394,7 @@ Prompt 种类（初版，可扩展；前端按 `kind` 渲染即可）：
 ```
 
 - `visibility`：`public` 或 `private`；`private` 一定带 `to` 列表（只有这些玩家能看到）。
+- `seq`：与响应信封的 `seq` 同源，即**状态版本号**：每次状态实际变化 +1（`state` 查询不变）。同一次操作产生的事件共享该次操作的新版本号，事件之间的先后由 `events` 数组顺序表达；漏掉的增量用 `since_seq`（存上一次响应的 `seq`）补齐。
 - 常用 `type`：`game_created`、`game_started`、`turn_started`、`turn_ended`、`move`、`stay`、`card_drawn`、`card_resolved`、`equipment_gained`、`equipment_lost`、`klein_drawn`、`klein_given`、`klein_resolved`、`damage`、`heal`、`revealed`、`died`、`loot`、`extra_turn`、`judge_check`、`game_over`。
 
 ### 5.6 `error`
