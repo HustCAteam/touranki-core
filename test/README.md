@@ -53,10 +53,10 @@ Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touran
 | S01 | `s01_setup_3p_normal` | create→start：发牌私有可见、场所洗定、先手、`phase=running`；观战查询（`viewer=p-9`）只出公开信息且 views 为空（README 4.9；规则 §二·准备） | ✅ |
 | S02 | `s02_readme_walkthrough` | README §6 示例会话原样复刻：骰目 7 → `choose_place` → 应招 → 命莲寺交付链（`pending.player` 变为接收者） | ✅ |
 | S03 | `s03_move_sum7_choose` | 骰目合计 7 → 弹 `choose_place`；respond 后落位并推进到 `area`；`pass`/`pass` 结束回合；`state` 不改 `seq`（规则 §二·移动） | ✅ |
-| S04 | `move_stay` | 骰目合计 = 当前场所号码 → `stay` 原地（规则 §二·移动） | ☐ 需种子探索 |
+| S04 | `s04_move_stay` | 骰目合计 = 当前场所号码 → `stay` 原地（规则 §二·移动；种子 45，由探针扫出） | ✅ |
 | S05 | `s05_area_eientei` | 永远亭 `damage 2`（`heal 1` 分支见 `internal/engine` 的剧本测试；本场景用 `respond` 选场所把玩家送到永远亭） | ✅ |
 | S06 | `s06_area_human_village` | 人类村落选守矢卡组 → 抽到装备并持有（规则 §二·人类村落） | ✅ |
-| S07 | `attack_basic` | 射程内攻击、骰差伤害、同骰失败 0 伤（规则 §二·攻击） | ☐ |
+| S07 | `s07_attack_basic` | 射程内攻击、骰差伤害（种子 1，伤害 4）；同骰失败 0 伤的分支由 `internal/engine` 的骰目分支剧本测试覆盖 | ✅ |
 | S08 | `s08_attack_out_of_range` | 射程内无合法目标 → `ILLEGAL_ACTION` 且 `seq` 不变（README 5.6） | ✅ |
 
 ### P0/P1：规则深度
