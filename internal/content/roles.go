@@ -1,0 +1,179 @@
+// Package content 提供对局所需的内容数据（角色、卡牌、场所）与效果注册机制。
+//
+// 本包只放数据与注册骨架；能力与卡牌效果的行为实现在 abilities.go（Phase 7），
+// 且任何 handler 都不得直接修改 model.Game，只能调用引擎效果 API（G-2 / G-3 / D-5）。
+package content
+
+import (
+	"sort"
+
+	"touranki-core/internal/model"
+)
+
+// 16 名角色的能力 id，格式为 <角色>_<能力>（规则 §四）。
+const (
+	// 野次马。
+	AbilityCirnoDiamondBlizzard  = "cirno_diamond_blizzard"          // 灵符「ダイアモンドブリザード」：公开后只要有可能就必须攻击
+	AbilityCirnoFreezeAtmosphere = "cirno_freeze_atmosphere"         // 冻符「フリーズアトモスフェア」：伤害 9 以上致死时公开并归零
+	AbilityKaguyaKinkakuji       = "kaguya_kinkakuji"                // 新难题「金阁寺的一枚天井」：击杀时夺走全部装备
+	AbilityKomachiHiganRetour    = "komachi_higan_retour"            // 死神「ヒガンルトゥール」：攻击后自伤 2 再攻同一目标
+	AbilityEirinLifeGame         = "eirin_life_game"                 // 苏活「生命遊戯」：把一名角色的伤害变为 7
+	AbilityEirinRisingGame       = "eirin_rising_game"               // 苏生「ライジングゲーム」：不受「永遠亭」影响，或与他人同受
+	AbilityEirinChuutenNoTenchi  = model.AbilityEirinChuutenNoTenchi // 天丸「壺中の天地」：胜利条件改为左手边玩家获胜
+	AbilityKanakoKamiNoKayu      = "kanako_kami_no_kayu"             // 筒粥「神の粥」：胜利条件追加守矢神社所在场所
+	AbilityParseeJealousy        = "parsee_jealousy"                 // 花咲爷「華やかなる仁者への嫉妬」：回合开始回复 1 点
+
+	// 自机。
+	AbilityReimuDreamSeal      = "reimu_dream_seal"       // 灵符「夢想封印」：攻击公开的 BOSS 时改一颗骰子
+	AbilityReimuDreamSealFlash = "reimu_dream_seal_flash" // 神灵「夢想封印 瞬」：移动时改为移动到相邻场所
+	AbilityMarisaMasterSpark   = "marisa_master_spark"    // 恋符「マスタースパーク」：指定一人造成 d6 伤害
+	AbilitySakuyaEternalMeek   = "sakuya_eternal_meek"    // 奇术「エターナルミーク」：指定一人造成 d4 伤害或夺装备
+	AbilityYoumuSatelliteSlash = "youmu_satellite_slash"  // 待宵反射卫星斩：受击时立刻反击（可越射程）
+	AbilitySanaeMiracleFruit   = "sanae_miracle_fruit"    // 奇迹「ミラクルフルーツ」：攻击失败或 0 伤害时重掷并回复
+
+	// BOSS。
+	AbilityRemiliaVampireFantasy = "remilia_vampire_fantasy" // 神术「吸血鬼幻想」：造成伤害的同时自回 2 点
+	AbilityYuyukoBloom           = "yuyuko_bloom"            // 樱符「完全墨染的樱花 -开花-」：按死亡人数追加回合
+	AbilityYukariShinobi         = "yukari_shinobi"          // 罔两「八云紫的神隐」：移动时改为移动到相邻场所
+	AbilityUtsuhoMegaFlare       = "utsuho_mega_flare"       // 爆符「メガフレア」：指定场所对全场造成 1 点伤害
+	AbilityUtsuhoNuclearRampage  = "utsuho_nuclear_rampage"  // 核热「核反应失控」：对骰目对应场所全场造成 3 点伤害
+	AbilityNueUnknownSeed        = "nue_unknown_seed"        // 「正体不明之种」：命莲寺卡可以任意撒谎
+	AbilityNueRyuujiBow          = "nue_ryuuji_bow"          // 恨弓「源三位赖政之弓」：指定一人造成 1 点伤害或回复 1 点
+)
+
+// 一次性卡牌与复杂装备的效果 handler id。
+const (
+	HandlerHakureiSake       = "hakurei_sake"        // 酒：指定一名玩家回复伤害（Q3）
+	HandlerHakureiEientei    = "hakurei_eientei"     // 永远亭：永琳「ライジングゲーム」对其免疫
+	HandlerHakureiServantFly = "hakurei_servant_fly" // サーヴァントフライ：对目标造成伤害，并使蕾米莉亚可以公开身份
+	HandlerMoriyaChainsaw    = "moriya_chainsaw"     // 电锯：TODO(OPEN-3) 卡面效果待补
+	HandlerMoriyaPocketWatch = "moriya_pocket_watch" // 怀表：移动时可自行决定是否发动（Q5）
+	HandlerKleinjiDamageOne  = "kleinji_damage_one"  // 命莲寺范例卡：判定一致时受到 1 点伤害
+)
+
+// Roles 返回 16 名角色的数据表，按规则 §四 逐项抄录。
+//
+// 注意事项：本函数只返回数据；胜利条件与公开限制的求值实现在 rules/win.go，
+// 行为实现在 abilities.go（G-2）。
+func Roles() map[string]model.Role {
+	return map[string]model.Role{
+		// 野次马阵营。
+		model.RoleCirno: {
+			ID: model.RoleCirno, Name: "琪露诺", Camp: model.CampYajiuma, HP: 9,
+			WinCond: model.WinCirnoSurvive,
+			Abilities: []string{
+				AbilityCirnoDiamondBlizzard,
+				AbilityCirnoFreezeAtmosphere,
+			},
+		},
+		model.RoleKaguya: {
+			ID: model.RoleKaguya, Name: "蓬莱山辉夜", Camp: model.CampYajiuma, HP: 10,
+			WinCond:   model.WinKaguyaEquipment,
+			Abilities: []string{AbilityKaguyaKinkakuji},
+		},
+		model.RoleKomachi: {
+			ID: model.RoleKomachi, Name: "小野塚小町", Camp: model.CampYajiuma, HP: 11,
+			WinCond:   model.WinKomachiKills,
+			Abilities: []string{AbilityKomachiHiganRetour},
+		},
+		model.RoleEirin: {
+			ID: model.RoleEirin, Name: "八意永琳", Camp: model.CampYajiuma, HP: 8,
+			WinCond: model.WinEirinFollow,
+			Abilities: []string{
+				AbilityEirinLifeGame,
+				AbilityEirinRisingGame,
+				AbilityEirinChuutenNoTenchi,
+			},
+		},
+		model.RoleKanako: {
+			ID: model.RoleKanako, Name: "八坂神奈子", Camp: model.CampYajiuma, HP: 12,
+			WinCond:   model.WinKanakoHpKill,
+			Reveal:    model.RevealKanakoLimit,
+			Abilities: []string{AbilityKanakoKamiNoKayu},
+		},
+		model.RoleParsee: {
+			ID: model.RoleParsee, Name: "水桥帕露希", Camp: model.CampYajiuma, HP: 11,
+			WinCond:   model.WinParseeFirstOrTwo,
+			Abilities: []string{AbilityParseeJealousy},
+		},
+
+		// 自机阵营。
+		model.RoleReimu: {
+			ID: model.RoleReimu, Name: "博丽灵梦", Camp: model.CampJiki, HP: 11,
+			WinCond: model.WinJikiCamp,
+			Abilities: []string{
+				AbilityReimuDreamSeal,
+				AbilityReimuDreamSealFlash,
+			},
+		},
+		model.RoleMarisa: {
+			ID: model.RoleMarisa, Name: "雾雨魔理沙", Camp: model.CampJiki, HP: 12,
+			WinCond:   model.WinJikiCamp,
+			Abilities: []string{AbilityMarisaMasterSpark},
+		},
+		model.RoleSakuya: {
+			ID: model.RoleSakuya, Name: "十六夜咲夜", Camp: model.CampJiki, HP: 14,
+			WinCond:   model.WinJikiCamp,
+			Abilities: []string{AbilitySakuyaEternalMeek},
+		},
+		model.RoleYoumu: {
+			ID: model.RoleYoumu, Name: "魂魄妖梦", Camp: model.CampJiki, HP: 13,
+			WinCond:   model.WinJikiCamp,
+			Reveal:    model.RevealYoumuDamage,
+			Abilities: []string{AbilityYoumuSatelliteSlash},
+		},
+		model.RoleSanae: {
+			ID: model.RoleSanae, Name: "东风谷早苗", Camp: model.CampJiki, HP: 11,
+			WinCond:   model.WinJikiCamp,
+			Abilities: []string{AbilitySanaeMiracleFruit},
+		},
+
+		// BOSS 阵营。
+		model.RoleRemilia: {
+			ID: model.RoleRemilia, Name: "蕾米莉亚・斯卡蕾特", Camp: model.CampBoss, HP: 13,
+			WinCond:   model.WinBossCamp,
+			Reveal:    model.RevealRemiliaDamage,
+			Abilities: []string{AbilityRemiliaVampireFantasy},
+		},
+		model.RoleYuyuko: {
+			ID: model.RoleYuyuko, Name: "西行寺幽幽子", Camp: model.CampBoss, HP: 14,
+			WinCond:   model.WinBossCamp,
+			Abilities: []string{AbilityYuyukoBloom},
+		},
+		model.RoleYukari: {
+			ID: model.RoleYukari, Name: "八云紫", Camp: model.CampBoss, HP: 12,
+			WinCond:   model.WinBossCamp,
+			Reveal:    model.RevealYukariDamage,
+			Abilities: []string{AbilityYukariShinobi},
+		},
+		model.RoleUtsuho: {
+			ID: model.RoleUtsuho, Name: "灵乌路空", Camp: model.CampBoss, HP: 11,
+			WinCond: model.WinBossCamp,
+			Abilities: []string{
+				AbilityUtsuhoMegaFlare,
+				AbilityUtsuhoNuclearRampage,
+			},
+		},
+		model.RoleNue: {
+			ID: model.RoleNue, Name: "封兽鵺", Camp: model.CampBoss, HP: 11,
+			WinCond: model.WinBossCamp,
+			Abilities: []string{
+				AbilityNueUnknownSeed,
+				AbilityNueRyuujiBow,
+			},
+		},
+	}
+}
+
+// RolesByCamp 返回各阵营的角色 id 列表，按 id 字典序排列（顺序确定，R-5）。
+func RolesByCamp(roles map[string]model.Role) map[model.Camp][]string {
+	grouped := map[model.Camp][]string{}
+	for id, role := range roles {
+		grouped[role.Camp] = append(grouped[role.Camp], id)
+	}
+	for camp, ids := range grouped {
+		sort.Strings(ids)
+		grouped[camp] = ids
+	}
+	return grouped
+}
