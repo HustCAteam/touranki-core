@@ -232,9 +232,10 @@ Server 只做三件事：
 ```
 
 - 不改变状态，`seq` 不变；任何 `phase`（含 `finished`）都可查询，供终局展示与回放使用——`GAME_FINISHED` 只发生在变更类操作上。
-- `viewer` 指定对局内玩家时，`views` 只包含该玩家（重连场景）。
-- `viewer` 指定的 id 不在对局玩家列表中时，视为**观战查询**：只返回公开 `state` 与公开事件，`views` 为空对象、不含任何 `private` 信息；观战准入与频率限制由 Server 决定，Core 不管理观战权限（对应 `AGENTS.md` OPEN-11 的协议预留）。
+- `viewer` 指定对局内玩家时，`views` 只包含该玩家（重连场景）；`events` 也只返回该玩家可见的事件（公开事件 + `to` 含该玩家的事件），`pending.private_info` 仅在 `viewer` 等于 `pending.player` 时出现——响应是直接发给该玩家的，不得夹带他人私有信息。
+- `viewer` 指定的 id 不在对局玩家列表中时，视为**观战查询**：只返回公开 `state` 与公开事件，`views` 为空对象、不含任何 `private` 信息（`pending` 保留但省略 `private_info`）；观战准入与频率限制由 Server 决定，Core 不管理观战权限（对应 `AGENTS.md` OPEN-11 的协议预留）。
 - `since_seq` 指定时，`events` 只返回 `seq > since_seq` 的事件（观战查询同理，只含公开事件）。
+- 不带 `viewer` 的查询（含变更类请求的响应）是**广播模式**：`events` 返回全部事件、`views` 含全部玩家的私有信息，由 Server 按 `to` / `pending.player` / `views[player_id]` 逐人过滤分发（Server README 的分发规则）；响应本身不直接面向单一玩家。
 
 ---
 
@@ -339,7 +340,7 @@ Server 只做三件事：
 ```
 
 - `klein_memory`：本人作为抽卡者 / 接收者见过的命莲寺卡（规则规定不可外传）。
-- `abilities.usable`：当前时点是否可用（含时机、次数、公开条件），供前端高亮按钮。
+- `abilities.usable`：当前时点能否**主动**使用。求值含：规则开关（`abilities`）、公开要求（鵺例外）、次数窗口与时机窗口（如「回合开始」型能力仅在自己回合的 `turn_start` 步骤为 true，附加可用条件如帕露希「伤害不是最低」也计入）；引擎钩子型（灵梦改骰、妖梦反击、小町再攻击、早苗重掷）与纯被动型恒为 `false`——它们的发动时机由引擎以 `pending` 询问，不提供主动入口。供前端高亮按钮。
 
 ### 5.4 `pending`（待处理选择）
 
@@ -363,7 +364,7 @@ Server 只做三件事：
 - 同一时刻**最多一个 `pending`**；解决后 Core 自动继续结算并返回下一个。
 - `prompt_id` 由对局内**单调递增计数器**生成，格式 `pr-<N>`（从 1 起）；禁止随机生成——它是 `Game` 状态的一部分，随机取值会破坏确定性（同种子 + 同操作序列 ⇒ 同结果）。
 - `options` 已按规则预计算好，前端不需要懂规则。
-- `private_info` 只在该玩家有权限看到时出现（如命莲寺卡内容、能力详情）。
+- `private_info` 只在查看者有权限看到时出现（如命莲寺卡内容、能力详情）：`viewer` 为 `pending.player` 时保留；`viewer` 为对局内其他玩家时省略；观战查询省略；`viewer` 为空（广播模式）时保留，由 Server 只把 `pending` 发给 `pending.player`。
 - 恢复方式：`{"type":"respond","prompt_id":"pr-2","value":"obey"}`；`respond.value` 的 JSON 类型与 `pending.kind` 对应，见下表「value 类型」列。
 
 Prompt 种类（初版，可扩展；前端按 `kind` 渲染即可）：
@@ -394,6 +395,7 @@ Prompt 种类（初版，可扩展；前端按 `kind` 渲染即可）：
 ```
 
 - `visibility`：`public` 或 `private`；`private` 一定带 `to` 列表（只有这些玩家能看到）。
+- 视角过滤：`viewer` 为对局玩家时，`private` 事件仅当 `to` 含该玩家时返回；观战查询只含公开事件；`viewer` 为空（广播模式）时返回全部事件，由 Server 按 `to` 逐人过滤后分发。
 - `seq`：与响应信封的 `seq` 同源，即**状态版本号**：每次状态实际变化 +1（`state` 查询不变）。同一次操作产生的事件共享该次操作的新版本号，事件之间的先后由 `events` 数组顺序表达；漏掉的增量用 `since_seq`（存上一次响应的 `seq`）补齐。
 - 常用 `type`：`game_created`、`game_started`、`turn_started`、`turn_ended`、`move`、`stay`、`card_drawn`、`card_resolved`、`equipment_gained`、`equipment_lost`、`klein_drawn`、`klein_given`、`klein_resolved`、`damage`、`heal`、`revealed`、`died`、`loot`、`extra_turn`、`judge_check`、`game_over`。
 

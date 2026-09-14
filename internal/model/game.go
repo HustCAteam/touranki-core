@@ -32,21 +32,24 @@ const (
 //
 // 注意事项：除 engine 外任何包都不得修改本结构；Events 只追加不修改。
 type Game struct {
-	ID        string           `json:"id"`                // 对局 id，由调用方生成并保证唯一
-	Ruleset   Ruleset          `json:"ruleset"`           // 本局启用的规则开关
-	Phase     Phase            `json:"phase"`             // 对局阶段
-	Players   []*Player        `json:"players"`           // 按座位顺序排列的玩家
-	Board     Board            `json:"board"`             // 棋盘：场所排列、骰目分布、射程
-	Decks     map[DeckID]*Deck `json:"decks"`             // 三类卡组的剩余牌序与弃牌堆
-	Turn      TurnState        `json:"turn"`              // 当前回合
-	Stack     []Frame          `json:"stack"`             // 结算栈，栈顶为切片最后一个元素
-	Pending   *Pending         `json:"pending,omitempty"` // 当前阻塞等待的选择，同一时刻最多 1 个
-	Events    []Event          `json:"events"`            // 事件日志，按 seq 递增追加
-	RNG       rng.State        `json:"rng"`               // 随机源状态：种子 + 抽取次数
-	Seq       int64            `json:"seq"`               // 状态版本号，每次状态实际变化 +1
-	PromptSeq int64            `json:"prompt_seq"`        // prompt_id 计数器，下一个 Pending 取 pr-<PromptSeq+1>
-	Round     int              `json:"round"`             // 轮次，从 1 起
-	Result    *Result          `json:"result,omitempty"`  // 终局结果，仅 phase 为 finished 时非空
+	ID      string           `json:"id"`      // 对局 id，由调用方生成并保证唯一
+	Ruleset Ruleset          `json:"ruleset"` // 本局启用的规则开关
+	Phase   Phase            `json:"phase"`   // 对局阶段
+	Players []*Player        `json:"players"` // 按座位顺序排列的玩家
+	Board   Board            `json:"board"`   // 棋盘：场所排列、骰目分布、射程
+	Decks   map[DeckID]*Deck `json:"decks"`   // 三类卡组的剩余牌序与弃牌堆
+	Turn    TurnState        `json:"turn"`    // 当前回合
+	Stack   []Frame          `json:"stack"`   // 结算栈，栈顶为切片最后一个元素
+	// WinCheckNeeded 表示装备所有权转移后有待胜负检查：由调度循环在帧边界消费
+	//（engine/resolve.go 的 run），不在 GainEquipment 里直接压帧，以免打乱当前帧的弹栈顺序。
+	WinCheckNeeded bool      `json:"win_check_needed,omitempty"`
+	Pending        *Pending  `json:"pending,omitempty"` // 当前阻塞等待的选择，同一时刻最多 1 个
+	Events         []Event   `json:"events"`            // 事件日志，按 seq 递增追加
+	RNG            rng.State `json:"rng"`               // 随机源状态：种子 + 抽取次数
+	Seq            int64     `json:"seq"`               // 状态版本号，每次状态实际变化 +1
+	PromptSeq      int64     `json:"prompt_seq"`        // prompt_id 计数器，下一个 Pending 取 pr-<PromptSeq+1>
+	Round          int       `json:"round"`             // 轮次，从 1 起
+	Result         *Result   `json:"result,omitempty"`  // 终局结果，仅 phase 为 finished 时非空
 	// JudgeCards 是困难 / Lunatic 模式下多出来的角色卡 id（审判员开局确认，不对其他玩家公开）。
 	JudgeCards []string `json:"judge_cards,omitempty"`
 }

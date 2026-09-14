@@ -38,8 +38,8 @@ type KleinMemoryEntry struct {
 
 // AbilityState 是能力当前的可用状态。
 //
-// 注意事项：TODO(Phase 7)：usable 目前恒为 false；能力落地后按时机、次数与公开条件计算
-// （Core README 5.3 的 abilities[].usable）。
+// 注意事项：usable 表示「此刻能否主动使用」（含公开要求、次数与时机窗口）；引擎钩子型
+// 与纯被动型恒为 false（README 5.3），求值见 content.AbilityUsableNow。
 type AbilityState struct {
 	ID     string `json:"id"`
 	Usable bool   `json:"usable"`
@@ -68,15 +68,17 @@ type ViewOptions struct {
 // 返回值：
 //   - State：公开状态（等同 views[*].public）。
 //   - map[string]View：按玩家 id 索引的视图；观战查询为空对象。
-//   - []Event：事件增量；观战查询只含公开事件。
+//   - []Event：事件增量；可见性按视角过滤（README 4.9 / 5.5）。
 //
 // 注意事项：viewer 不是对局玩家时视为观战查询（Core README 4.9）：只出公开状态与公开事件，
-// views 为空且不含任何 private 信息。
+// views 为空且不含任何 private 信息。viewer 为对局玩家时（重连场景）响应直接面向该玩家，
+// 事件与 pending 的私有信息都按其视角裁剪；viewer 为空是广播模式，返回全部事件，
+// 由 Server 按 to / pending.player / views[player_id] 逐人分发。
 func Build(g *model.Game, set *content.Set, opts ViewOptions) (State, map[string]View, []Event) {
 	state := BuildState(g, set, opts.Debug)
 	views := map[string]View{}
-	publicOnly := false
 
+	var events []Event
 	switch {
 	case opts.Viewer == "":
 		for _, p := range g.Players {
@@ -85,16 +87,31 @@ func Build(g *model.Game, set *content.Set, opts ViewOptions) (State, map[string
 			}
 			views[p.ID] = View{Public: state, Private: buildPrivate(g, set, p)}
 		}
+		events = BuildEvents(g, opts.SinceSeq, EventsAll)
 	case findPlayer(g, opts.Viewer) != nil:
 		viewer := findPlayer(g, opts.Viewer)
 		views[opts.Viewer] = View{Public: state, Private: buildPrivate(g, set, viewer)}
+		events = BuildEventsVisibleTo(g, opts.SinceSeq, opts.Viewer)
 	default:
 		// 观战：只公开信息。
-		publicOnly = true
+		events = BuildEvents(g, opts.SinceSeq, EventsPublicOnly)
 	}
-
-	events := BuildEvents(g, opts.SinceSeq, publicOnly)
 	return state, views, events
+}
+
+// BuildEventsVisibleTo 过滤出某玩家可见的事件：公开事件 + to 含该玩家的事件（README 4.9）。
+func BuildEventsVisibleTo(g *model.Game, sinceSeq int64, playerID string) []Event {
+	events := make([]Event, 0, len(g.Events))
+	for _, event := range g.Events {
+		if event.Seq <= sinceSeq {
+			continue
+		}
+		if !eventVisible(event, EventsVisibleTo, playerID) {
+			continue
+		}
+		events = append(events, buildEvent(event))
+	}
+	return events
 }
 
 // buildPrivate 组装一名玩家的私有信息。
@@ -124,8 +141,11 @@ func buildPrivate(g *model.Game, set *content.Set, p *model.Player) Private {
 	}
 	if role, ok := set.Role(p.Role); ok {
 		for _, abilityID := range role.Abilities {
-			used := p.Uses(abilityID) > 0
-			private.Abilities = append(private.Abilities, AbilityState{ID: abilityID, Usable: false, Used: used})
+			private.Abilities = append(private.Abilities, AbilityState{
+				ID:     abilityID,
+				Usable: content.AbilityUsableNow(g, set, p.ID, abilityID),
+				Used:   p.Uses(abilityID) > 0,
+			})
 		}
 	}
 	return private

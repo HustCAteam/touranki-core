@@ -42,6 +42,56 @@ func newAbilityGame(t *testing.T, seed int64, players int) (*engine.Engine, *mod
 	return e, g
 }
 
+// TestAbilityUsableNow 表驱动验证 usable 求值：规则开关、公开要求（鵺例外）、
+// 次数窗口与时机窗口（README 5.3 的语义与引擎询问队列同源）。
+func TestAbilityUsableNow(t *testing.T) {
+	set := content.Default()
+	build := func(rs model.Ruleset, revealed bool, step model.Step, turnOf string, uses int, role string, ability string) bool {
+		g := &model.Game{
+			Ruleset: rs,
+			Players: []*model.Player{
+				{ID: "p-1", Name: "A", Seat: 0, Alive: true, Role: role, Revealed: revealed},
+			},
+			Turn: model.TurnState{Player: turnOf, Step: step},
+		}
+		if uses > 0 {
+			g.Players[0].AddUse(ability)
+		}
+		return content.AbilityUsableNow(g, set, "p-1", ability)
+	}
+
+	turnStart := model.Ruleset{Mode: model.ModeNormal, Abilities: true}
+	tests := []struct {
+		name    string
+		rs      model.Ruleset
+		reveal  bool
+		step    model.Step
+		turn    string
+		uses    int
+		role    string
+		ability string
+		want    bool
+	}{
+		{name: "ok_revealed_at_turn_start", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: true},
+		{name: "not_turn_start_step", rs: turnStart, reveal: true, step: model.StepMove, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
+		{name: "not_own_turn", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-2", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
+		{name: "hidden_role", rs: turnStart, reveal: false, step: model.StepTurnStart, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
+		{name: "abilities_disabled", rs: model.Ruleset{Mode: model.ModeBasic}, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
+		{name: "already_used", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", uses: 1, role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
+		{name: "nue_exception_hidden", rs: turnStart, reveal: false, step: model.StepTurnStart, turn: "p-1", role: model.RoleNue, ability: content.AbilityNueRyuujiBow, want: true},
+		{name: "passive_never_usable", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleYukari, ability: content.AbilityYukariShinobi, want: false},
+		{name: "hook_ability_never_usable", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleYoumu, ability: content.AbilityYoumuSatelliteSlash, want: false},
+		{name: "not_owned", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityNueRyuujiBow, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := build(tt.rs, tt.reveal, tt.step, tt.turn, tt.uses, tt.role, tt.ability); got != tt.want {
+				t.Errorf("AbilityUsableNow = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // doOK 执行一次操作并要求成功。
 func doOK(t *testing.T, e *engine.Engine, g *model.Game, action engine.Action) []model.Event {
 	t.Helper()

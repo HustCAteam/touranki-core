@@ -56,24 +56,61 @@ type CardBrief struct {
 	Text string `json:"text,omitempty"`
 }
 
+// EventVisibility 决定事件日志的过滤策略（README 5.5 的视角过滤）。
+type EventVisibility int
+
+// 事件可见性取值。
+const (
+	// EventsAll：广播模式（viewer 为空）：返回全部事件，由 Server 按 to 逐人过滤后分发。
+	EventsAll EventVisibility = iota
+	// EventsVisibleTo：玩家视角：公开事件 + to 含目标玩家的事件（README 4.9）。
+	EventsVisibleTo
+	// EventsPublicOnly：观战查询：仅公开事件（README 4.9）。
+	EventsPublicOnly
+)
+
 // BuildEvents 过滤事件日志。
 //
 // 参数：
 //   - g *model.Game：对局状态，只读。
 //   - sinceSeq int64：只返回 seq 大于该值的事件（0 表示全部）。
-//   - publicOnly bool：观战查询只输出公开事件（Core README 4.9）。
-func BuildEvents(g *model.Game, sinceSeq int64, publicOnly bool) []Event {
+//   - visibility EventVisibility：过滤策略，见 EventsAll 等取值。
+func BuildEvents(g *model.Game, sinceSeq int64, visibility EventVisibility) []Event {
 	events := make([]Event, 0, len(g.Events))
 	for _, event := range g.Events {
 		if event.Seq <= sinceSeq {
 			continue
 		}
-		if publicOnly && event.Visibility != model.VisibilityPublic {
+		if !eventVisible(event, visibility) {
 			continue
 		}
 		events = append(events, buildEvent(event))
 	}
 	return events
+}
+
+// eventVisible 报告事件在给定策略下是否可见。
+//
+// 注意事项：visibleFor 仅在玩家视角下使用；其余策略与玩家 id 无关。
+func eventVisible(event model.Event, visibility EventVisibility, visibleFor ...string) bool {
+	if event.Visibility == model.VisibilityPublic {
+		return true
+	}
+	switch visibility {
+	case EventsAll:
+		return true
+	case EventsVisibleTo:
+		for _, playerID := range visibleFor {
+			for _, to := range event.To {
+				if to == playerID {
+					return true
+				}
+			}
+		}
+		return false
+	default: // EventsPublicOnly
+		return false
+	}
 }
 
 // buildEvent 转换单条事件。

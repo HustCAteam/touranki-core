@@ -74,9 +74,11 @@ func (r *runner) resetTurnUses(p *model.Player) {
 }
 
 // turnStartAbilities 返回玩家回合开始需要逐个询问的能力 id（按角色能力表顺序）。
+//
+// 注意事项：求值复用 content.AbilityUsableNow（与视图层 abilities[].usable 同源，避免两份判定脱节）。
 func (r *runner) turnStartAbilities(player string) []string {
 	p := playerByID(r.game, player)
-	if p == nil || !r.abilitiesUsable(p) {
+	if p == nil {
 		return nil
 	}
 	role, ok := r.role(p)
@@ -86,17 +88,9 @@ func (r *runner) turnStartAbilities(player string) []string {
 
 	queue := make([]string, 0, len(role.Abilities))
 	for _, abilityID := range role.Abilities {
-		spec, ok := r.engine.content.AbilitySpec(abilityID)
-		if !ok || !spec.TurnStart || spec.Handler == nil {
-			continue
+		if content.AbilityUsableNow(r.game, r.engine.content, player, abilityID) {
+			queue = append(queue, abilityID)
 		}
-		if !r.usageAvailable(p, abilityID, spec) {
-			continue
-		}
-		if spec.Available != nil && !spec.Available(r.game, player) {
-			continue
-		}
-		queue = append(queue, abilityID)
 	}
 	return queue
 }

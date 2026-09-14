@@ -159,7 +159,6 @@ func TestView_Privacy(t *testing.T) {
 
 func TestView_Spectator(t *testing.T) {
 	g, set := buildGame(t, 999)
-	privateSeen := false
 	g.Events = append(g.Events, model.Event{
 		Seq:        g.Seq,
 		Type:       model.EventKleinDrawn,
@@ -178,11 +177,8 @@ func TestView_Spectator(t *testing.T) {
 		}
 		for _, event := range events {
 			if event.Visibility == string(model.VisibilityPrivate) {
-				privateSeen = true
+				t.Errorf("player viewer must not see others' private events: %s to %v", event.Type, event.To)
 			}
-		}
-		if !privateSeen {
-			t.Error("a player viewer must receive private events (Server filters by `to`)")
 		}
 	})
 
@@ -198,6 +194,19 @@ func TestView_Spectator(t *testing.T) {
 		}
 	})
 
+	t.Run("broadcast", func(t *testing.T) {
+		_, _, events := proto.Build(g, set, proto.ViewOptions{})
+		seen := false
+		for _, event := range events {
+			if event.Visibility == string(model.VisibilityPrivate) {
+				seen = true
+			}
+		}
+		if !seen {
+			t.Error("broadcast mode must include private events (Server filters by `to`)")
+		}
+	})
+
 	t.Run("since_seq", func(t *testing.T) {
 		_, _, events := proto.Build(g, set, proto.ViewOptions{SinceSeq: g.Events[0].Seq})
 		for _, event := range events {
@@ -206,6 +215,98 @@ func TestView_Spectator(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestView_PlayerViewerPrivateEvents 验证玩家视角的事件过滤（README 4.9 / 5.5）：
+// 只能看到公开事件与 to 含自己的私有事件，他人的命莲寺卡面不得泄漏。
+func TestView_PlayerViewerPrivateEvents(t *testing.T) {
+	g, set := buildGame(t, 777)
+	g.Events = append(g.Events,
+		model.Event{
+			Seq:        g.Seq,
+			Type:       model.EventKleinDrawn,
+			Visibility: model.VisibilityPrivate,
+			To:         []string{"p-1"},
+			Data:       model.EventData{Player: "p-1"},
+		},
+		model.Event{
+			Seq:        g.Seq,
+			Type:       model.EventKleinGiven,
+			Visibility: model.VisibilityPrivate,
+			To:         []string{"p-1", "p-2"},
+			Data:       model.EventData{Player: "p-1"},
+		},
+	)
+
+	_, _, events := proto.Build(g, set, proto.ViewOptions{Viewer: "p-2"})
+	for _, event := range events {
+		if event.Visibility != string(model.VisibilityPrivate) {
+			continue
+		}
+		allowed := false
+		for _, to := range event.To {
+			if to == "p-2" {
+				allowed = true
+			}
+		}
+		if !allowed {
+			t.Errorf("p-2 must not see private event %s to %v", event.Type, event.To)
+		}
+	}
+	if len(events) == 0 {
+		t.Fatal("viewer must still see public events")
+	}
+}
+
+// TestView_AbilityUsable 验证 abilities[].usable 的时机窗口（README 5.3）。
+func TestView_AbilityUsable(t *testing.T) {
+	g, set := buildGame(t, 321)
+	// 把当前回合玩家设为已公开的魔理沙，停在 turn_start 步骤。
+	turn := g.Turn.Player
+	for _, p := range g.Players {
+		if p.ID == turn {
+			p.Role = model.RoleMarisa
+			p.Revealed = true
+		}
+	}
+	g.Turn.Step = model.StepTurnStart
+
+	_, views, _ := proto.Build(g, set, proto.ViewOptions{Viewer: turn})
+	view, ok := views[turn]
+	if !ok {
+		t.Fatalf("view for %q missing", turn)
+	}
+	for _, ability := range view.Private.Abilities {
+		if ability.ID != content.AbilityMarisaMasterSpark {
+			continue
+		}
+		if !ability.Usable {
+			t.Error("master spark must be usable at own turn_start step")
+		}
+	}
+
+	// 离开 turn_start 步骤后不再可用。
+	g.Turn.Step = model.StepMove
+	_, views, _ = proto.Build(g, set, proto.ViewOptions{Viewer: turn})
+	for _, ability := range views[turn].Private.Abilities {
+		if ability.ID == content.AbilityMarisaMasterSpark && ability.Usable {
+			t.Error("master spark must not be usable outside turn_start step")
+		}
+	}
+
+	// 未公开的玩家不能用能力（鵺例外）。
+	for _, p := range g.Players {
+		if p.ID != turn {
+			p.Role = model.RoleMarisa
+			p.Revealed = false
+			_, views, _ = proto.Build(g, set, proto.ViewOptions{Viewer: p.ID})
+			for _, ability := range views[p.ID].Private.Abilities {
+				if ability.Usable {
+					t.Errorf("hidden %s must not be usable", ability.ID)
+				}
+			}
+		}
+	}
 }
 
 func TestView_DebugExposesTruth(t *testing.T) {
@@ -235,7 +336,7 @@ func TestPending_ValueTypes(t *testing.T) {
 		Context: model.PromptContext{Card: &model.CardRef{ID: "kleinji-07", Text: "..."}},
 	}
 
-	built := proto.BuildPending(pending)
+	built := proto.BuildPending(pending, "")
 	if built == nil {
 		t.Fatal("BuildPending returned nil")
 	}
@@ -257,7 +358,44 @@ func TestPending_ValueTypes(t *testing.T) {
 		}
 	}
 
-	if proto.BuildPending(nil) != nil {
+	if proto.BuildPending(nil, "") != nil {
 		t.Error("BuildPending(nil) must be nil")
+	}
+}
+
+// TestPending_PrivateInfoVisibility 验证 pending.private_info 的视角过滤（README 5.4）：
+// 仅 pending.player（或广播模式）可见，其他玩家视角与观战必须省略。
+func TestPending_PrivateInfoVisibility(t *testing.T) {
+	pending := &model.Pending{
+		ID:     "pr-3",
+		Player: "p-1",
+		Kind:   model.PromptKleinResolve,
+		Text:   "命莲寺卡：请按卡片指示处理",
+		Context: model.PromptContext{Card: &model.CardRef{
+			ID:   "kleinji-07",
+			Text: "你其实是『ボス』吧。受到 1 点伤害。",
+		}},
+	}
+
+	tests := []struct {
+		name   string
+		viewer string
+		want   bool
+	}{
+		{name: "owner", viewer: "p-1", want: true},
+		{name: "other_player", viewer: "p-2", want: false},
+		{name: "spectator", viewer: "p-9", want: false},
+		{name: "broadcast", viewer: "", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			built := proto.BuildPending(pending, tt.viewer)
+			if built == nil {
+				t.Fatal("BuildPending returned nil")
+			}
+			if got := built.PrivateInfo != nil; got != tt.want {
+				t.Errorf("viewer %q private_info = %v, want %v", tt.viewer, got, tt.want)
+			}
+		})
 	}
 }

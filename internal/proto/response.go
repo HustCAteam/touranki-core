@@ -77,7 +77,7 @@ func Success(requestID, gameID string, g *model.Game, set *content.Set, opts Vie
 		Error:     nil,
 		State:     &state,
 		Views:     views,
-		Pending:   BuildPending(g.Pending),
+		Pending:   BuildPending(g.Pending, opts.Viewer),
 		Events:    events,
 	}
 }

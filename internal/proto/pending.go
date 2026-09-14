@@ -47,7 +47,13 @@ type PrivateInfo struct {
 }
 
 // BuildPending 把模型层的待处理选择转成 DTO；没有等待中的选择时返回 nil。
-func BuildPending(pending *model.Pending) *Pending {
+//
+// 参数：
+//   - pending *model.Pending：模型层的待处理选择。
+//   - viewer string：视角玩家 id；为空（广播模式）时保留 private_info，由 Server 只把
+//     pending 发给 pending.player；非空且不等于 pending.player 时省略 private_info
+//     （响应直接面向该玩家，不得泄漏他人私有信息，README 5.4）。
+func BuildPending(pending *model.Pending, viewer string) *Pending {
 	if pending == nil {
 		return nil
 	}
@@ -63,7 +69,7 @@ func BuildPending(pending *model.Pending) *Pending {
 	for _, option := range pending.Options {
 		built.Options = append(built.Options, Option{Value: optionValue(option.Value), Label: option.Label})
 	}
-	if pending.Context.Card != nil {
+	if pending.Context.Card != nil && (viewer == "" || viewer == pending.Player) {
 		built.PrivateInfo = &PrivateInfo{
 			Card: &CardBrief{ID: pending.Context.Card.ID, Text: pending.Context.Card.Text},
 		}

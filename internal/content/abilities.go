@@ -142,6 +142,71 @@ func anyPlayerDead(game *model.Game, _ string) bool {
 	return deadPlayerCount(game) > 0
 }
 
+// AbilityUsableNow 求值某玩家此刻能否**主动**使用某能力，供视图层计算 abilities[].usable
+// （README 5.3），也与引擎侧的询问队列同源（engine.turnStartAbilities 复用本函数）。
+//
+// 参数：
+//   - g *model.Game：对局状态，只读。
+//   - set *Set：内容集合（角色表与能力注册表）。
+//   - playerID string：能力拥有者的玩家 id。
+//   - abilityID string：能力 id。
+//
+// 返回值：是否可主动使用。
+//
+// 注意事项：求值含规则开关（abilities）、公开要求（鵺「正体不明之种」例外）、拥有关系、
+// 次数与时机窗口、附加可用条件；引擎钩子型（非 TurnStart 的主动能力）与纯被动型恒为
+// false——它们的发动时机由引擎以 pending 询问，不提供主动入口（规则 §三・特殊能力）。
+func AbilityUsableNow(g *model.Game, set *Set, playerID, abilityID string) bool {
+	if g == nil || set == nil {
+		return false
+	}
+	p := findPlayer(g, playerID)
+	if p == nil || !p.Alive {
+		return false
+	}
+	if !g.Ruleset.Abilities {
+		return false
+	}
+	// 未公开不能使用能力；鵺例外（规则 §三・特殊能力、§四・封兽鵺）。
+	if !p.Revealed && !roleHasAbility(set, p.Role, AbilityNueUnknownSeed) {
+		return false
+	}
+	if !roleHasAbility(set, p.Role, abilityID) {
+		return false
+	}
+	spec, ok := set.AbilitySpec(abilityID)
+	if !ok || spec.Handler == nil || !spec.TurnStart {
+		return false
+	}
+	// 「在自己回合开始时使用」的窗口（规则 §四 各能力）。
+	if g.Turn.Player != playerID || g.Turn.Step != model.StepTurnStart {
+		return false
+	}
+	if spec.Usage == UsageOnce || spec.Usage == UsagePerTurn {
+		if p.Uses(abilityID) > 0 {
+			return false
+		}
+	}
+	if spec.Available != nil && !spec.Available(g, playerID) {
+		return false
+	}
+	return true
+}
+
+// roleHasAbility 报告角色的能力表里是否登记了给定能力 id。
+func roleHasAbility(set *Set, roleID, abilityID string) bool {
+	role, ok := set.Role(roleID)
+	if !ok {
+		return false
+	}
+	for _, id := range role.Abilities {
+		if id == abilityID {
+			return true
+		}
+	}
+	return false
+}
+
 // alivePlayerIDs 返回按座位顺序排列的存活玩家 id（供成对象的能力使用）。
 func alivePlayerIDs(game *model.Game) []string {
 	if game == nil {

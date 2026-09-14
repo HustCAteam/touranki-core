@@ -119,6 +119,39 @@ func TestArea_MagicForest(t *testing.T) {
 		}
 	})
 
+	t.Run("kaguya_wins_immediately", func(t *testing.T) {
+		e := newEngine()
+		g := prepareTurn(t, e, 3, 4, model.PlaceMagicForest, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+		turn := g.Turn.Player
+		holder := otherPlayer(g)
+		forceRole(g, turn, model.RoleKaguya)
+		// 辉夜已持 3 种装备，夺取第 4 种的瞬间获胜（规则 §二・胜负：于那一瞬间结束）。
+		playerByID(g, turn).Equipment = []string{
+			"moriya_reaper_scythe", "moriya_phoenix", "moriya_pocket_watch",
+		}
+		playerByID(g, holder).Equipment = []string{"moriya_chainsaw"}
+
+		events := doOK(t, e, g, engine.Action{
+			Type: engine.ActionArea, From: turn,
+			Place: model.PlaceMagicForest, Card: "moriya_chainsaw",
+		})
+		if _, ok := findEvent(events, model.EventGameOver); !ok {
+			t.Fatalf("missing game_over in %v（辉夜第 4 件装备的瞬间必须结束）", eventTypes(events))
+		}
+		if g.Phase != model.PhaseFinished {
+			t.Fatalf("phase = %q, want finished", g.Phase)
+		}
+		winner := false
+		for _, w := range g.Result.Winners {
+			if w.Player == turn {
+				winner = true
+			}
+		}
+		if !winner {
+			t.Errorf("winners = %v, want kaguya %q", g.Result.Winners, turn)
+		}
+	})
+
 	t.Run("wrong_card_is_rejected", func(t *testing.T) {
 		e := newEngine()
 		g := prepareTurn(t, e, 3, 4, model.PlaceMagicForest, model.Ruleset{Mode: model.ModeNormal})
@@ -264,6 +297,38 @@ func TestArea_ShrineDrawsEquipment(t *testing.T) {
 	}
 	if got := len(playerByID(g, turn).Equipment); got != 1 {
 		t.Errorf("equipment count = %d, want 1", got)
+	}
+}
+
+// TestArea_ShrineDrawKaguyaFourth 验证辉夜在神社抽到第 4 种装备的瞬间对局立即结束
+// （规则 §二・胜负：任何一位玩家达成胜利条件的瞬间游戏结束；DESIGN 4.5 装备转移也触发检查点）。
+func TestArea_ShrineDrawKaguyaFourth(t *testing.T) {
+	e := newEngine()
+	g := prepareTurn(t, e, 6, 3, model.PlaceMoriya, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+
+	turn := g.Turn.Player
+	forceRole(g, turn, model.RoleKaguya)
+	playerByID(g, turn).Equipment = []string{
+		"moriya_reaper_scythe", "moriya_phoenix", "moriya_pocket_watch",
+	}
+
+	events := doOK(t, e, g, engine.Action{
+		Type: engine.ActionArea, From: turn, Place: model.PlaceMoriya,
+	})
+	if _, ok := findEvent(events, model.EventGameOver); !ok {
+		t.Fatalf("missing game_over in %v（第 4 件装备的瞬间必须结束）", eventTypes(events))
+	}
+	if g.Phase != model.PhaseFinished || g.Result == nil {
+		t.Fatalf("phase = %q result = %v, want finished", g.Phase, g.Result)
+	}
+	winner := false
+	for _, w := range g.Result.Winners {
+		if w.Player == turn {
+			winner = true
+		}
+	}
+	if !winner {
+		t.Errorf("winners = %v, want kaguya %q", g.Result.Winners, turn)
 	}
 }
 
