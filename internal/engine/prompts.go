@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"strconv"
 
 	"touranki-core/internal/model"
 )
@@ -16,18 +17,48 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 		return r.applyChoosePlace(pending, option)
 	case model.PromptChoosePlayer:
 		return r.applyChoosePlayer(pending, option)
+	case model.PromptChooseDice:
+		return r.applyChooseDice(pending, option)
+	case model.PromptChoosePlaceCard:
+		return r.applyChoosePlaceCard(pending, option)
 	case model.PromptKleinResolve:
 		return r.applyKleinResolve(pending, option)
 	case model.PromptChooseEquipment:
 		return r.applyLootChoice(pending, option)
 	case model.PromptYesNo:
 		return r.applyYesNo(pending, option)
-	case model.PromptChooseDeck, model.PromptChooseMode,
-		model.PromptChooseDice, model.PromptChoosePlaceCard:
-		// TODO(Phase 7B): 灵梦改骰、空指定场所等能力相关的选择。
+	case model.PromptChooseDeck, model.PromptChooseMode:
+		// TODO(Phase 7B): 人类村落 / 永远亭的选择在动作参数里携带，不走 prompt。
 		return fmt.Errorf("engine: prompt %q: %w", pending.Kind, ErrIllegalAction)
 	}
 	return fmt.Errorf("engine: unknown prompt %q: %w", pending.Kind, ErrIllegalAction)
+}
+
+// applyChooseDice 处理「选骰子与点数」：把选择作为 params 交回能力（灵梦「夢想封印」）。
+func (r *runner) applyChooseDice(pending *model.Pending, option model.Option) error {
+	dice := option.Value.Dice
+	if dice == nil || pending.Context.Ability == "" {
+		return fmt.Errorf("engine: choose_dice %q: %w", pending.ID, ErrInvalidOption)
+	}
+	return r.execAbility(Action{
+		Type:    ActionAbility,
+		From:    pending.Player,
+		Ability: pending.Context.Ability,
+		Params:  map[string]string{"die": dice.Die, "face": strconv.Itoa(dice.Face)},
+	})
+}
+
+// applyChoosePlaceCard 处理「指定一张场所卡」：把 slot 作为 params 交回能力（灵乌路空）。
+func (r *runner) applyChoosePlaceCard(pending *model.Pending, option model.Option) error {
+	if option.Value.Int == nil || pending.Context.Ability == "" {
+		return fmt.Errorf("engine: choose_place_card %q: %w", pending.ID, ErrInvalidOption)
+	}
+	return r.execAbility(Action{
+		Type:    ActionAbility,
+		From:    pending.Player,
+		Ability: pending.Context.Ability,
+		Params:  map[string]string{"slot": strconv.Itoa(*option.Value.Int)},
+	})
 }
 
 // applyChoosePlace 处理骰目 7 的目的地选择：把去处落地并记录 move 事件（骰目取自 prompt 上下文）。

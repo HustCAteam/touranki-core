@@ -14,6 +14,7 @@ func moveSetup(t *testing.T, seed int64) (*engine.Engine, *model.Game, []model.E
 	e := newEngine()
 	g := newGame(t, e, seed)
 	doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+	clearPending(t, e, g)
 	events := doOK(t, e, g, engine.Action{Type: engine.ActionMove, From: g.Turn.Player, MoveMode: engine.MoveDice})
 	return e, g, events
 }
@@ -46,12 +47,13 @@ func findSeedForPlainMove(t *testing.T) (*engine.Engine, *model.Game, []model.Ev
 
 func TestMove_DiceMove(t *testing.T) {
 	_, g, events := findSeedForPlainMove(t)
+	seqBefore := g.Seq - 1 // findSeedForPlainMove 已完成移动，这里只校验「一次移动一个版本号」
 
 	if g.Turn.Step != model.StepArea {
 		t.Errorf("step = %q, want %q", g.Turn.Step, model.StepArea)
 	}
-	if g.Seq != 2 {
-		t.Errorf("seq = %d, want 2 (start=1, move=2)", g.Seq)
+	if g.Seq != seqBefore+1 {
+		t.Errorf("seq = %d, want %d (一次移动只推进一个版本号)", g.Seq, seqBefore+1)
 	}
 	if len(g.Stack) != 1 || g.Stack[0].Kind != model.FrameTurn {
 		t.Errorf("stack = %+v, want a single turn frame", g.Stack)
@@ -242,6 +244,7 @@ func TestTurn_RoundAdvancesAfterLastSeat(t *testing.T) {
 	e := newEngine()
 	g := newGame(t, e, 2024)
 	doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+	clearPending(t, e, g)
 	first := g.Turn.Player
 
 	// 依次走完 3 名玩家的回合（每回合：移动 → pass → pass）。
@@ -292,6 +295,7 @@ func TestMove_ChoosePlaceExcludesCurrentSlot(t *testing.T) {
 // playMove 执行当前玩家的移动步骤，返回掷出 7 点时挂起的选择（没有则 nil），并清掉它。
 func playMove(t *testing.T, e *engine.Engine, g *model.Game) *model.Pending {
 	t.Helper()
+	clearPending(t, e, g)
 	doOK(t, e, g, engine.Action{Type: engine.ActionMove, From: g.Turn.Player, MoveMode: engine.MoveDice})
 
 	pending := g.Pending

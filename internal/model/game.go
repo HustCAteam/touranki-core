@@ -51,6 +51,19 @@ type Game struct {
 	JudgeCards []string `json:"judge_cards,omitempty"`
 }
 
+// PlayerIDsAt 返回位于指定场所格上的存活玩家 id，按座位顺序排列。
+//
+// 注意事项：占用者由 Player.Slot 推导，不存第二份数据（棋盘只存场所卡本身）。
+func (g *Game) PlayerIDsAt(slot int) []string {
+	ids := make([]string, 0, len(g.Players))
+	for _, p := range g.Players {
+		if p != nil && p.Alive && p.Slot == slot {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids
+}
+
 // TurnState 描述当前回合：谁在行动、走到哪一步、还有几个额外回合要连续进行。
 //
 // 注意事项：ExtraTurns 由 TurnEnd 处的额外回合挂点消费（幽幽子「开花」）。

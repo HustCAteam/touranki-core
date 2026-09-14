@@ -11,9 +11,13 @@ var ErrIllegalAbility = errors.New("content: illegal ability")
 
 // 能力效果用到的数值常量。
 const (
-	lifeGameDamage   = 7 // 永琳「生命遊戯」：把目标的伤害变为 7
-	higanSelfDamage  = 2 // 小町「ヒガンル トゥール」：追加自伤 2
-	parseeHealAmount = 1 // 帕露希「嫉妒」：回复 1 点
+	lifeGameDamage       = 7 // 永琳「生命遊戯」：把目标的伤害变为 7
+	higanSelfDamage      = 2 // 小町「ヒガンル トゥール」：追加自伤 2
+	parseeHealAmount     = 1 // 帕露希「嫉妒」：回复 1 点
+	megaFlareDamage      = 1 // 空「メガフレア」：对场所上全体造成 1 点伤害
+	nuclearRampageDamage = 3 // 空「核反应失控」：对场所上全体造成 3 点伤害
+	ryuujiBowAmount      = 1 // 鵺「源三位赖政之弓」：造成或回复 1 点
+	freeChoiceSum        = 7 // 移动 / 核反应失控里「合计为 7」的特殊值
 )
 
 // Abilities 返回能力注册表：能力 id → 登记信息（G-2 / DESIGN §5.1 的触发器一览）。
@@ -66,10 +70,55 @@ func Abilities() map[string]AbilitySpec {
 			Available: parseeJealousyAvailable,
 		},
 
-		// 自机（被动部分：生效点在引擎，登记后即可被查询）。
+		// 自机（主动部分）。
+		AbilityReimuDreamSeal: {
+			Usage:   UsageOnce,
+			Handler: handleReimuDreamSeal, // 攻击帧的掷骰后钩子询问
+		},
+		AbilityMarisaMasterSpark: {
+			Usage:     UsageOnce,
+			TurnStart: true,
+			Handler:   handleMarisaMasterSpark,
+		},
+		AbilitySakuyaEternalMeek: {
+			Usage:     UsageOnce,
+			TurnStart: true,
+			Handler:   handleSakuyaEternalMeek,
+		},
+		AbilityYoumuSatelliteSlash: {
+			Usage:   UsageUnlimited,
+			Handler: handleYoumuSatelliteSlash, // 伤害帧的受击钩子询问
+		},
+		AbilitySanaeMiracleFruit: {
+			Usage:   UsageUnlimited,
+			Handler: handleSanaeMiracleFruit, // 攻击帧的 0 伤害钩子询问
+		},
 		AbilityReimuDreamSealFlash: {
 			Usage:   UsageOnce,
 			Passive: true, // 移动时可换成相邻移动：由引擎按使用次数放行并记次
+		},
+
+		// BOSS（主动部分）。
+		AbilityYuyukoBloom: {
+			Usage:     UsageOnce,
+			TurnStart: true,
+			Handler:   handleYuyukoBloom,
+			Available: anyPlayerDead,
+		},
+		AbilityUtsuhoMegaFlare: {
+			Usage:     UsagePerTurn,
+			TurnStart: true,
+			Handler:   handleUtsuhoMegaFlare,
+		},
+		AbilityUtsuhoNuclearRampage: {
+			Usage:     UsageOnce,
+			TurnStart: true,
+			Handler:   handleUtsuhoNuclearRampage,
+		},
+		AbilityNueRyuujiBow: {
+			Usage:     UsageOnce,
+			TurnStart: true,
+			Handler:   handleNueRyuujiBow,
 		},
 
 		// BOSS（被动部分）。
@@ -88,11 +137,9 @@ func Abilities() map[string]AbilitySpec {
 	}
 }
 
-// Handlers 返回一次性卡与需要主动发动的装备卡的效果注册表：handler id → 处理函数。
-//
-// TODO(Phase 7B): 酒、永遠亭、サーヴァントフライ、电锯、怀表、命莲寺卡的语义在此实现。
-func Handlers() map[string]CardHandler {
-	return map[string]CardHandler{}
+// anyPlayerDead 报告是否已经有玩家退场（幽幽子「開花」的可用条件）。
+func anyPlayerDead(game *model.Game, _ string) bool {
+	return deadPlayerCount(game) > 0
 }
 
 // alivePlayerIDs 返回按座位顺序排列的存活玩家 id（供成对象的能力使用）。

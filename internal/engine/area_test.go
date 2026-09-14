@@ -12,6 +12,7 @@ import (
 func prepareTurn(t *testing.T, e *engine.Engine, seed int64, players int, place model.PlaceID, rs model.Ruleset) *model.Game {
 	t.Helper()
 	g := startGame(t, e, seed, players, rs)
+	clearPending(t, e, g)
 	playMove(t, e, g)
 	setSlot(t, g, g.Turn.Player, slotOfPlace(g, place))
 	return g

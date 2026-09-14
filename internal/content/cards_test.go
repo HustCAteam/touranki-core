@@ -221,8 +221,8 @@ func TestSet_EquipmentAccessors(t *testing.T) {
 	})
 
 	t.Run("handler_lookup", func(t *testing.T) {
-		if _, ok := set.CardHandler(content.HandlerHakureiSake); ok {
-			t.Error("Phase 3 只建注册表骨架，酒的效果应尚未登记")
+		if _, ok := set.CardHandler(content.HandlerHakureiSake); !ok {
+			t.Error("酒的效果应当已登记（Phase 7）")
 		}
 	})
 }

@@ -33,6 +33,9 @@ const (
 	stageSanaeAsk   = "sanae_ask"
 	stageKomachi    = "komachi" // 攻击帧：待考虑小町的再攻击
 	stageKomachiAsk = "komachi_ask"
+	stageReimu      = "reimu" // 攻击帧：待考虑灵梦改骰
+	stageReimuAsk   = "reimu_ask"
+	stageDeal       = "deal" // 攻击帧：把伤害落到目标
 )
 
 // 能力效果引用的数值与标记。
@@ -150,11 +153,15 @@ func (r *runner) setStage(i int, stage string) {
 // setAmount 设置第 i 帧的数值字段（如攻击帧记下骰子算出的伤害）。
 func (r *runner) setAmount(i, amount int) {
 	if i >= 0 && i < len(r.game.Stack) {
-		if r.game.Stack[i].Kind == model.FrameAttack {
-			r.game.Stack[i].Amount = amount
-			return
-		}
 		r.game.Stack[i].Amount = amount
+	}
+}
+
+// setDice 设置第 i 帧记录的骰目（灵梦改骰 / 早苗重掷会改写）。
+func (r *runner) setDice(i, d4, d6 int) {
+	if i >= 0 && i < len(r.game.Stack) {
+		r.game.Stack[i].D4 = d4
+		r.game.Stack[i].D6 = d6
 	}
 }
 
@@ -263,11 +270,12 @@ func (r *runner) RollFace(faces int) int {
 // 注意事项：死亡与战利品的结算由死亡帧负责（engine/death.go）；
 // 经由本方法造成的伤害不带骰目，需要记录骰目的攻击走 damageWith。
 func (r *runner) Damage(target string, amount int, cause, by string) error {
-	if _, err := r.applyDamage(target, amount, cause, by, 0, 0); err != nil {
-		return err
-	}
-	r.pushDeathIfNeeded(target, by, cause)
-	return nil
+	return r.DamageWithDice(target, amount, cause, by, 0, 0)
+}
+
+// DamageWithDice 与 Damage 相同，但把来源骰目记入伤害事件（R-3）。
+func (r *runner) DamageWithDice(target string, amount int, cause, by string, d4, d6 int) error {
+	return r.damageWith(target, amount, cause, by, d4, d6)
 }
 
 // damageWith 造成伤害并记录事件，可带上本次伤害的骰目（R-3）。
@@ -715,9 +723,9 @@ func (r *runner) AddUse(abilityID string) {
 	p.AddUse(abilityID)
 }
 
-// RerollAttack 重掷当前攻击的骰子，并按新结果对同一批目标结算伤害（早苗「ミラクルフルーツ」）。
-func (r *runner) RerollAttack() error {
-	_, frame, ok := r.currentAttackFrame()
+// RerollAttack 用给定骰目重算当前攻击的伤害，并对同一批目标结算（早苗「ミラクルフルーツ」）。
+func (r *runner) RerollAttack(d4, d6 int) error {
+	idx, frame, ok := r.currentAttackFrame()
 	if !ok {
 		return fmt.Errorf("engine: reroll attack: no attack frame: %w", ErrIllegalAction)
 	}
@@ -726,8 +734,9 @@ func (r *runner) RerollAttack() error {
 		return fmt.Errorf("engine: reroll attack: attacker %q: %w", frame.Player, ErrIllegalAction)
 	}
 
-	d4, d6, amount := r.rollAttackDamage(attacker)
-	r.setAmount(r.attackFrameIndex(), amount)
+	amount := r.attackAmount(attacker, d4, d6)
+	r.setDice(idx, d4, d6)
+	r.setAmount(idx, amount)
 	for _, target := range frame.Targets {
 		r.pushFrame(model.Frame{
 			Kind:   model.FrameDamage,
@@ -740,6 +749,72 @@ func (r *runner) RerollAttack() error {
 		})
 	}
 	return nil
+}
+
+// AskPlaceCard 挂起「指定一张场所卡」的询问；回应后以 params["slot"] 再次调用 handler。
+func (r *runner) AskPlaceCard(owner, abilityID, text string, slots []int) error {
+	if r.game.Pending != nil {
+		return fmt.Errorf("engine: ask %q: pending exists: %w", abilityID, ErrIllegalAction)
+	}
+
+	options := make([]model.Option, 0, len(slots))
+	for _, slot := range slots {
+		options = append(options, intOption(slot, r.game.Board.PlaceAt(slot).Name))
+	}
+	r.pushPrompt(model.PromptChoosePlaceCard, owner, text, options, model.PromptContext{Ability: abilityID})
+	return nil
+}
+
+// AskDice 挂起「选骰子与点数」的询问；回应后以 params["die"]/["face"] 再次调用 handler。
+func (r *runner) AskDice(owner, abilityID string, d4, d6 int) error {
+	if r.game.Pending != nil {
+		return fmt.Errorf("engine: ask %q: pending exists: %w", abilityID, ErrIllegalAction)
+	}
+
+	options := make([]model.Option, 0, 10)
+	for face := 1; face <= 4; face++ {
+		options = append(options, diceOption(model.DieD4, face, fmt.Sprintf("把四面骰改为 %d", face)))
+	}
+	for face := 1; face <= 6; face++ {
+		options = append(options, diceOption(model.DieD6, face, fmt.Sprintf("把六面骰改为 %d", face)))
+	}
+	r.pushPrompt(model.PromptChooseDice, owner, "选择一颗骰子与目标点数", options,
+		model.PromptContext{Ability: abilityID, D4: d4, D6: d6})
+	return nil
+}
+
+// ModifyAttackDice 改写当前攻击帧的一颗骰子，并按新骰目重算伤害（灵梦「夢想封印」）。
+func (r *runner) ModifyAttackDice(die string, face int) error {
+	idx, frame, ok := r.currentAttackFrame()
+	if !ok {
+		return fmt.Errorf("engine: modify dice: no attack frame: %w", ErrIllegalAction)
+	}
+	attacker := playerByID(r.game, frame.Player)
+	if attacker == nil {
+		return fmt.Errorf("engine: modify dice: attacker %q: %w", frame.Player, ErrIllegalAction)
+	}
+
+	d4, d6 := frame.D4, frame.D6
+	switch die {
+	case model.DieD4:
+		d4 = face
+	case model.DieD6:
+		d6 = face
+	default:
+		return fmt.Errorf("engine: modify dice %q: %w", die, ErrIllegalAction)
+	}
+	r.setDice(idx, d4, d6)
+	r.setAmount(idx, r.attackAmount(attacker, d4, d6))
+	return nil
+}
+
+// GrantRevealPermission 授予「可无视公开限制公开身份」的许可（蕾米莉亚受『サーヴァントフライ』）。
+func (r *runner) GrantRevealPermission(player string) {
+	p := playerByID(r.game, player)
+	if p == nil {
+		return
+	}
+	p.RevealPermission = true
 }
 
 // CounterAttack 对目标再进行一次攻击（可越射程：妖梦的反击 / 小町的再攻击）。

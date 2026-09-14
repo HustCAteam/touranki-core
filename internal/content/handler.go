@@ -24,6 +24,8 @@ type Effects interface {
 	EmitPrivate(eventType model.EventType, to []string, data model.EventData)
 	// Damage 对目标造成伤害，并完成随之而来的死亡与胜负结算。
 	Damage(target string, amount int, cause string, by string) error
+	// DamageWithDice 与 Damage 相同，但把来源骰目记入事件（R-3：魔理沙 / 笑夜 / 空等能力伤害）。
+	DamageWithDice(target string, amount int, cause string, by string, d4, d6 int) error
 	// Heal 为玩家回复伤害（钳制到 0）。
 	Heal(target string, amount int, cause string, by string) error
 	// Move 把玩家移动到指定场所格。
@@ -43,10 +45,18 @@ type Effects interface {
 	AskYesNo(owner, abilityID, target, text string) error
 	// AskPlayer 挂起「选择一名玩家」的询问；回应后以 params["target"] 再次调用 handler。
 	AskPlayer(owner, abilityID, text string, candidates []string) error
+	// AskPlaceCard 挂起「指定一张场所卡」的询问；回应后以 params["slot"] 再次调用 handler。
+	AskPlaceCard(owner, abilityID, text string, slots []int) error
+	// AskDice 挂起「选骰子与点数」的询问；回应后以 params["die"]/["face"] 再次调用 handler。
+	AskDice(owner, abilityID string, d4, d6 int) error
+	// ModifyAttackDice 改写当前攻击帧的一颗骰子并按新骰目重算伤害（灵梦「夢想封印」）。
+	ModifyAttackDice(die string, face int) error
+	// GrantRevealPermission 授予「可无视公开限制公开身份」的许可（蕾米莉亚受『サーヴァントフライ』）。
+	GrantRevealPermission(player string)
 	// AddUse 记一次能力使用（handler 在真正生效时调用；次数限制由引擎预先校验）。
 	AddUse(abilityID string)
-	// RerollAttack 重掷当前攻击的骰子并按新结果结算伤害（早苗「ミラクルフルーツ」）。
-	RerollAttack() error
+	// RerollAttack 用给定的骰目重算当前攻击的伤害并结算（早苗「ミラクルフルーツ」）。
+	RerollAttack(d4, d6 int) error
 	// CounterAttack 对目标再进行一次可越射程的攻击（妖梦的反击 / 小町的再攻击）。
 	CounterAttack(by, target string) error
 	// AddExtraTurns 追加额外回合数（幽幽子「開花」）。

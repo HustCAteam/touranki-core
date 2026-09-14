@@ -13,6 +13,7 @@ import (
 func prepareAttack(t *testing.T, e *engine.Engine, seed int64, players int, slot int, rs model.Ruleset) *model.Game {
 	t.Helper()
 	g := startGame(t, e, seed, players, rs)
+	clearPending(t, e, g)
 	playMove(t, e, g)
 	setSlot(t, g, g.Turn.Player, slot)
 	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})

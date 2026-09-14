@@ -57,8 +57,7 @@ func (r *runner) execAttack(action Action) error {
 	return nil
 }
 
-// stepAttack 推进攻击帧：掷骰一次并对全部目标生效（规则 §二・攻击），
-// 结算完毕后依次考虑早苗的重掷与小町的再攻击。
+// stepAttack 推进攻击帧：掷骰 → 灵梦改骰 → 伤害结算 → 早苗重掷 → 小町再攻击。
 func (r *runner) stepAttack() (frameStatus, error) {
 	idx := len(r.game.Stack) - 1
 	frame := r.game.Stack[idx]
@@ -68,11 +67,21 @@ func (r *runner) stepAttack() (frameStatus, error) {
 		r.finishStep()
 		r.popFrame()
 		return frameBusy, nil
-	case stageSanaeAsk, stageKomachiAsk:
+	case stageReimu:
+		if r.askReimuDreamSeal(idx, frame) {
+			return frameBusy, nil
+		}
+		r.setStage(idx, stageDeal)
+		return frameBusy, nil
+	case stageReimuAsk, stageSanaeAsk, stageKomachiAsk:
 		if r.game.Pending != nil {
 			return frameWaiting, nil
 		}
 		r.setStage(idx, nextHookStage(frame.Stage))
+		return frameBusy, nil
+	case stageDeal:
+		r.dealAttackDamage(frame)
+		r.setStage(idx, stageSanae)
 		return frameBusy, nil
 	case stageSanae:
 		if r.askSanaeReroll(idx, frame) {
@@ -88,31 +97,108 @@ func (r *runner) stepAttack() (frameStatus, error) {
 		return frameBusy, nil
 	}
 
+	// 入口：先掷骰（不立即结算伤害，好给灵梦改骰的机会，歧义 5）。
 	attacker := playerByID(r.game, frame.Player)
 	if attacker == nil {
 		return frameWaiting, fmt.Errorf("engine: attack: attacker %q: %w", frame.Player, ErrIllegalAction)
 	}
 
-	d4, d6, amount := r.rollAttackDamage(attacker)
-	r.setStage(idx, stageSanae)
-	r.setAmount(idx, amount) // 记下本次骰子算出的伤害，供「早苗重掷」判断是否 0 伤害
+	d4, d6 := r.rollAttackDice(attacker)
+	r.setDice(idx, d4, d6)
+	r.setAmount(idx, r.attackAmount(attacker, d4, d6))
+	r.setStage(idx, stageReimu)
+	return frameBusy, nil
+}
+
+// dealAttackDamage 按当前帧记录的骰目与伤害，对全部目标压入伤害帧。
+func (r *runner) dealAttackDamage(frame model.Frame) {
 	for _, target := range frame.Targets {
 		r.pushFrame(model.Frame{
 			Kind:   model.FrameDamage,
 			Player: target,
 			By:     frame.Player,
 			Cause:  model.CauseAttack,
-			Amount: amount,
-			D4:     d4,
-			D6:     d6,
+			Amount: frame.Amount,
+			D4:     frame.D4,
+			D6:     frame.D6,
 		})
 	}
-	return frameBusy, nil
+}
+
+// rollAttackDice 掷一次攻击骰：火鸟改为掷四面骰（Q1），否则掷 d4 + d6。
+func (r *runner) rollAttackDice(attacker *model.Player) (int, int) {
+	if r.engine.content.EquipmentForcesAttack(attacker) {
+		return r.RollFace(attackDiceFaces), 0
+	}
+	return r.RollDice()
+}
+
+// attackAmount 按骰目算出本次攻击的伤害。
+//
+// 规则依据：通常为 |d6 − d4| + 装备加成，两骰相同时攻击失败（0 伤害，不加算）；
+// 持有「火の鳥」时改为 d4 + 装备加成（Q1 示例）。
+func (r *runner) attackAmount(attacker *model.Player, d4, d6 int) int {
+	bonus := r.engine.content.EquipmentBonus(attacker)
+	if r.engine.content.EquipmentForcesAttack(attacker) {
+		return rules.ApplyBonus(d4, bonus)
+	}
+	base := rules.Damage(d4, d6)
+	if base == 0 {
+		return 0
+	}
+	return rules.ApplyBonus(base, bonus)
+}
+
+// askReimuDreamSeal 处理灵梦「夢想封印」：攻击已公开的 BOSS 时改一颗骰子（1 次）。
+//
+// 注意事项：歧义 5 —— 掷骰之后询问（选骰子 + 点数）。
+func (r *runner) askReimuDreamSeal(idx int, frame model.Frame) bool {
+	if r.game.Pending != nil {
+		return true
+	}
+	attacker := playerByID(r.game, frame.Player)
+	if attacker == nil || !attacker.Alive {
+		return false
+	}
+	if !r.hasAbility(attacker, content.AbilityReimuDreamSeal) || !r.abilitiesUsable(attacker) {
+		return false
+	}
+	spec, ok := r.engine.content.AbilitySpec(content.AbilityReimuDreamSeal)
+	if !ok || !r.usageAvailable(attacker, content.AbilityReimuDreamSeal, spec) {
+		return false
+	}
+	if !r.attackTargetsRevealedBoss(frame) {
+		return false
+	}
+
+	r.setStage(idx, stageReimuAsk)
+	if err := r.AskDice(attacker.ID, content.AbilityReimuDreamSeal, frame.D4, frame.D6); err != nil {
+		r.engine.logger.Error("dream seal prompt failed", zap.Error(err))
+		r.setStage(idx, stageDeal)
+		return false
+	}
+	return true
+}
+
+// attackTargetsRevealedBoss 报告本次攻击的目标里是否有已公开的 BOSS 阵营角色。
+func (r *runner) attackTargetsRevealedBoss(frame model.Frame) bool {
+	for _, id := range frame.Targets {
+		p := playerByID(r.game, id)
+		if p == nil || !p.Revealed {
+			continue
+		}
+		if role, ok := r.role(p); ok && role.Camp == model.CampBoss {
+			return true
+		}
+	}
+	return false
 }
 
 // nextHookStage 返回「询问已答复」之后要进入的钩子阶段。
 func nextHookStage(stage string) string {
 	switch stage {
+	case stageReimuAsk:
+		return stageDeal
 	case stageSanaeAsk:
 		return stageKomachi
 	default:

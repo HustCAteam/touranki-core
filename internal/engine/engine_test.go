@@ -300,6 +300,25 @@ func TestDo_Errors(t *testing.T) {
 	})
 }
 
+// clearPending 把当前的待处理选择一律按最后一个选项处理（通常是「不使用 / 放弃」）。
+//
+// 用途：Phase 7 之后回合开始会出现能力询问，测试助手在推进步骤前先清掉它。
+func clearPending(t *testing.T, e *engine.Engine, g *model.Game) {
+	t.Helper()
+	for guard := 0; g.Pending != nil; guard++ {
+		if guard > 8 {
+			t.Fatalf("pending prompts do not settle: %+v", g.Pending)
+		}
+		pending := g.Pending
+		doOK(t, e, g, engine.Action{
+			Type:     engine.ActionRespond,
+			From:     pending.Player,
+			PromptID: pending.ID,
+			Value:    pending.Options[len(pending.Options)-1].Value,
+		})
+	}
+}
+
 // setSlot 直接把玩家放到指定场所格（测试专用：绕过掷骰构造确定性剧本）。
 func setSlot(t *testing.T, g *model.Game, id string, slot int) {
 	t.Helper()
