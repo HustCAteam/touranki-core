@@ -11,4 +11,5 @@
 {"protocol":1,"request_id":"r-11","game_id":"g-1","from":"p-2","action":{"type":"pass"}}
 {"protocol":1,"request_id":"r-12","game_id":"g-1","from":"p-3","action":{"type":"pass"}}
 {"protocol":1,"request_id":"r-13","game_id":"g-1","from":"p-3","action":{"type":"respond","prompt_id":"pr-2","value":0}}
+{"protocol":1,"request_id":"r-14","game_id":"g-1","from":"p-3","action":{"type":"pass"}}
 {"protocol":1,"request_id":"r-14","game_id":"g-1","action":{"type":"teleport"}}
