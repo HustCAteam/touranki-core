@@ -383,14 +383,14 @@ func (r *runner) stepDamage() (frameStatus, error) {
 		return frameBusy, nil
 	}
 
-	lethal, err := r.applyDamage(frame.Player, frame.Amount, frame.Cause, frame.By, frame.D4, frame.D6)
-	if err != nil {
+	if _, err := r.applyDamage(frame.Player, frame.Amount, frame.Cause, frame.By, frame.D4, frame.D6); err != nil {
 		return frameWaiting, err
 	}
 	r.checkForcedReveal()
 	r.hookDamageDealt(frame)
 
-	if lethal && r.canCounter(frame) {
+	// 受到攻击伤害时先给反应能力机会（妖梦的反击）：致死时它仍然先于死亡处理（规则 §四・妖梦）。
+	if frame.Amount > 0 && r.canCounter(frame) {
 		if err := r.AskYesNo(frame.Player, content.AbilityYoumuSatelliteSlash, frame.By,
 			"受到攻击伤害：是否对攻击者反击？"); err != nil {
 			return frameWaiting, err
