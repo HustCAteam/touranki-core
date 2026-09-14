@@ -47,7 +47,7 @@ type Player struct {
 	Revealed     bool           `json:"revealed"`               // 是否已公开身份
 	ForcedReveal bool           `json:"forced_reveal"`          // 是否因公开限制被迫公开（神奈子的胜利条件追加判定用）
 	Damage       int            `json:"damage"`                 // 伤害计数，GRAZE = 0；Damage >= 角色 HP 即死亡
-	Slot         int            `json:"slot"`                   // 所在场所格编号 0..5
+	Slot         int            `json:"slot"`                   // 所在场所格编号 0..5；-1 表示尚未落位（准备阶段的玩家棋子在手边）
 	Equipment    []string       `json:"equipment"`              // 持有的装备卡 id（公开信息）
 	KleinMemory  []KleinRecord  `json:"klein_memory,omitempty"` // 自己见过的命莲寺卡（私有信息）
 	Kills        []KillRecord   `json:"kills,omitempty"`        // 由自己的攻击造成的击杀

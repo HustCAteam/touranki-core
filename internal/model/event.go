@@ -76,6 +76,7 @@ type EventData struct {
 	Winners   []Winner `json:"winners,omitempty"`   // 终局胜者列表
 	Judge     string   `json:"judge,omitempty"`     // 审判员玩家 id
 	Round     int      `json:"round,omitempty"`     // 轮次
+	Seed      *int64   `json:"seed,omitempty"`      // Core 生成的种子（仅在未指定 seed 的 create 里记录）
 }
 
 // Event 是一条领域事件；Events 日志只追加。

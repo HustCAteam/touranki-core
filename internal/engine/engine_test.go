@@ -1,0 +1,305 @@
+package engine_test
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+
+	"go.uber.org/zap"
+
+	"touranki-core/internal/engine"
+	"touranki-core/internal/model"
+)
+
+// newEngine 构造一个使用内置内容、日志丢弃的引擎。
+func newEngine() *engine.Engine {
+	return engine.New(engine.Options{Logger: zap.NewNop()})
+}
+
+// testPlayers 生成 n 名座位连续的玩家。
+func testPlayers(n int) []engine.PlayerSpec {
+	specs := make([]engine.PlayerSpec, 0, n)
+	for i := 0; i < n; i++ {
+		specs = append(specs, engine.PlayerSpec{
+			ID:   fmt.Sprintf("p-%d", i+1),
+			Name: fmt.Sprintf("P%d", i+1),
+			Seat: i,
+		})
+	}
+	return specs
+}
+
+// newGame 建立一局 3 人普通对局（seed 由调用方指定）。
+func newGame(t *testing.T, e *engine.Engine, seed int64) *model.Game {
+	t.Helper()
+	g, err := e.Create(engine.CreateSpec{
+		GameID:       "g-1",
+		Players:      testPlayers(3),
+		Ruleset:      model.Ruleset{Mode: model.ModeNormal, Abilities: true},
+		Seed:         seed,
+		SeedProvided: true,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	return g
+}
+
+// doOK 执行一次操作并要求成功。
+func doOK(t *testing.T, e *engine.Engine, g *model.Game, action engine.Action) []model.Event {
+	t.Helper()
+	events, err := e.Do(g, action)
+	if err != nil {
+		t.Fatalf("Do(%s): %v", action.Type, err)
+	}
+	return events
+}
+
+func TestCreate_WithSeed(t *testing.T) {
+	e := newEngine()
+	g := newGame(t, e, 12345)
+
+	if g.Phase != model.PhaseWaiting {
+		t.Errorf("phase = %q, want %q", g.Phase, model.PhaseWaiting)
+	}
+	if g.Seq != 0 {
+		t.Errorf("seq = %d, want 0 (create 不产生事件时版本号保持 0)", g.Seq)
+	}
+	if len(g.Events) != 0 {
+		t.Errorf("events = %v, want empty", g.Events)
+	}
+	if g.Board.Places[0].ID == "" {
+		t.Error("board places were not filled")
+	}
+	for _, p := range g.Players {
+		if p.Slot >= 0 {
+			t.Errorf("player %q slot = %d, want -1 (尚未落位)", p.ID, p.Slot)
+		}
+	}
+}
+
+func TestCreate_WithoutSeedRecordsIt(t *testing.T) {
+	e := newEngine()
+	g, err := e.Create(engine.CreateSpec{
+		GameID:  "g-1",
+		Players: testPlayers(3),
+		Ruleset: model.Ruleset{Mode: model.ModeNormal},
+		Seed:    4242,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if g.Seq != 1 {
+		t.Errorf("seq = %d, want 1", g.Seq)
+	}
+	if len(g.Events) != 1 {
+		t.Fatalf("events = %v, want 1 entry", g.Events)
+	}
+	event := g.Events[0]
+	if event.Type != model.EventGameCreated {
+		t.Errorf("event type = %q, want %q", event.Type, model.EventGameCreated)
+	}
+	if event.Seq != 1 {
+		t.Errorf("event seq = %d, want 1", event.Seq)
+	}
+	if event.Data.Seed == nil || *event.Data.Seed != 4242 {
+		t.Errorf("event seed = %v, want 4242", event.Data.Seed)
+	}
+}
+
+func TestCreate_InvalidPlayers(t *testing.T) {
+	e := newEngine()
+	tests := []struct {
+		name    string
+		players []engine.PlayerSpec
+	}{
+		{name: "too_few", players: testPlayers(1)},
+		{
+			name: "duplicate_id",
+			players: []engine.PlayerSpec{
+				{ID: "p-1", Seat: 0},
+				{ID: "p-1", Seat: 1},
+			},
+		},
+		{
+			name: "bad_seat",
+			players: []engine.PlayerSpec{
+				{ID: "p-1", Seat: 0},
+				{ID: "p-2", Seat: 5},
+			},
+		},
+		{
+			name: "empty_id",
+			players: []engine.PlayerSpec{
+				{ID: "", Seat: 0},
+				{ID: "p-2", Seat: 1},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := e.Create(engine.CreateSpec{GameID: "g-1", Players: tt.players}); !errors.Is(err, engine.ErrIllegalAction) {
+				t.Errorf("Create error = %v, want ErrIllegalAction", err)
+			}
+		})
+	}
+}
+
+func TestStart_EntersFirstTurn(t *testing.T) {
+	e := newEngine()
+	g := newGame(t, e, 12345)
+
+	events := doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+
+	if g.Phase != model.PhaseRunning {
+		t.Errorf("phase = %q, want %q", g.Phase, model.PhaseRunning)
+	}
+	if g.Seq != 1 {
+		t.Errorf("seq = %d, want 1", g.Seq)
+	}
+	if g.Turn.Player != "p-1" {
+		t.Errorf("turn player = %q, want p-1", g.Turn.Player)
+	}
+	if g.Turn.Step != model.StepMove {
+		t.Errorf("step = %q, want %q (回合开始无能力询问时直接进入移动)", g.Turn.Step, model.StepMove)
+	}
+	if len(g.Stack) != 1 || g.Stack[0].Kind != model.FrameTurn {
+		t.Errorf("stack = %+v, want a single turn frame", g.Stack)
+	}
+	if g.Pending != nil {
+		t.Errorf("pending = %+v, want nil", g.Pending)
+	}
+
+	// 同一次操作产生的事件共享同一个状态版本号。
+	wantTypes := []model.EventType{model.EventGameStarted, model.EventTurnStarted}
+	if len(events) != len(wantTypes) {
+		t.Fatalf("events = %v, want %v", eventTypes(events), wantTypes)
+	}
+	for i, want := range wantTypes {
+		if events[i].Type != want {
+			t.Errorf("event[%d] = %q, want %q", i, events[i].Type, want)
+		}
+		if events[i].Seq != 1 {
+			t.Errorf("event[%d] seq = %d, want 1", i, events[i].Seq)
+		}
+	}
+}
+
+func TestStart_RejectedWhenRunning(t *testing.T) {
+	e := newEngine()
+	g := newGame(t, e, 1)
+	doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+
+	if _, err := e.Do(g, engine.Action{Type: engine.ActionStart}); !errors.Is(err, engine.ErrBadPhase) {
+		t.Errorf("second start error = %v, want ErrBadPhase", err)
+	}
+}
+
+func TestState_QueryDoesNotChangeState(t *testing.T) {
+	e := newEngine()
+	g := newGame(t, e, 1)
+	doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+
+	seq := g.Seq
+	events := doOK(t, e, g, engine.Action{Type: engine.ActionState, Viewer: "p-2", SinceSeq: 0})
+
+	if g.Seq != seq {
+		t.Errorf("seq = %d, want %d (state 查询不改变状态)", g.Seq, seq)
+	}
+	if len(events) != 0 {
+		t.Errorf("state 查询产生了事件: %v", eventTypes(events))
+	}
+}
+
+func TestDo_Errors(t *testing.T) {
+	e := newEngine()
+
+	t.Run("not_your_turn", func(t *testing.T) {
+		g := newGame(t, e, 1)
+		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+
+		seq, events := g.Seq, len(g.Events)
+		_, err := e.Do(g, engine.Action{Type: engine.ActionMove, From: "p-2", MoveMode: engine.MoveDice})
+		if !errors.Is(err, engine.ErrNotYourTurn) {
+			t.Fatalf("error = %v, want ErrNotYourTurn", err)
+		}
+		if g.Seq != seq || len(g.Events) != events {
+			t.Errorf("校验失败改变了状态: seq %d→%d, events %d→%d", seq, g.Seq, events, len(g.Events))
+		}
+	})
+
+	t.Run("pass_in_move_step", func(t *testing.T) {
+		g := newGame(t, e, 1)
+		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+
+		if _, err := e.Do(g, engine.Action{Type: engine.ActionPass, From: "p-1"}); !errors.Is(err, engine.ErrIllegalAction) {
+			t.Errorf("error = %v, want ErrIllegalAction", err)
+		}
+	})
+
+	t.Run("respond_without_pending", func(t *testing.T) {
+		g := newGame(t, e, 1)
+		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+
+		_, err := e.Do(g, engine.Action{Type: engine.ActionRespond, From: "p-1", PromptID: "pr-1", Value: model.OptionValue{Str: "obey"}})
+		if !errors.Is(err, engine.ErrNoPending) {
+			t.Errorf("error = %v, want ErrNoPending", err)
+		}
+	})
+
+	t.Run("game_finished", func(t *testing.T) {
+		g := newGame(t, e, 1)
+		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+		g.Phase = model.PhaseFinished
+
+		_, err := e.Do(g, engine.Action{Type: engine.ActionMove, From: "p-1", MoveMode: engine.MoveDice})
+		if !errors.Is(err, engine.ErrGameFinished) {
+			t.Errorf("error = %v, want ErrGameFinished", err)
+		}
+	})
+
+	t.Run("unknown_action", func(t *testing.T) {
+		g := newGame(t, e, 1)
+		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+
+		_, err := e.Do(g, engine.Action{Type: "teleport", From: "p-1"})
+		if !errors.Is(err, engine.ErrIllegalAction) {
+			t.Errorf("error = %v, want ErrIllegalAction", err)
+		}
+	})
+
+	t.Run("nil_game", func(t *testing.T) {
+		if _, err := e.Do(nil, engine.Action{Type: engine.ActionState}); !errors.Is(err, engine.ErrIllegalAction) {
+			t.Errorf("error = %v, want ErrIllegalAction", err)
+		}
+	})
+
+	t.Run("reserved_abort", func(t *testing.T) {
+		g := newGame(t, e, 1)
+
+		if _, err := e.Do(g, engine.Action{Type: engine.ActionAbort, From: "p-1"}); !errors.Is(err, engine.ErrIllegalAction) {
+			t.Errorf("error = %v, want ErrIllegalAction", err)
+		}
+	})
+
+	t.Run("ability_not_owned", func(t *testing.T) {
+		g := newGame(t, e, 1)
+		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+
+		_, err := e.Do(g, engine.Action{Type: engine.ActionAbility, From: "p-1", Ability: "marisa_master_spark"})
+		if !errors.Is(err, engine.ErrIllegalAction) {
+			t.Errorf("error = %v, want ErrIllegalAction", err)
+		}
+	})
+}
+
+// eventTypes 把事件列表压成类型切片，便于断言。
+func eventTypes(events []model.Event) []model.EventType {
+	types := make([]model.EventType, 0, len(events))
+	for _, event := range events {
+		types = append(types, event.Type)
+	}
+	return types
+}

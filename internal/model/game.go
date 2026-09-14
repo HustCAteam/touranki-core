@@ -121,4 +121,5 @@ type Frame struct {
 	Place   string    `json:"place,omitempty"`
 	Slot    *int      `json:"slot,omitempty"`
 	Deck    DeckID    `json:"deck,omitempty"`
+	Queue   []string  `json:"queue,omitempty"` // 帧内待处理队列（如回合开始要逐个询问的能力 id）
 }

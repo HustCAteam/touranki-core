@@ -1,0 +1,486 @@
+package engine
+
+import (
+	"fmt"
+
+	"go.uber.org/zap"
+
+	"touranki-core/internal/content"
+	"touranki-core/internal/model"
+	"touranki-core/internal/rng"
+	"touranki-core/internal/rules"
+)
+
+var _ content.Effects = (*runner)(nil)
+
+// 帧处理结果。
+type frameStatus int
+
+// 帧处理结果取值。
+const (
+	frameWaiting frameStatus = iota // 等待玩家输入或玩家动作，调度循环返回
+	frameBusy                       // 已推进，继续调度
+)
+
+// 回合帧 Stage 取值。空串表示「尚未处理本步骤的入口逻辑」。
+const (
+	stageAwaiting = "awaiting" // 已进入步骤，等待玩家动作
+	stagePrompt   = "prompt"   // 已挂起 Pending，等待玩家回应
+	stageQueue    = "queue"    // 正在逐个询问回合开始能力
+)
+
+// maxRunSteps 是调度循环的保险丝，防止帧逻辑写错时死循环；正常对局远达不到。
+const maxRunSteps = 100000
+
+// runner 是一次 Do 调用的执行上下文：持有引擎、对局与本次操作的随机源。
+//
+// 注意事项：runner 实现 content.Effects，供能力与卡牌 handler 调用（G-3 / D-5）。
+type runner struct {
+	engine *Engine
+	game   *model.Game
+	rng    *rng.Rand
+	steps  int
+}
+
+// newRunner 构造一次操作的执行上下文。
+func (e *Engine) newRunner(g *model.Game) *runner {
+	return &runner{engine: e, game: g, rng: rng.FromState(g.RNG)}
+}
+
+// run 推进结算栈，直到等待玩家输入或全部结算完毕（DESIGN §4.1 的调度循环）。
+//
+// 终止条件：① 出现 Pending（等待 respond）；② 某帧声明等待玩家动作；③ 结算栈已空。
+func (r *runner) run() error {
+	for r.game.Pending == nil && len(r.game.Stack) > 0 {
+		r.steps++
+		if r.steps > maxRunSteps {
+			return fmt.Errorf("engine: resolve: too many frames: %w", ErrIllegalAction)
+		}
+		status, err := r.stepTop()
+		if err != nil {
+			return err
+		}
+		if status == frameWaiting {
+			return nil
+		}
+	}
+	return nil
+}
+
+// stepTop 处理栈顶帧。
+func (r *runner) stepTop() (frameStatus, error) {
+	kind := r.top().Kind
+	switch kind {
+	case model.FrameTurn:
+		return r.stepTurn()
+	case model.FrameMove:
+		return r.stepMove()
+	case model.FrameExtraTurn:
+		return r.stepExtraTurn()
+	case model.FrameWinCheck:
+		return r.stepWinCheck()
+	}
+	return frameWaiting, fmt.Errorf("engine: resolve: unsupported frame %q: %w", kind, ErrIllegalAction)
+}
+
+// top 返回栈顶帧；栈空时返回零值。
+func (r *runner) top() model.Frame {
+	if len(r.game.Stack) == 0 {
+		return model.Frame{}
+	}
+	return r.game.Stack[len(r.game.Stack)-1]
+}
+
+// frameAt 返回第 i 帧；下标越界时返回零值与 false。
+func (r *runner) frameAt(i int) (model.Frame, bool) {
+	if i < 0 || i >= len(r.game.Stack) {
+		return model.Frame{}, false
+	}
+	return r.game.Stack[i], true
+}
+
+// pushFrame 压入一帧。
+func (r *runner) pushFrame(frame model.Frame) {
+	r.game.Stack = append(r.game.Stack, frame)
+}
+
+// popFrame 弹出栈顶帧。
+func (r *runner) popFrame() {
+	if n := len(r.game.Stack); n > 0 {
+		r.game.Stack = r.game.Stack[:n-1]
+	}
+}
+
+// setStage 设置第 i 帧的 Stage。
+//
+// 注意事项：下标在 pushFrame 之后依然有效（append 只追加，不移动已有元素），
+// 但 popFrame 之后必须重新取下标。
+func (r *runner) setStage(i int, stage string) {
+	if i >= 0 && i < len(r.game.Stack) {
+		r.game.Stack[i].Stage = stage
+	}
+}
+
+// setQueue 设置第 i 帧的待处理队列。
+func (r *runner) setQueue(i int, queue []string) {
+	if i >= 0 && i < len(r.game.Stack) {
+		r.game.Stack[i].Queue = queue
+	}
+}
+
+// emit 追加一条事件。
+//
+// 注意事项：事件的 seq 取当前状态版本号——同一次操作产生的事件共享该版本号（README 5.5）。
+func (r *runner) emit(eventType model.EventType, visibility model.Visibility, to []string, data model.EventData) {
+	event := model.Event{
+		Seq:        r.game.Seq,
+		Type:       eventType,
+		Visibility: visibility,
+		To:         to,
+		Data:       data,
+	}
+	r.game.Events = append(r.game.Events, event)
+	r.engine.logger.Debug("event emitted",
+		zap.String("game_id", r.game.ID),
+		zap.String("type", string(eventType)),
+		zap.String("visibility", string(visibility)),
+		zap.Int64("seq", event.Seq),
+	)
+}
+
+// Emit 追加一条公开事件（content.Effects 端口）。
+func (r *runner) Emit(eventType model.EventType, data model.EventData) {
+	r.emit(eventType, model.VisibilityPublic, nil, data)
+}
+
+// EmitPrivate 追加一条只对 to 中玩家可见的事件（content.Effects 端口）。
+func (r *runner) EmitPrivate(eventType model.EventType, to []string, data model.EventData) {
+	r.emit(eventType, model.VisibilityPrivate, to, data)
+}
+
+// emitPrivate 追加一条只对 to 中玩家可见的事件。
+func (r *runner) emitPrivate(eventType model.EventType, to []string, data model.EventData) {
+	r.emit(eventType, model.VisibilityPrivate, to, data)
+}
+
+// pushPrompt 挂起一个待处理选择。
+//
+// prompt_id 由 Game.PromptSeq 单调生成 pr-<N>，禁止随机（DESIGN 4.3）。
+func (r *runner) pushPrompt(kind model.PromptKind, player, text string, options []model.Option, ctx model.PromptContext) *model.Pending {
+	r.game.PromptSeq++
+	pending := &model.Pending{
+		ID:      fmt.Sprintf("pr-%d", r.game.PromptSeq),
+		Player:  player,
+		Kind:    kind,
+		Text:    text,
+		Options: options,
+		Context: ctx,
+	}
+	r.game.Pending = pending
+	r.engine.logger.Debug("prompt raised",
+		zap.String("game_id", r.game.ID),
+		zap.String("player_id", player),
+		zap.String("prompt_id", pending.ID),
+		zap.String("kind", string(kind)),
+	)
+	return pending
+}
+
+// popPrompt 清空当前待处理选择。
+func (r *runner) popPrompt() {
+	r.game.Pending = nil
+}
+
+// currentPrompt 返回当前待处理选择；没有时返回 nil。
+func (r *runner) currentPrompt() *model.Pending {
+	return r.game.Pending
+}
+
+// Game 返回只读的对局状态。
+func (r *runner) Game() *model.Game {
+	return r.game
+}
+
+// Player 返回玩家 id 对应的玩家；不存在时返回 nil。
+func (r *runner) Player(id string) *model.Player {
+	return playerByID(r.game, id)
+}
+
+// RollDice 掷四面骰与六面骰。
+//
+// 注意事项：骰目由调用方记入事件（R-3），本方法只负责掷。
+func (r *runner) RollDice() (int, int) {
+	return r.rng.Dice4(), r.rng.Dice6()
+}
+
+// RollFace 掷一颗 faces 面骰，返回 1..faces。
+func (r *runner) RollFace(faces int) int {
+	if faces <= 0 {
+		return 0
+	}
+	return r.rng.Intn(faces) + 1
+}
+
+// Damage 对目标造成伤害并记录事件；伤害达到角色 HP 时压入死亡帧。
+//
+// 注意事项：死亡与战利品的结算由死亡帧负责（engine/death.go）。
+func (r *runner) Damage(target string, amount int, cause, by string) error {
+	p := playerByID(r.game, target)
+	if p == nil {
+		return fmt.Errorf("engine: damage %q: %w", target, ErrIllegalAction)
+	}
+	if amount < 0 {
+		amount = 0
+	}
+
+	p.Damage += amount
+	r.emit(model.EventDamage, model.VisibilityPublic, nil, model.EventData{
+		Player: target,
+		Amount: model.Ptr(amount),
+		Cause:  cause,
+		By:     by,
+		After:  model.Ptr(p.Damage),
+	})
+
+	if hp := r.roleHP(p); hp > 0 && p.Alive && p.Damage >= hp {
+		r.pushFrame(model.Frame{Kind: model.FrameDeath, Player: target, By: by, Cause: cause})
+	}
+	return nil
+}
+
+// Heal 为玩家回复伤害（钳制到 0）并记录事件。
+//
+// 注意事项：对未受伤者使用回复效果不报错，视为「效果已使用但数值不变」（Q3）。
+func (r *runner) Heal(target string, amount int, cause, by string) error {
+	p := playerByID(r.game, target)
+	if p == nil {
+		return fmt.Errorf("engine: heal %q: %w", target, ErrIllegalAction)
+	}
+
+	p.Damage = rules.Heal(p.Damage, amount)
+	r.emit(model.EventHeal, model.VisibilityPublic, nil, model.EventData{
+		Player: target,
+		Amount: model.Ptr(amount),
+		Cause:  cause,
+		By:     by,
+		After:  model.Ptr(p.Damage),
+	})
+	return nil
+}
+
+// Move 把玩家移动到指定场所格并记录事件（能力驱动的移动）。
+//
+// 注意事项：掷骰移动的骰目由 move.go 自行记入同一个 move 事件，不走本方法。
+func (r *runner) Move(player string, slot int) error {
+	p := playerByID(r.game, player)
+	if p == nil {
+		return fmt.Errorf("engine: move %q: %w", player, ErrIllegalAction)
+	}
+	if slot < 0 || slot >= len(r.game.Board.Places) {
+		return fmt.Errorf("engine: move %q to slot %d: %w", player, slot, ErrIllegalAction)
+	}
+
+	from := p.Slot
+	p.Slot = slot
+	r.emit(model.EventMove, model.VisibilityPublic, nil, model.EventData{
+		Player:   player,
+		FromSlot: model.Ptr(from),
+		ToSlot:   model.Ptr(slot),
+	})
+	return nil
+}
+
+// Reveal 公开玩家的角色卡并记录事件。
+func (r *runner) Reveal(player string) error {
+	p := playerByID(r.game, player)
+	if p == nil {
+		return fmt.Errorf("engine: reveal %q: %w", player, ErrIllegalAction)
+	}
+	if p.Revealed {
+		return fmt.Errorf("engine: reveal %q: already revealed: %w", player, ErrIllegalAction)
+	}
+
+	p.Revealed = true
+	r.emit(model.EventRevealed, model.VisibilityPublic, nil, model.EventData{Player: player})
+	return nil
+}
+
+// Draw 从卡组抽一张牌交给玩家，并记录公开的 card_drawn 事件。
+func (r *runner) Draw(deck model.DeckID, player string) (model.CardRef, error) {
+	card, err := r.drawCard(deck)
+	if err != nil {
+		return model.CardRef{}, err
+	}
+
+	ref := model.CardRef{ID: card.ID, Text: card.Text}
+	r.emit(model.EventCardDrawn, model.VisibilityPublic, nil, model.EventData{
+		Player: player,
+		Deck:   deck,
+		Card:   &ref,
+	})
+	return ref, nil
+}
+
+// Discard 把卡牌放入对应卡组的弃牌堆。
+func (r *runner) Discard(deck model.DeckID, cardID string) {
+	d := r.game.Decks[deck]
+	if d == nil {
+		return
+	}
+	d.Discard = append(d.Discard, cardID)
+}
+
+// GainEquipment 让玩家获得一件装备并记录事件。
+func (r *runner) GainEquipment(player string, cardID string) error {
+	p := playerByID(r.game, player)
+	if p == nil {
+		return fmt.Errorf("engine: gain equipment %q: %w", player, ErrIllegalAction)
+	}
+
+	p.Equipment = append(p.Equipment, cardID)
+	r.emit(model.EventEquipmentGained, model.VisibilityPublic, nil, model.EventData{
+		Player: player,
+		CardID: cardID,
+	})
+	return nil
+}
+
+// LoseEquipment 让玩家失去一件装备并记录事件；未持有该装备时返回 ErrIllegalAction。
+func (r *runner) LoseEquipment(player string, cardID string) error {
+	p := playerByID(r.game, player)
+	if p == nil {
+		return fmt.Errorf("engine: lose equipment %q: %w", player, ErrIllegalAction)
+	}
+
+	for i, id := range p.Equipment {
+		if id == cardID {
+			p.Equipment = append(p.Equipment[:i], p.Equipment[i+1:]...)
+			r.emit(model.EventEquipmentLost, model.VisibilityPublic, nil, model.EventData{
+				Player: player,
+				CardID: cardID,
+			})
+			return nil
+		}
+	}
+	return fmt.Errorf("engine: lose equipment %q: %q not held: %w", player, cardID, ErrIllegalAction)
+}
+
+// PushPrompt 挂起一个待处理选择；已有等待中的选择时返回 ErrIllegalAction（同一时刻最多 1 个）。
+func (r *runner) PushPrompt(pending *model.Pending) error {
+	if pending == nil {
+		return fmt.Errorf("engine: push prompt: nil: %w", ErrIllegalAction)
+	}
+	if r.game.Pending != nil {
+		return fmt.Errorf("engine: push prompt %q: %w", pending.ID, ErrIllegalAction)
+	}
+	r.game.Pending = pending
+	return nil
+}
+
+// AddExtraTurns 追加额外回合数（幽幽子「開花」）。
+func (r *runner) AddExtraTurns(count int) {
+	if count > 0 {
+		r.game.Turn.ExtraTurns += count
+	}
+}
+
+// Finish 立即结束对局：求值胜者、写入终局结果并记录 game_over 事件。
+func (r *runner) Finish(reason string) error {
+	if r.game.Phase == model.PhaseFinished {
+		return ErrGameFinished
+	}
+
+	outcome, ok := rules.Evaluate(r.game, r.engine.content.Roles, true)
+	if !ok {
+		outcome = rules.Outcome{Reason: reason}
+	}
+	if outcome.Reason == "" {
+		outcome.Reason = reason
+	}
+
+	r.game.Phase = model.PhaseFinished
+	r.game.Result = &model.Result{Reason: outcome.Reason, Winners: outcome.Winners}
+	r.game.Stack = nil
+	r.game.Pending = nil
+	r.emit(model.EventGameOver, model.VisibilityPublic, nil, model.EventData{
+		Reason:  outcome.Reason,
+		Winners: outcome.Winners,
+	})
+	r.engine.logger.Info("game finished",
+		zap.String("game_id", r.game.ID),
+		zap.String("reason", outcome.Reason),
+		zap.Int("winners", len(outcome.Winners)),
+	)
+	return nil
+}
+
+// drawCard 从卡组取最上方的一张牌。
+//
+// 卡组耗尽时按规则决定是否补充：默认把弃牌堆洗切组成新卡组（规则 §三・山切れ，
+// 歧义 10）；no_deck_refill 开启或弃牌堆也为空时返回 ErrDeckEmpty。
+func (r *runner) drawCard(deck model.DeckID) (model.Card, error) {
+	d := r.game.Decks[deck]
+	if d == nil {
+		return model.Card{}, fmt.Errorf("engine: draw %q: unknown deck: %w", deck, ErrIllegalAction)
+	}
+
+	if len(d.Cards) == 0 {
+		if r.game.Ruleset.NoDeckRefill || len(d.Discard) == 0 {
+			return model.Card{}, fmt.Errorf("engine: draw %q: %w", deck, ErrDeckEmpty)
+		}
+		d.Cards = append([]string(nil), d.Discard...)
+		d.Discard = nil
+		r.rng.Shuffle(len(d.Cards), func(i, j int) { d.Cards[i], d.Cards[j] = d.Cards[j], d.Cards[i] })
+	}
+
+	id := d.Cards[0]
+	d.Cards = d.Cards[1:]
+	card, ok := r.engine.content.Card(id)
+	if !ok {
+		return model.Card{}, fmt.Errorf("engine: draw %q: unknown card %q: %w", deck, id, ErrIllegalAction)
+	}
+	return card, nil
+}
+
+// roleHP 返回玩家角色的 HP；角色未登记时返回 0（视为不会因此死亡）。
+func (r *runner) roleHP(p *model.Player) int {
+	if role, ok := r.engine.content.Role(p.Role); ok {
+		return role.HP
+	}
+	return 0
+}
+
+// role 返回玩家角色卡数据；未登记时返回零值与 false。
+func (r *runner) role(p *model.Player) (model.Role, bool) {
+	return r.engine.content.Role(p.Role)
+}
+
+// intOption 构造取值为场所格编号的选项。
+func intOption(value int, label string) model.Option {
+	return model.Option{Value: model.OptionValue{Int: model.Ptr(value)}, Label: label}
+}
+
+// strOption 构造取值为字符串的选项。
+func strOption(value, label string) model.Option {
+	return model.Option{Value: model.OptionValue{Str: value}, Label: label}
+}
+
+// boolOption 构造取值为布尔的选项。
+func boolOption(value bool, label string) model.Option {
+	return model.Option{Value: model.OptionValue{Bool: model.Ptr(value)}, Label: label}
+}
+
+// diceOption 构造「选骰子与点数」的选项。
+func diceOption(die string, face int, label string) model.Option {
+	return model.Option{Value: model.OptionValue{Dice: &model.DiceChoice{Die: die, Face: face}}, Label: label}
+}
+
+// findOption 在 pending 的选项中查找与 value 完全相同的选项。
+func findOption(pending *model.Pending, value model.OptionValue) (model.Option, bool) {
+	for _, option := range pending.Options {
+		if option.Value == value {
+			return option, true
+		}
+	}
+	return model.Option{}, false
+}
