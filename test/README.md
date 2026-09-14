@@ -53,9 +53,9 @@ Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touran
 | S01 | `s01_setup_3p_normal` | create→start：发牌私有可见、场所洗定、先手、`phase=running`；观战查询（`viewer=p-9`）只出公开信息且 views 为空（README 4.9；规则 §二·准备） | ✅ |
 | S02 | `s02_readme_walkthrough` | README §6 示例会话原样复刻：骰目 7 → `choose_place` → 应招 → 命莲寺交付链（`pending.player` 变为接收者） | ✅ |
 | S03 | `s03_move_sum7_choose` | 骰目合计 7 → 弹 `choose_place`；respond 后落位并推进到 `area`；`pass`/`pass` 结束回合；`state` 不改 `seq`（规则 §二·移动） | ✅ |
-| S04 | `move_stay` | 骰目合计 = 当前场所号码 → `stay` 原地（规则 §二·移动） | ☐ |
-| S05 | `area_eientei` | 永远亭 `damage 2` / `heal 1` 两分支、可指定自己（规则 §二·永远亭） | ☐ |
-| S06 | `area_human_village` | `choose_deck` 三选一后走对应场所流程（规则 §二·人类村落） | ☐ |
+| S04 | `move_stay` | 骰目合计 = 当前场所号码 → `stay` 原地（规则 §二·移动） | ☐ 需种子探索 |
+| S05 | `s05_area_eientei` | 永远亭 `damage 2`（`heal 1` 分支见 `internal/engine` 的剧本测试；本场景用 `respond` 选场所把玩家送到永远亭） | ✅ |
+| S06 | `s06_area_human_village` | 人类村落选守矢卡组 → 抽到装备并持有（规则 §二·人类村落） | ✅ |
 | S07 | `attack_basic` | 射程内攻击、骰差伤害、同骰失败 0 伤（规则 §二·攻击） | ☐ |
 | S08 | `s08_attack_out_of_range` | 射程内无合法目标 → `ILLEGAL_ACTION` 且 `seq` 不变（README 5.6） | ✅ |
 
@@ -85,8 +85,8 @@ Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touran
 | S23 | `full_game_3p` | 3 人整局到 `finished` + `result.winners` 断言（综合） | ☐ |
 | S24 | `full_game_5p_hard` | 5 人困难模式整局 + `judge_check`（规则 §三·困难） | ☐ |
 | S25 | `privacy_views` | 多 viewer 查询：私有隔离、命莲寺弃牌不可见（DESIGN 4.7；README 4.9） | ☐ |
-| S26 | `determinism_replay` | 同一输入跑三遍逐行一致（P-1） | ☐ |
-| S27 | `error_cases` | 九种错误码各至少一条（README 5.6） | ☐ |
+| S26 | `determinism_replay` | 同一输入跑三遍逐行一致（P-1） | ✅ 由 `TestScenarioDeterminism` 覆盖（对每个场景用 3 个全新 Core 实例回放比对） |
+| S27 | `s27_error_cases` | 七种错误码各一条：`BAD_REQUEST` / `UNKNOWN_GAME` / `NOT_YOUR_TURN` / `WRONG_PROMPT` / `INVALID_OPTION` / `ILLEGAL_ACTION` / `NO_PENDING`；`GAME_FINISHED` 需整局结束（S23/S24 覆盖），`INTERNAL` 不对外可触发（设计如此，README 5.6） | ✅ |
 
 ## 与单元测试的分工
 
