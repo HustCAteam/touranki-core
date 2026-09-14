@@ -519,12 +519,29 @@ func diceOption(die string, face int, label string) model.Option {
 	return model.Option{Value: model.OptionValue{Dice: &model.DiceChoice{Die: die, Face: face}}, Label: label}
 }
 
-// findOption 在 pending 的选项中查找与 value 完全相同的选项。
+// findOption 在 pending 的选项中查找与 value 相同的选项。
+//
+// 注意事项：model.OptionValue 含指针字段，不能直接用 == 比较（那样比的是地址）；
+// 必须逐字段比较取值，否则 JSON 往返后的回应会被误判为 INVALID_OPTION。
 func findOption(pending *model.Pending, value model.OptionValue) (model.Option, bool) {
 	for _, option := range pending.Options {
-		if option.Value == value {
+		if sameOptionValue(option.Value, value) {
 			return option, true
 		}
 	}
 	return model.Option{}, false
+}
+
+// sameOptionValue 比较两个选项取值是否相等。
+func sameOptionValue(a, b model.OptionValue) bool {
+	switch {
+	case a.Int != nil || b.Int != nil:
+		return a.Int != nil && b.Int != nil && *a.Int == *b.Int
+	case a.Bool != nil || b.Bool != nil:
+		return a.Bool != nil && b.Bool != nil && *a.Bool == *b.Bool
+	case a.Dice != nil || b.Dice != nil:
+		return a.Dice != nil && b.Dice != nil && *a.Dice == *b.Dice
+	default:
+		return a.Str == b.Str
+	}
 }

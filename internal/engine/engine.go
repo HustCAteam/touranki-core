@@ -61,6 +61,12 @@ func (e *Engine) Content() *content.Set {
 // slotOffBoard 表示玩家棋子尚未放上棋盘（准备阶段棋子留在手边，第一次移动才落位）。
 const slotOffBoard = -1
 
+// 支持的人数范围（规则 §一：游玩人数 3~8 人）。
+const (
+	minPlayers = 3
+	maxPlayers = 8
+)
+
 // CreateSpec 描述 create 请求的强类型参数。
 type CreateSpec struct {
 	GameID       string       // 对局 id，由调用方生成并保证唯一
@@ -278,10 +284,10 @@ func (r *runner) execute(action Action) error {
 	return fmt.Errorf("engine: execute %q: %w", action.Type, ErrIllegalAction)
 }
 
-// validatePlayers 校验 create 的玩家列表：至少 2 人，座位号连续且 id 不重复。
+// validatePlayers 校验 create 的玩家列表：人数为 3~8（规则 §一）、座位号连续且 id 不重复。
 func validatePlayers(players []PlayerSpec) error {
-	if len(players) < 2 {
-		return fmt.Errorf("engine: create: %d players: %w", len(players), ErrIllegalAction)
+	if len(players) < minPlayers || len(players) > maxPlayers {
+		return fmt.Errorf("engine: create: %d players (want %d..%d): %w", len(players), minPlayers, maxPlayers, ErrIllegalAction)
 	}
 	ids := make(map[string]bool, len(players))
 	seats := make(map[int]bool, len(players))
