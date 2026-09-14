@@ -82,9 +82,9 @@ Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touran
 
 | 编号 | 场景 | 验证内容（引用） | 状态 |
 | :---: | :--- | :--- | :---: |
-| S23 | `full_game_3p` | 3 人整局到 `finished` + `result.winners` 断言（综合） | ☐ |
-| S24 | `full_game_5p_hard` | 5 人困难模式整局 + `judge_check`（规则 §三·困难） | ☐ |
-| S25 | `privacy_views` | 多 viewer 查询：私有隔离、命莲寺弃牌不可见（DESIGN 4.7；README 4.9） | ☐ |
+| S23 | `full_game_3p` | 3 人整局到 `finished` + `result.winners` 合法性 | ✅ 由 `internal/engine` 的 `TestFullGame/3p_normal` 覆盖（整局上百条请求会让归档膨胀到数 MB，改用可执行测试表达） |
+| S24 | `full_game_5p_hard` | 5 人困难模式整局 + `judge_check` | ✅ 由 `TestFullGame/5p_hard` 覆盖（同样不固化归档） |
+| S25 | `s25_privacy_views` | 多 viewer 查询：`views` 只含该 viewer、他人 private 不泄漏、命莲寺弃牌 `discard_visible=false`、观战 `views` 为空且只含公开事件（DESIGN 4.7；README 4.9） | ✅ |
 | S26 | `determinism_replay` | 同一输入跑三遍逐行一致（P-1） | ✅ 由 `TestScenarioDeterminism` 覆盖（对每个场景用 3 个全新 Core 实例回放比对） |
 | S27 | `s27_error_cases` | 七种错误码各一条：`BAD_REQUEST` / `UNKNOWN_GAME` / `NOT_YOUR_TURN` / `WRONG_PROMPT` / `INVALID_OPTION` / `ILLEGAL_ACTION` / `NO_PENDING`；`GAME_FINISHED` 需整局结束（S23/S24 覆盖），`INTERNAL` 不对外可触发（设计如此，README 5.6） | ✅ |
 
