@@ -83,7 +83,7 @@ Server 只做三件事：
 | `protocol` | int | 是 | 协议版本，当前 `1` |
 | `request_id` | string | 是 | 请求 id，响应原样回带 |
 | `game_id` | string | 是 | 对局 id；`create` 时由调用方生成并保证唯一，其余 action 填既有对局 id |
-| `from` | string | 视 action | 发起玩家 id；除 `create` / `state` 外必填 |
+| `from` | string | 视 action | 发起玩家 id；除 `create` / `start` / `state` 外必填 |
 | `action` | object | 是 | 见 4.2 |
 
 ### 4.2 action 一览
@@ -417,46 +417,94 @@ Prompt 种类（初版，可扩展；前端按 `kind` 渲染即可）：
 
 ---
 
-## 6. 示例会话（节选）
+## 6. 示例会话（可逐行复现）
+
+本节示例是**可直接运行**的会话：把 6.1 的请求块存成 `session.jsonl`，逐行喂给 CLI，就能得到 6.2 的响应。
+
+```sh
+go run ./cmd/touranki-core < session.jsonl
+# PowerShell：Get-Content session.jsonl | go run ./cmd/touranki-core
+```
+
+读这段示例前需要知道四件事：
+
+- **先手由 rng 决定**（规则书：用适当的方法决定最初行动的玩家）：`seed:1` 时先手是 `p-2`，换个种子就可能换人，**不要假定 `p-1` 先手**。
+- `create` 的 `players[]` 可以省略 `seat`，此时按数组顺序分配 `0..n-1`。
+- `from` 只在变更类 action 上必填：`create` / `start` / `state` 都不带。
+- `seq` 是状态版本号：只在状态实际变化时 +1，`state` 查询不改变它。
+
+### 6.1 请求（JSONL，每条请求一行）
+
+```jsonl
+{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create","players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],"ruleset":{"mode":"normal","abilities":true},"seed":1}}
+{"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}
+{"protocol":1,"request_id":"r-3","game_id":"g-1","action":{"type":"state","viewer":"p-2"}}
+{"protocol":1,"request_id":"r-4","game_id":"g-1","from":"p-2","action":{"type":"move","mode":"dice"}}
+{"protocol":1,"request_id":"r-5","game_id":"g-1","from":"p-2","action":{"type":"respond","prompt_id":"pr-1","value":3}}
+{"protocol":1,"request_id":"r-6","game_id":"g-1","from":"p-2","action":{"type":"area","place":"kleinji","target":"p-1"}}
+{"protocol":1,"request_id":"r-7","game_id":"g-1","from":"p-1","action":{"type":"respond","prompt_id":"pr-2","value":"obey"}}
+{"protocol":1,"request_id":"r-8","game_id":"g-1","action":{"type":"state","since_seq":3}}
+```
+
+### 6.2 响应（节选：只保留与本节说明相关的字段，完整字段见第 5 节）
 
 ```jsonc
-// → 建立对局
-{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create",
- "players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],
- "ruleset":{"mode":"normal","abilities":true},"seed":12345}}
+// ← r-1 建局成功：phase=waiting，此时尚未发牌（views[*].private 为空）；给了 seed 时 seq 保持 0
+{ "protocol":1,"request_id":"r-1","game_id":"g-1","seq":0,"ok":true,
+  "state":{"phase":"waiting"},"pending":null,"events":[] }
 
-// ← 建局成功（state/views 已省略）
-{"protocol":1,"request_id":"r-1","game_id":"g-1","seq":0,"ok":true,
- "state":{"phase":"waiting"},"pending":null,"events":[]}
+// ← r-2 开始：seq=1（一次状态变化，两个事件共享该版本号），先手 p-2、直接进入移动步骤；
+//    每位玩家在 views[p].private.role_card 里收到自己的角色卡；三副卡组各剩 16 张
+{ "protocol":1,"request_id":"r-2","game_id":"g-1","seq":1,"ok":true,
+  "state":{"phase":"running","turn":{"player":"p-2","step":"move"},
+           "decks":{"hakurei":{"remaining":16,"discard":0,"discard_visible":true},
+                    "moriya":{"remaining":16,"discard":0,"discard_visible":true},
+                    "kleinji":{"remaining":16,"discard":0,"discard_visible":false}}},
+  "pending":null,
+  "events":[{"seq":1,"type":"game_started","visibility":"public","data":{}},
+            {"seq":1,"type":"turn_started","visibility":"public","data":{"player":"p-2","round":1}}] }
 
-// → 开始：洗牌、发角色卡、定先手
-{"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}
+// ← r-3 查询状态（viewer=p-2）：seq 不变，views 只含 p-2
+{ "protocol":1,"request_id":"r-3","game_id":"g-1","seq":1,"ok":true,
+  "views":{"p-2":{"public":{},"private":{"role_card":{"id":"marisa","name":"雾雨魔理沙","camp":"jiki","hp":12,
+            "win_condition":"消灭 BOSS 阵营的全部成员","revealed":false},
+            "abilities":[{"id":"marisa_master_spark","usable":false,"used":false}]}}} }
 
-// ← 每位玩家的 views[p].private.role_card 里收到自己的角色卡
-{"protocol":1,"request_id":"r-2","game_id":"g-1","seq":1,"ok":true,
- "state":{"phase":"running","turn":{"player":"p-1","step":"move"}},
- "pending":null,"events":[{"seq":1,"type":"game_started","visibility":"public","data":{}}]}
+// ← r-4 p-2 移动：掷出 4 面骰 1、6 面骰 6，合计 7 → 需要自由选择目的地；
+//    此时棋子尚未落位（slot=-1），所以 6 个场所都可选
+{ "protocol":1,"request_id":"r-4","game_id":"g-1","seq":2,"ok":true,
+  "pending":{"prompt_id":"pr-1","player":"p-2","kind":"choose_place",
+             "options":[{"value":0,"label":"人类村落"},{"value":1,"label":"博丽神社"},
+                        {"value":2,"label":"守矢神社"},{"value":3,"label":"命莲寺"},
+                        {"value":4,"label":"永远亭"},{"value":5,"label":"魔法之森"}]} }
 
-// → p-1 移动（掷骰）
-{"protocol":1,"request_id":"r-3","game_id":"g-1","from":"p-1",
- "action":{"type":"move","mode":"dice"}}
+// ← r-5 选择命莲寺（slot 3）：移动落地并记录骰目（R-3），步骤推进到 area
+{ "protocol":1,"request_id":"r-5","game_id":"g-1","seq":3,"ok":true,
+  "state":{"turn":{"player":"p-2","step":"area"}},"pending":null,
+  "events":[{"seq":3,"type":"move","visibility":"public",
+             "data":{"player":"p-2","d4":1,"d6":6,"sum":7,"to_slot":3}}] }
 
-// ← 合计为 7 → 需要 p-1 自由选择目的地（不可原地）
-{"protocol":1,"request_id":"r-3","game_id":"g-1","seq":2,"ok":true,
- "pending":{"prompt_id":"pr-1","player":"p-1","kind":"choose_place",
-            "options":[{"value":0,"label":"人类村落"},{"value":2,"label":"命莲寺"}]}}
+// ← r-6 在命莲寺抽卡交给 p-1：卡面只对当事人可见（私有事件 + pending.private_info）
+{ "protocol":1,"request_id":"r-6","game_id":"g-1","seq":4,"ok":true,
+  "pending":{"prompt_id":"pr-2","player":"p-1","kind":"klein_resolve",
+             "options":[{"value":"obey","label":"遵从指示"},
+                        {"value":"nothing","label":"宣言「什么都不会发生」"}],
+             "private_info":{"card":{"id":"kleinji-07","text":"你其实是『ボス』吧。受到 1 点伤害。"}}},
+  "events":[{"seq":4,"type":"klein_drawn","visibility":"private","to":["p-2"],"data":{"card":{"id":"kleinji-07"}}},
+            {"seq":4,"type":"klein_given","visibility":"private","to":["p-2","p-1"],"data":{"card":{"id":"kleinji-07"}}}] }
 
-// → p-1 选择场所
-{"protocol":1,"request_id":"r-4","game_id":"g-1","from":"p-1",
- "action":{"type":"respond","prompt_id":"pr-1","value":2}}
+// ← r-7 p-1 遵从指示（由被交付者回应；回合仍属于 p-2）：卡牌进命莲寺弃牌堆，伤害公开
+{ "protocol":1,"request_id":"r-7","game_id":"g-1","seq":5,"ok":true,
+  "state":{"turn":{"player":"p-2","step":"attack"}},"pending":null,
+  "events":[{"seq":5,"type":"klein_resolved","visibility":"public",
+             "data":{"player":"p-1","card_id":"kleinji-07","direction":"obey"}},
+            {"seq":5,"type":"damage","visibility":"public",
+             "data":{"player":"p-1","cause":"card","amount":1,"after":1}}] }
 
-// → p-1 在命莲寺抽卡并交给 p-3
-{"protocol":1,"request_id":"r-5","game_id":"g-1","from":"p-1",
- "action":{"type":"area","place":"kleinji","target":"p-3"}}
-
-// ← p-3 收到命莲寺卡，进入待处理选择（卡面只对 p-1 / p-3 可见）
-{"protocol":1,"request_id":"r-5","game_id":"g-1","seq":4,"ok":true,
- "pending":{"prompt_id":"pr-2","player":"p-3","kind":"klein_resolve",
-            "options":[{"value":"obey","label":"遵从指示"},
-                       {"value":"nothing","label":"宣言「什么都不会发生」"}]}}
+// ← r-8 增量查询（since_seq=3）：只返回 seq > 3 的事件，state/seq 仍是当前值
+{ "protocol":1,"request_id":"r-8","game_id":"g-1","seq":5,"ok":true,
+  "events":[ ... 上面 seq 4、5 的四个事件 ... ] }
 ```
+
+后续可以继续：p-2 在攻击步骤选择射程内的目标（`{"type":"attack","targets":["p-1"]}`），或者 `{"type":"pass"}` 结束回合。
+
