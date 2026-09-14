@@ -19,14 +19,44 @@ const (
 	CardEquipment CardKind = "equipment" // 装备卡：公开后常驻持有者，效果始终生效
 )
 
-// Card 是卡牌数据；效果实现由 Handler 关联到 content 注册的处理函数。
+// Card 是卡牌数据；效果实现由 Handler 关联到 content 的效果注册表。
+//
+// 注意事项：卡表是静态内容（由 content.Set 注入），不在存档路径上；对局只保存卡牌 id。
 type Card struct {
-	ID      string   `json:"id"`                // 卡牌 id
-	Name    string   `json:"name"`              // 卡名（保留卡面原文）
-	Deck    DeckID   `json:"deck"`              // 所属卡组
-	Kind    CardKind `json:"kind"`              // 一次性 / 装备
-	Text    string   `json:"text"`              // 卡面文本；命莲寺卡只对当事人可见
-	Handler string   `json:"handler,omitempty"` // 效果 handler id；空表示无额外效果
+	ID      string       `json:"id"`                // 卡牌 id
+	Name    string       `json:"name"`              // 卡名（保留卡面原文）
+	Deck    DeckID       `json:"deck"`              // 所属卡组
+	Kind    CardKind     `json:"kind"`              // 一次性 / 装备
+	Text    string       `json:"text"`              // 卡面文本；命莲寺卡只对当事人可见
+	Handler string       `json:"handler,omitempty"` // 效果 handler id（一次性卡与复杂装备）
+	Equip   *EquipEffect `json:"equip,omitempty"`   // 装备卡的被动效果
+	Klein   *KleinEffect `json:"klein,omitempty"`   // 命莲寺卡的判定条件与指示效果
+}
+
+// EquipEffect 描述装备卡的被动效果（规则 §二・装备、Q1、Q5）。
+//
+// 注意事项：被动效果始终生效，持有人不能选择性关闭（Q5）；仅 Optional 为 true 的装备
+// （怀表）由持有人在移动时自行决定是否发动。
+type EquipEffect struct {
+	DamageBonus int  `json:"damage_bonus,omitempty"` // 自己的攻击伤害加算值
+	ForceAttack bool `json:"force_attack,omitempty"` // 强制：只要有可能就必须宣言攻击
+	AttackAll   bool `json:"attack_all,omitempty"`   // 攻击射程内的全体玩家（歌仙与动物）
+	Optional    bool `json:"optional,omitempty"`     // 由持有人决定是否发动（仅怀表，Q5）
+}
+
+// KleinEffect 描述命莲寺卡的判定条件与收到卡者遵从指示后的效果。
+//
+// 判定：卡面写着的角色属性（Camp）与 HP 条件（MinHP / MaxHP，闭区间）同时成立时视为「一致」，
+// 收到卡者遵从指示；否则宣言「什么都不会发生」（封兽鵺可以任意颠倒，规则 §四）。
+//
+// 注意事项：TODO(OPEN-3)：实物卡面数据未收录，字段按规则书正文的「属性 / HP 条件 + 指示效果」抽象，
+// 补齐卡表时如出现新句式需要同步扩展本结构。
+type KleinEffect struct {
+	Camp   Camp `json:"camp,omitempty"`   // 卡面写着的角色属性；空表示不按属性判定
+	MinHP  int  `json:"min_hp,omitempty"` // 卡面写着的 HP 下限（含）
+	MaxHP  int  `json:"max_hp,omitempty"` // 卡面写着的 HP 上限（含）
+	Damage int  `json:"damage,omitempty"` // 遵从指示受到的伤害
+	Heal   int  `json:"heal,omitempty"`   // 遵从指示回复的伤害
 }
 
 // Deck 是一副卡组的真值：剩余牌序与弃牌堆。
