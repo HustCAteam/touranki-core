@@ -1,0 +1,85 @@
+package model
+
+// 命莲寺卡记忆的方向取值。
+const (
+	KleinDirectionDrawn    = "drawn"    // 自己抽到并交给他人
+	KleinDirectionReceived = "received" // 自己被交付
+)
+
+// KleinRecord 记录玩家见过的一张命莲寺卡。
+//
+// 成员：
+//   - Seq：见到该卡时的状态版本号。
+//   - Direction：drawn（自己抽到）或 received（被交付）。
+//   - CardID / Text：卡牌 id 与卡面文本。
+//
+// 注意事项：命莲寺卡内容不得外传，本字段只进本人视角（DESIGN 4.7）。
+type KleinRecord struct {
+	Seq       int64  `json:"seq"`
+	Direction string `json:"direction"`
+	CardID    string `json:"card_id"`
+	Text      string `json:"text"`
+}
+
+// KillRecord 记录一次由本玩家攻击造成的击杀。
+//
+// 成员：
+//   - Player：被击杀者 id。
+//   - Role / HP：被击杀者的角色 id 与其 HP；小町的杀害计数与神奈子的 HP 门槛判定都依赖它。
+//   - Seq：击杀发生时的状态版本号。
+type KillRecord struct {
+	Player string `json:"player"`
+	Role   string `json:"role"`
+	HP     int    `json:"hp"`
+	Seq    int64  `json:"seq"`
+}
+
+// Player 是一名玩家的真值状态。
+//
+// 注意事项：Role 永远是内部真值，Revealed 只控制对外可见性；
+// Alive 为 false 的玩家不再参与回合与目标计算。
+type Player struct {
+	ID           string         `json:"id"`                     // 玩家 id，形如 p-1，由 Server 生成
+	Name         string         `json:"name"`                   // 显示名
+	Seat         int            `json:"seat"`                   // 座位号，0 起，顺时针
+	Alive        bool           `json:"alive"`                  // 是否仍在局中
+	Role         string         `json:"role"`                   // 角色 id（内部真值，永远有效）
+	Revealed     bool           `json:"revealed"`               // 是否已公开身份
+	ForcedReveal bool           `json:"forced_reveal"`          // 是否因公开限制被迫公开（神奈子的胜利条件追加判定用）
+	Damage       int            `json:"damage"`                 // 伤害计数，GRAZE = 0；Damage >= 角色 HP 即死亡
+	Slot         int            `json:"slot"`                   // 所在场所格编号 0..5
+	Equipment    []string       `json:"equipment"`              // 持有的装备卡 id（公开信息）
+	KleinMemory  []KleinRecord  `json:"klein_memory,omitempty"` // 自己见过的命莲寺卡（私有信息）
+	Kills        []KillRecord   `json:"kills,omitempty"`        // 由自己的攻击造成的击杀
+	AbilityUses  map[string]int `json:"ability_uses,omitempty"` // 能力 id → 已使用次数（含每回合计数的能力）
+	IsJudge      bool           `json:"is_judge"`               // 是否为审判员（困难 / Lunatic 模式的死亡玩家）
+}
+
+// Uses 返回某能力已使用的次数；未使用过时返回 0。
+func (p *Player) Uses(abilityID string) int {
+	return p.AbilityUses[abilityID]
+}
+
+// AddUse 为某能力记一次使用，并返回使用后的次数。
+func (p *Player) AddUse(abilityID string) int {
+	if p.AbilityUses == nil {
+		p.AbilityUses = make(map[string]int)
+	}
+	p.AbilityUses[abilityID]++
+	return p.AbilityUses[abilityID]
+}
+
+// HasEquipment 报告玩家是否持有某件装备。
+func (p *Player) HasEquipment(cardID string) bool {
+	for _, id := range p.Equipment {
+		if id == cardID {
+			return true
+		}
+	}
+	return false
+}
+
+// KillCount 返回由本玩家攻击造成的击杀人数。
+func (p *Player) KillCount() int {
+	return len(p.Kills)
+}

@@ -1,0 +1,124 @@
+// Package model 定义对局的领域数据：只有数据结构与常量，不含流程逻辑。
+//
+// 对局状态只存在于 Game 中，只有 internal/engine 可以修改它，其余包只读。
+// 进入存档路径的字段一律强类型：禁止 any / map[string]any，保证「存档 = 一份 Game 的 JSON」。
+package model
+
+import "touranki-core/internal/rng"
+
+// Phase 表示对局所处的阶段，取值与 Core README 5.2 的 phase 一致。
+type Phase string
+
+// 对局阶段取值。
+const (
+	PhaseWaiting  Phase = "waiting"  // 已建立、尚未开始（未发牌）
+	PhaseRunning  Phase = "running"  // 进行中
+	PhaseFinished Phase = "finished" // 已结束
+)
+
+// Step 表示回合内的步骤，取值与 Core README 5.2 的 turn.step 一致。
+type Step string
+
+// 回合步骤取值，顺序即回合流程：TurnStart → Move → Area → Attack → TurnEnd。
+const (
+	StepTurnStart Step = "turn_start" // 回合开始：能力询问
+	StepMove      Step = "move"       // 移动（必须）
+	StepArea      Step = "area"       // 场所行动（可选）
+	StepAttack    Step = "attack"     // 攻击（可选）
+	StepTurnEnd   Step = "turn_end"   // 回合结束：额外回合结算
+)
+
+// Game 是一局对局的全部真值状态；存档即本结构的一份 JSON。
+//
+// 注意事项：除 engine 外任何包都不得修改本结构；Events 只追加不修改。
+type Game struct {
+	ID        string           `json:"id"`                // 对局 id，由调用方生成并保证唯一
+	Ruleset   Ruleset          `json:"ruleset"`           // 本局启用的规则开关
+	Phase     Phase            `json:"phase"`             // 对局阶段
+	Players   []*Player        `json:"players"`           // 按座位顺序排列的玩家
+	Board     Board            `json:"board"`             // 棋盘：场所排列、骰目分布、射程
+	Decks     map[DeckID]*Deck `json:"decks"`             // 三类卡组的剩余牌序与弃牌堆
+	Turn      TurnState        `json:"turn"`              // 当前回合
+	Stack     []Frame          `json:"stack"`             // 结算栈，栈顶为切片最后一个元素
+	Pending   *Pending         `json:"pending,omitempty"` // 当前阻塞等待的选择，同一时刻最多 1 个
+	Events    []Event          `json:"events"`            // 事件日志，按 seq 递增追加
+	RNG       rng.State        `json:"rng"`               // 随机源状态：种子 + 抽取次数
+	Seq       int64            `json:"seq"`               // 状态版本号，每次状态实际变化 +1
+	PromptSeq int64            `json:"prompt_seq"`        // prompt_id 计数器，下一个 Pending 取 pr-<PromptSeq+1>
+	Round     int              `json:"round"`             // 轮次，从 1 起
+	Result    *Result          `json:"result,omitempty"`  // 终局结果，仅 phase 为 finished 时非空
+}
+
+// TurnState 描述当前回合：谁在行动、走到哪一步、还有几个额外回合要连续进行。
+//
+// 注意事项：ExtraTurns 由 TurnEnd 处的额外回合挂点消费（幽幽子「开花」）。
+type TurnState struct {
+	Player     string `json:"player"`      // 当前回合玩家 id
+	Step       Step   `json:"step"`        // 当前步骤
+	ExtraTurns int    `json:"extra_turns"` // 待执行的额外回合数，0 表示无
+}
+
+// Winner 描述一名胜者；同一阵营可以同时有多名胜者。
+type Winner struct {
+	Player string `json:"player"` // 玩家 id
+	Camp   Camp   `json:"camp"`   // 该玩家所属阵营
+}
+
+// Result 是对局终局结果，只在 Phase 为 finished 时非空。
+type Result struct {
+	Reason  string   `json:"reason"`  // 结束原因，取值见 ReasonBossAllDead 等常量
+	Winners []Winner `json:"winners"` // 胜者列表，可为多人
+}
+
+// 终局原因取值；Ruleset 开关与各角色胜利条件共同决定最终采用哪一个。
+const (
+	ReasonBossAllDead   = "boss_all_dead"  // BOSS 阵营全灭：自机方获胜
+	ReasonJikiAllDead   = "jiki_all_dead"  // 自机阵营全灭：BOSS 方获胜
+	ReasonYajiumaDeaths = "yajiuma_deaths" // 野次马死亡 3 人以上：BOSS 方获胜
+	ReasonYajiumaWin    = "yajiuma_win"    // 野次马达成个人胜利条件
+)
+
+// FrameKind 是结算栈帧的种类，对应 DESIGN 4.2 的主要帧类型。
+type FrameKind string
+
+// 帧种类取值。
+const (
+	FrameTurn      FrameKind = "turn"       // 回合帧：驱动 TurnStart → Move → Area → Attack → TurnEnd
+	FrameMove      FrameKind = "move"       // 移动帧
+	FrameArea      FrameKind = "area"       // 场所行动帧
+	FrameAttack    FrameKind = "attack"     // 攻击帧
+	FrameDamage    FrameKind = "damage"     // 伤害结算帧（含受击时触发的反应能力）
+	FrameDeath     FrameKind = "death"      // 死亡结算帧
+	FrameWinCheck  FrameKind = "win_check"  // 胜负检查帧
+	FrameExtraTurn FrameKind = "extra_turn" // 额外回合帧
+)
+
+// Frame 是结算栈上的一帧。
+//
+// 采用「组合字段 struct + omitempty」，而非接口多态：序列化形状稳定、可 DeepEqual 对照、
+// 无需接口注册（实现计划 7.3 决策 1）。
+//
+// 成员：
+//   - Kind：帧种类，决定 engine 如何推进本帧。
+//   - Stage：帧内子阶段（同一帧多次恢复时用来记住进度）。
+//   - Player：帧的主体玩家（回合玩家 / 受害者 / 攻击者 / 拾取者）。
+//   - Targets：帧涉及的多个玩家 id（多目标攻击、战利品候选等）。
+//   - By：行为发起者 id（伤害来源、击杀者）。
+//   - Amount：数值（伤害量、回复量、剩余次数）。
+//   - Cause：原因，取值见 CauseAttack 等常量。
+//   - Card / Ability：本次结算关联的卡牌 id / 能力 id。
+//   - Place / Slot / Deck：场所 id / 场所格编号 / 卡组 id。
+type Frame struct {
+	Kind    FrameKind `json:"kind"`
+	Stage   string    `json:"stage,omitempty"`
+	Player  string    `json:"player,omitempty"`
+	Targets []string  `json:"targets,omitempty"`
+	By      string    `json:"by,omitempty"`
+	Amount  int       `json:"amount,omitempty"`
+	Cause   string    `json:"cause,omitempty"`
+	Card    string    `json:"card,omitempty"`
+	Ability string    `json:"ability,omitempty"`
+	Place   string    `json:"place,omitempty"`
+	Slot    *int      `json:"slot,omitempty"`
+	Deck    DeckID    `json:"deck,omitempty"`
+}
