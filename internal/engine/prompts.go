@@ -14,15 +14,17 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 	switch pending.Kind {
 	case model.PromptChoosePlace:
 		return r.applyChoosePlace(pending, option)
+	case model.PromptChoosePlayer:
+		return r.applyChoosePlayer(pending, option)
 	case model.PromptKleinResolve:
 		return r.applyKleinResolve(pending, option)
 	case model.PromptChooseEquipment:
 		return r.applyLootChoice(pending, option)
 	case model.PromptYesNo:
 		return r.applyYesNo(pending, option)
-	case model.PromptChoosePlayer, model.PromptChooseDeck, model.PromptChooseMode,
+	case model.PromptChooseDeck, model.PromptChooseMode,
 		model.PromptChooseDice, model.PromptChoosePlaceCard:
-		// TODO(Phase 7): 能力相关的选择（灵梦改骰、空指定场所、鵺的第三选项等）。
+		// TODO(Phase 7B): 灵梦改骰、空指定场所等能力相关的选择。
 		return fmt.Errorf("engine: prompt %q: %w", pending.Kind, ErrIllegalAction)
 	}
 	return fmt.Errorf("engine: unknown prompt %q: %w", pending.Kind, ErrIllegalAction)

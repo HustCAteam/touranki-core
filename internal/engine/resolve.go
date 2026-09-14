@@ -24,10 +24,22 @@ const (
 
 // 帧 Stage 取值。空串表示「尚未处理本帧的入口逻辑」。
 const (
-	stageAwaiting = "awaiting" // 已进入步骤，等待玩家动作
-	stagePrompt   = "prompt"   // 已挂起 Pending，等待玩家回应
-	stageQueue    = "queue"    // 正在逐个询问回合开始能力
-	stageApplied  = "applied"  // 本帧的主体效果已施加，等后续帧结算完再弹出
+	stageAwaiting   = "awaiting" // 已进入步骤，等待玩家动作
+	stagePrompt     = "prompt"   // 已挂起 Pending，等待玩家回应
+	stageQueue      = "queue"    // 正在逐个询问回合开始能力
+	stageApplied    = "applied"  // 本帧的主体效果已施加，等后续帧结算完再弹出
+	stageCounter    = "counter"  // 伤害帧：反击询问已答复，接下来处理死亡
+	stageSanae      = "sanae"    // 攻击帧：待考虑早苗的重掷
+	stageSanaeAsk   = "sanae_ask"
+	stageKomachi    = "komachi" // 攻击帧：待考虑小町的再攻击
+	stageKomachiAsk = "komachi_ask"
+)
+
+// 能力效果引用的数值与标记。
+const (
+	freezeAtmosphereMinDamage = 9         // 琪露诺「冻符」：伤害 9 以上而死亡时公开并归零
+	vampireFantasyHeal        = 2         // 蕾米莉亚「吸血鬼幻想」：造成伤害时自回 2 点
+	attackModeCounter         = "counter" // 攻击帧标记：由反击 / 再攻击产生，不做射程校验
 )
 
 // maxRunSteps 是调度循环的保险丝，防止帧逻辑写错时死循环；正常对局远达不到。
@@ -41,6 +53,9 @@ type runner struct {
 	game   *model.Game
 	rng    *rng.Rand
 	steps  int
+
+	// useOwner 是当前正在执行的能力拥有者：handler 调用 AddUse 时用记次。
+	useOwner string
 }
 
 // newRunner 构造一次操作的执行上下文。
@@ -129,6 +144,17 @@ func (r *runner) popFrame() {
 func (r *runner) setStage(i int, stage string) {
 	if i >= 0 && i < len(r.game.Stack) {
 		r.game.Stack[i].Stage = stage
+	}
+}
+
+// setAmount 设置第 i 帧的数值字段（如攻击帧记下骰子算出的伤害）。
+func (r *runner) setAmount(i, amount int) {
+	if i >= 0 && i < len(r.game.Stack) {
+		if r.game.Stack[i].Kind == model.FrameAttack {
+			r.game.Stack[i].Amount = amount
+			return
+		}
+		r.game.Stack[i].Amount = amount
 	}
 }
 
@@ -237,14 +263,30 @@ func (r *runner) RollFace(faces int) int {
 // 注意事项：死亡与战利品的结算由死亡帧负责（engine/death.go）；
 // 经由本方法造成的伤害不带骰目，需要记录骰目的攻击走 damageWith。
 func (r *runner) Damage(target string, amount int, cause, by string) error {
-	return r.damageWith(target, amount, cause, by, 0, 0)
+	if _, err := r.applyDamage(target, amount, cause, by, 0, 0); err != nil {
+		return err
+	}
+	r.pushDeathIfNeeded(target, by, cause)
+	return nil
 }
 
 // damageWith 造成伤害并记录事件，可带上本次伤害的骰目（R-3）。
 func (r *runner) damageWith(target string, amount int, cause, by string, d4, d6 int) error {
+	if _, err := r.applyDamage(target, amount, cause, by, d4, d6); err != nil {
+		return err
+	}
+	r.pushDeathIfNeeded(target, by, cause)
+	return nil
+}
+
+// applyDamage 施加伤害并记录事件，返回「是否达到死亡条件」；**不**压入死亡帧。
+//
+// 注意事项：分开的理由是攻击路径要在死亡处理之前插入「受到攻击伤害时」的反应能力（规则 §四・妖梦）；
+// 琪露诺的濒死归零也在这里处理，因此归零后不再算致死。
+func (r *runner) applyDamage(target string, amount int, cause, by string, d4, d6 int) (bool, error) {
 	p := playerByID(r.game, target)
 	if p == nil {
-		return fmt.Errorf("engine: damage %q: %w", target, ErrIllegalAction)
+		return false, fmt.Errorf("engine: damage %q: %w", target, ErrIllegalAction)
 	}
 	if amount < 0 {
 		amount = 0
@@ -265,31 +307,135 @@ func (r *runner) damageWith(target string, amount int, cause, by string, d4, d6 
 	}
 	r.emit(model.EventDamage, model.VisibilityPublic, nil, data)
 
-	if hp := r.roleHP(p); hp > 0 && p.Alive && p.Damage >= hp {
-		r.pushFrame(model.Frame{Kind: model.FrameDeath, Player: target, By: by, Cause: cause})
+	hp := r.roleHP(p)
+	if hp <= 0 || !p.Alive || p.Damage < hp {
+		return false, nil
 	}
-	return nil
+	return !r.applyFreezeAtmosphere(p), nil
 }
 
-// stepDamage 处理伤害帧：先施加伤害（可能压入死亡帧），待后续帧结算完后弹出。
+// pushDeathIfNeeded 在伤害达到角色 HP 时压入死亡帧。
+func (r *runner) pushDeathIfNeeded(target, by, cause string) {
+	p := playerByID(r.game, target)
+	if p == nil || !p.Alive {
+		return
+	}
+	if hp := r.roleHP(p); hp > 0 && p.Damage >= hp {
+		r.pushFrame(model.Frame{Kind: model.FrameDeath, Player: target, By: by, Cause: cause})
+	}
+}
+
+// applyFreezeAtmosphere 处理琪露诺「冻符『フリーズアトモスフェア』」（规则 §四）。
 //
-// 注意事项：Stage=applied 与弹出之间是「受到攻击伤害时」类反应能力（妖梦的反击等）的挂点，
-// Phase 7 在此处接入。
+// 效果：伤害达到 9 以上而死亡时，公开自己的真实身份并立刻把伤害改为 0（GRAZE）。
+// 返回值：是否因此免于死亡。
+func (r *runner) applyFreezeAtmosphere(p *model.Player) bool {
+	if !r.game.Ruleset.Abilities || !r.hasAbility(p, content.AbilityCirnoFreezeAtmosphere) {
+		return false
+	}
+	if p.Damage < freezeAtmosphereMinDamage {
+		return false
+	}
+
+	cleared := p.Damage
+	p.Damage = 0
+	if !p.Revealed {
+		p.Revealed = true
+		r.emit(model.EventRevealed, model.VisibilityPublic, nil, model.EventData{Player: p.ID})
+	}
+	r.emit(model.EventHeal, model.VisibilityPublic, nil, model.EventData{
+		Player: p.ID,
+		Amount: model.Ptr(cleared),
+		Cause:  model.CauseAbility,
+		By:     p.ID,
+		After:  model.Ptr(0),
+	})
+	r.engine.logger.Info("freeze atmosphere saved a player",
+		zap.String("game_id", r.game.ID),
+		zap.String("player_id", p.ID),
+	)
+	return true
+}
+
+// stepDamage 处理伤害帧：施加伤害 → 触发反应能力 → 死亡结算。
+//
+// 阶段：空串=待结算；stageCounter=反击已询问（致死时反击先于死亡，规则 §四・妖梦）；
+// stageApplied=已全部处理，可弹出。
 func (r *runner) stepDamage() (frameStatus, error) {
 	idx := len(r.game.Stack) - 1
 	frame := r.game.Stack[idx]
 
-	if frame.Stage == stageApplied {
+	switch frame.Stage {
+	case stageApplied:
 		r.popFrame()
+		return frameBusy, nil
+	case stageCounter:
+		r.pushDeathIfNeeded(frame.Player, frame.By, frame.Cause)
+		r.setStage(idx, stageApplied)
 		return frameBusy, nil
 	}
 
-	if err := r.damageWith(frame.Player, frame.Amount, frame.Cause, frame.By, frame.D4, frame.D6); err != nil {
+	lethal, err := r.applyDamage(frame.Player, frame.Amount, frame.Cause, frame.By, frame.D4, frame.D6)
+	if err != nil {
 		return frameWaiting, err
 	}
 	r.checkForcedReveal()
+	r.hookDamageDealt(frame)
+
+	if lethal && r.canCounter(frame) {
+		if err := r.AskYesNo(frame.Player, content.AbilityYoumuSatelliteSlash, frame.By,
+			"受到攻击伤害：是否对攻击者反击？"); err != nil {
+			return frameWaiting, err
+		}
+		r.setStage(idx, stageCounter)
+		return frameBusy, nil
+	}
+
+	r.pushDeathIfNeeded(frame.Player, frame.By, frame.Cause)
 	r.setStage(idx, stageApplied)
 	return frameBusy, nil
+}
+
+// hookDamageDealt 处理「以攻击造成伤害时」的被动能力：蕾米莉亚「吸血鬼幻想」自回 2 点。
+func (r *runner) hookDamageDealt(frame model.Frame) {
+	if frame.Cause != model.CauseAttack || frame.By == "" || frame.Amount <= 0 {
+		return
+	}
+	attacker := playerByID(r.game, frame.By)
+	if attacker == nil || !attacker.Alive {
+		return
+	}
+	if !r.hasAbility(attacker, content.AbilityRemiliaVampireFantasy) || !r.abilitiesUsable(attacker) {
+		return
+	}
+	attacker.AddUse(content.AbilityRemiliaVampireFantasy)
+	if err := r.Heal(attacker.ID, vampireFantasyHeal, model.CauseAbility, attacker.ID); err != nil {
+		r.engine.logger.Error("vampire fantasy heal failed",
+			zap.String("game_id", r.game.ID),
+			zap.String("player_id", attacker.ID),
+			zap.Error(err),
+		)
+	}
+}
+
+// canCounter 报告受害者是否可以对攻击者反击（妖梦「待宵反射卫星斩」）。
+func (r *runner) canCounter(frame model.Frame) bool {
+	if frame.Cause != model.CauseAttack || frame.By == "" {
+		return false
+	}
+	victim := playerByID(r.game, frame.Player)
+	if victim == nil || !victim.Alive {
+		return false
+	}
+	attacker := playerByID(r.game, frame.By)
+	if attacker == nil || !attacker.Alive {
+		return false
+	}
+	if !r.hasAbility(victim, content.AbilityYoumuSatelliteSlash) || !r.abilitiesUsable(victim) {
+		return false
+	}
+	spec, ok := r.engine.content.AbilitySpec(content.AbilityYoumuSatelliteSlash)
+	return ok && r.usageAvailable(victim, content.AbilityYoumuSatelliteSlash, spec)
 }
 
 // Heal 为玩家回复伤害（钳制到 0）并记录事件。
@@ -517,6 +663,119 @@ func boolOption(value bool, label string) model.Option {
 // diceOption 构造「选骰子与点数」的选项。
 func diceOption(die string, face int, label string) model.Option {
 	return model.Option{Value: model.OptionValue{Dice: &model.DiceChoice{Die: die, Face: face}}, Label: label}
+}
+
+// AskYesNo 挂起一个是非询问。
+//
+// 参数：
+//   - owner / abilityID：询问对象与回应后要再次调用的能力。
+//   - target string：非空时，回应会以 params["target"] 交回 handler（如小町再攻击的目标）。
+//   - text string：面向玩家的提示。
+func (r *runner) AskYesNo(owner, abilityID, target, text string) error {
+	if r.game.Pending != nil {
+		return fmt.Errorf("engine: ask %q: pending exists: %w", abilityID, ErrIllegalAction)
+	}
+	ctx := model.PromptContext{Ability: abilityID}
+	if target != "" {
+		ctx.Player = target
+	}
+	pending := r.pushPrompt(model.PromptYesNo, owner, text,
+		[]model.Option{boolOption(true, "使用"), boolOption(false, "不使用")}, ctx)
+	pending.AllowPass = true
+	return nil
+}
+
+// AskPlayer 挂起「选择一名玩家」的询问；回应后引擎以 params["target"] 再次调用 handler。
+func (r *runner) AskPlayer(owner, abilityID, text string, candidates []string) error {
+	if r.game.Pending != nil {
+		return fmt.Errorf("engine: ask %q: pending exists: %w", abilityID, ErrIllegalAction)
+	}
+
+	options := make([]model.Option, 0, len(candidates))
+	for _, id := range candidates {
+		label := id
+		if p := playerByID(r.game, id); p != nil && p.Name != "" {
+			label = p.Name
+		}
+		options = append(options, strOption(id, label))
+	}
+	r.pushPrompt(model.PromptChoosePlayer, owner, text, options, model.PromptContext{
+		Ability:    abilityID,
+		Candidates: candidates,
+	})
+	return nil
+}
+
+// AddUse 记一次能力使用（由 handler 在效果真正生效时调用）。
+func (r *runner) AddUse(abilityID string) {
+	p := playerByID(r.game, r.useOwner)
+	if p == nil {
+		return
+	}
+	p.AddUse(abilityID)
+}
+
+// RerollAttack 重掷当前攻击的骰子，并按新结果对同一批目标结算伤害（早苗「ミラクルフルーツ」）。
+func (r *runner) RerollAttack() error {
+	_, frame, ok := r.currentAttackFrame()
+	if !ok {
+		return fmt.Errorf("engine: reroll attack: no attack frame: %w", ErrIllegalAction)
+	}
+	attacker := playerByID(r.game, frame.Player)
+	if attacker == nil {
+		return fmt.Errorf("engine: reroll attack: attacker %q: %w", frame.Player, ErrIllegalAction)
+	}
+
+	d4, d6, amount := r.rollAttackDamage(attacker)
+	r.setAmount(r.attackFrameIndex(), amount)
+	for _, target := range frame.Targets {
+		r.pushFrame(model.Frame{
+			Kind:   model.FrameDamage,
+			Player: target,
+			By:     frame.Player,
+			Cause:  model.CauseAttack,
+			Amount: amount,
+			D4:     d4,
+			D6:     d6,
+		})
+	}
+	return nil
+}
+
+// CounterAttack 对目标再进行一次攻击（可越射程：妖梦的反击 / 小町的再攻击）。
+func (r *runner) CounterAttack(by, target string) error {
+	attacker := playerByID(r.game, by)
+	victim := playerByID(r.game, target)
+	if attacker == nil || !attacker.Alive || victim == nil || !victim.Alive {
+		return fmt.Errorf("engine: counter attack %q to %q: %w", by, target, ErrIllegalAction)
+	}
+
+	r.pushFrame(model.Frame{
+		Kind:    model.FrameAttack,
+		Player:  by,
+		Targets: []string{target},
+		Mode:    attackModeCounter,
+	})
+	return nil
+}
+
+// attackFrameIndex 返回当前攻击帧的下标；不存在时返回 -1。
+func (r *runner) attackFrameIndex() int {
+	idx, _, ok := r.currentAttackFrame()
+	if !ok {
+		return -1
+	}
+	return idx
+}
+
+// currentAttackFrame 返回栈中最近的攻击帧（反击与重掷需要知道当前攻击的目标）。
+func (r *runner) currentAttackFrame() (int, model.Frame, bool) {
+	for i := len(r.game.Stack) - 1; i >= 0; i-- {
+		if r.game.Stack[i].Kind == model.FrameAttack {
+			return i, r.game.Stack[i], true
+		}
+	}
+	return -1, model.Frame{}, false
 }
 
 // findOption 在 pending 的选项中查找与 value 相同的选项。

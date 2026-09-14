@@ -275,6 +275,7 @@ func mapError(err error) proto.ErrorCode {
 	case errors.Is(err, engine.ErrIllegalAction),
 		errors.Is(err, engine.ErrBadPhase),
 		errors.Is(err, engine.ErrDeckEmpty),
+		errors.Is(err, content.ErrIllegalAbility),
 		errors.Is(err, content.ErrPlayerCount),
 		errors.Is(err, content.ErrInsufficientRoles):
 		return proto.CodeIllegalAction

@@ -53,6 +53,10 @@ func (r *runner) stepTurnStart(idx int, frame model.Frame) (frameStatus, error) 
 			Player: frame.Player,
 			Round:  r.game.Round,
 		})
+		// 每回合一次的能力计数在自己回合开始时重置（如帕露希「嫉妒」）。
+		if p := playerByID(r.game, frame.Player); p != nil {
+			r.resetTurnUses(p)
+		}
 		queue := r.turnStartAbilities(frame.Player)
 		if len(queue) == 0 {
 			r.finishStep()

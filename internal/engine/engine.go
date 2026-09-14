@@ -14,6 +14,7 @@ import (
 	"touranki-core/internal/log"
 	"touranki-core/internal/model"
 	"touranki-core/internal/rng"
+	"touranki-core/internal/rules"
 )
 
 // 引擎的哨兵错误；proto 层据此映射协议错误码（Core README 5.6）。
@@ -251,9 +252,17 @@ func (r *runner) validate(action Action) error {
 }
 
 // validatePass 校验无 Pending 时的 pass：只能在可选步骤（场所行动 / 攻击）放弃。
+//
+// 注意事项：持有「火の鳥」或琪露诺公开身份后，只要有可能就必须攻击，此时不允许 pass。
 func (r *runner) validatePass() error {
 	switch r.game.Turn.Step {
-	case model.StepArea, model.StepAttack:
+	case model.StepArea:
+		return nil
+	case model.StepAttack:
+		p := playerByID(r.game, r.game.Turn.Player)
+		if p != nil && r.forcedToAttack(p) && len(rules.LegalAttackTargets(r.game, p.ID)) > 0 {
+			return fmt.Errorf("engine: pass: %q must attack: %w", p.ID, ErrIllegalAction)
+		}
 		return nil
 	}
 	return fmt.Errorf("engine: pass in step %q: %w", r.game.Turn.Step, ErrIllegalAction)

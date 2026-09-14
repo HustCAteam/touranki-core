@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 
+	"touranki-core/internal/content"
 	"touranki-core/internal/model"
 	"touranki-core/internal/rules"
 )
@@ -78,6 +79,7 @@ func (r *runner) rollMove(idx int, frame model.Frame, p *model.Player) (frameSta
 			return frameWaiting, fmt.Errorf("engine: adjacent move to %v: %w", frame.Slot, ErrIllegalAction)
 		}
 		r.applyMove(p, *frame.Slot, 0, 0)
+		r.consumeAdjacentMove(p)
 		r.finishStep()
 		r.popFrame()
 		return frameBusy, nil
@@ -144,10 +146,30 @@ func (r *runner) placeOptions(exclude int) []model.Option {
 	return options
 }
 
-// canMoveAdjacent 报告玩家是否拥有相邻移动能力。
+// canMoveAdjacent 报告玩家此刻是否可以使用相邻移动。
 //
-// TODO(Phase 7): 目前按「角色能力表包含相邻移动能力」放行；灵梦「夢想封印 瞬」的 1 次限制与
-// 回合时机校验在 ability.go 里补齐。
+// 规则依据（§四）：八云紫「神隐」常驻；博丽灵梦「夢想封印 瞬」整局限 1 次。
+// 两者都属于特殊能力，因此要求 abilities 开启且角色已公开（鵺除外不适用）。
 func (r *runner) canMoveAdjacent(p *model.Player) bool {
-	return r.hasAbility(p, adjacentMoveAbilities...)
+	if !r.abilitiesUsable(p) {
+		return false
+	}
+	if r.hasAbility(p, content.AbilityYukariShinobi) {
+		return true
+	}
+	if !r.hasAbility(p, content.AbilityReimuDreamSealFlash) {
+		return false
+	}
+	spec, ok := r.engine.content.AbilitySpec(content.AbilityReimuDreamSealFlash)
+	return ok && r.usageAvailable(p, content.AbilityReimuDreamSealFlash, spec)
+}
+
+// consumeAdjacentMove 记下「夢想封印 瞬」的一次使用（紫的「神隐」不限次数）。
+func (r *runner) consumeAdjacentMove(p *model.Player) {
+	if r.hasAbility(p, content.AbilityYukariShinobi) {
+		return
+	}
+	if r.hasAbility(p, content.AbilityReimuDreamSealFlash) {
+		p.AddUse(content.AbilityReimuDreamSealFlash)
+	}
 }

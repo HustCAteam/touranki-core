@@ -9,7 +9,6 @@ import "touranki-core/internal/model"
 //
 // 注意事项（D-5 / G-3）：handler 只能通过本接口改变世界，不得直接读写 *model.Game 的字段，
 // 也不得自行掷骰；所有状态变更都会经过引擎的同一条结算流水线。
-// Phase 7 会按能力实现的需要继续补充方法。
 type Effects interface {
 	// Game 返回只读的对局状态；handler 不得修改其内容。
 	Game() *model.Game
@@ -39,10 +38,47 @@ type Effects interface {
 	LoseEquipment(player string, cardID string) error
 	// PushPrompt 挂起一个待处理选择；同一时刻最多一个。
 	PushPrompt(pending *model.Pending) error
+	// AskYesNo 挂起一个是非询问；回应为 true 时引擎会再次调用同一能力的 handler，
+	// 并在 target 非空时以 params["target"] 交回目标。
+	AskYesNo(owner, abilityID, target, text string) error
+	// AskPlayer 挂起「选择一名玩家」的询问；回应后以 params["target"] 再次调用 handler。
+	AskPlayer(owner, abilityID, text string, candidates []string) error
+	// AddUse 记一次能力使用（handler 在真正生效时调用；次数限制由引擎预先校验）。
+	AddUse(abilityID string)
+	// RerollAttack 重掷当前攻击的骰子并按新结果结算伤害（早苗「ミラクルフルーツ」）。
+	RerollAttack() error
+	// CounterAttack 对目标再进行一次可越射程的攻击（妖梦的反击 / 小町的再攻击）。
+	CounterAttack(by, target string) error
 	// AddExtraTurns 追加额外回合数（幽幽子「開花」）。
 	AddExtraTurns(count int)
 	// Finish 立即以给定原因结束对局。
 	Finish(reason string) error
+}
+
+// AbilityUsage 是能力的使用次数约束（规则 §四：标注「（1 次）」的只用一次，未标注的不限次数）。
+type AbilityUsage string
+
+// 使用次数取值。
+const (
+	UsageOnce      AbilityUsage = "once"      // 整局一次
+	UsagePerTurn   AbilityUsage = "per_turn"  // 每个自己的回合一次（回合开始时重置计数）
+	UsageUnlimited AbilityUsage = "unlimited" // 不限次数
+)
+
+// AbilitySpec 是一条能力登记信息：次数约束、触发时机与处理函数。
+//
+// 成员：
+//   - Usage：使用次数约束。
+//   - TurnStart：是否在自己回合开始时逐个询问（主动能力）。
+//   - Passive：被动能力（自动生效），没有可发动的 handler。
+//   - Handler：主动 / 反应型能力的处理函数。
+//   - Available：可选的附加可用性条件（回合开始询问前检查，如帕露希的「伤害不是最低」）。
+type AbilitySpec struct {
+	Usage     AbilityUsage
+	TurnStart bool
+	Passive   bool
+	Handler   AbilityHandler
+	Available func(game *model.Game, owner string) bool
 }
 
 // AbilityHandler 处理一次特殊能力的发动。
@@ -50,9 +86,10 @@ type Effects interface {
 // 参数：
 //   - effects Effects：引擎效果 API。
 //   - owner string：能力拥有者（发动者）的玩家 id。
-//   - params map[string]string：本次发动的参数，取自请求 action.params（J-7：可选参数缺省有合理语义）。
+//   - params map[string]string：本次发动的参数；需要选择对象的能力先得到空参数，
+//     由 handler 通过 effects.AskPlayer 挂起选择，回应后引擎以 params["target"] 再次调用同一个 handler。
 //
-// 返回值：参数不合法或时机不符时返回错误，由引擎映射为协议错误码。
+// 返回值：参数不合法、时机不符或次数用尽时返回错误，由引擎映射为协议错误码。
 type AbilityHandler func(effects Effects, owner string, params map[string]string) error
 
 // CardHandler 处理一张一次性卡（或需要主动发动的装备卡）的效果。

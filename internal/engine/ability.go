@@ -7,6 +7,11 @@ import (
 	"touranki-core/internal/model"
 )
 
+// 能力触发的时机与次数管理（DESIGN §5.1 的触发器一览）。
+//
+// 分工：本文件负责「是否可用、何时询问、记次」这些横切规则；能力的具体效果在 content 的
+// handler 里实现（G-2），且只能通过 content.Effects 端口改变世界（G-3 / D-5）。
+
 // adjacentMoveAbilities 是提供相邻移动的能力 id（规则 §四：八云紫「神隐」、博丽灵梦「夢想封印 瞬」）。
 var adjacentMoveAbilities = []string{
 	content.AbilityYukariShinobi,
@@ -29,12 +34,71 @@ func (r *runner) hasAbility(p *model.Player, abilityIDs ...string) bool {
 	return false
 }
 
-// turnStartAbilities 返回玩家回合开始需要逐个询问的能力 id 列表。
+// abilitiesUsable 报告玩家此刻能否使用特殊能力。
 //
-// TODO(Phase 7): 目前恒为空（注册表尚未实现）；能力落地后按「主动、可用、次数未耗尽」筛选，
-// 覆盖魔理沙 / 咲夜 / 帕露希 / 永琳「壺中の天地」/ 神奈子的回合开始询问（DESIGN 5.1）。
-func (r *runner) turnStartAbilities(_ string) []string {
-	return nil
+// 规则依据（§三・特殊能力）：公开自己的角色卡之后才能使用能力；封兽鵺例外，未公开也能使用。
+// 同时要求 ruleset.abilities 开启（G-1）。
+func (r *runner) abilitiesUsable(p *model.Player) bool {
+	if p == nil || !r.game.Ruleset.Abilities {
+		return false
+	}
+	if p.Revealed {
+		return true
+	}
+	return r.hasAbility(p, content.AbilityNueUnknownSeed)
+}
+
+// usageAvailable 报告能力的使用次数是否还有余量。
+//
+// 注意事项：UsagePerTurn 的计数在回合开始时重置（resetTurnUses），因此这里与 UsageOnce 同判。
+func (r *runner) usageAvailable(p *model.Player, abilityID string, spec content.AbilitySpec) bool {
+	switch spec.Usage {
+	case content.UsageOnce, content.UsagePerTurn:
+		return p.Uses(abilityID) == 0
+	}
+	return true
+}
+
+// resetTurnUses 在玩家回合开始时重置「每回合一次」的能力计数。
+func (r *runner) resetTurnUses(p *model.Player) {
+	role, ok := r.role(p)
+	if !ok {
+		return
+	}
+	for _, abilityID := range role.Abilities {
+		spec, ok := r.engine.content.AbilitySpec(abilityID)
+		if ok && spec.Usage == content.UsagePerTurn {
+			delete(p.AbilityUses, abilityID)
+		}
+	}
+}
+
+// turnStartAbilities 返回玩家回合开始需要逐个询问的能力 id（按角色能力表顺序）。
+func (r *runner) turnStartAbilities(player string) []string {
+	p := playerByID(r.game, player)
+	if p == nil || !r.abilitiesUsable(p) {
+		return nil
+	}
+	role, ok := r.role(p)
+	if !ok {
+		return nil
+	}
+
+	queue := make([]string, 0, len(role.Abilities))
+	for _, abilityID := range role.Abilities {
+		spec, ok := r.engine.content.AbilitySpec(abilityID)
+		if !ok || !spec.TurnStart || spec.Handler == nil {
+			continue
+		}
+		if !r.usageAvailable(p, abilityID, spec) {
+			continue
+		}
+		if spec.Available != nil && !spec.Available(r.game, player) {
+			continue
+		}
+		queue = append(queue, abilityID)
+	}
+	return queue
 }
 
 // askAbility 为回合开始可用的能力挂一个 yes_no 询问（allow_pass 允许玩家放弃）。
@@ -49,37 +113,50 @@ func (r *runner) askAbility(player, abilityID string) {
 	pending.AllowPass = true
 }
 
-// validateAbility 校验能力的拥有关系与注册情况（E-6）。
+// validateAbility 校验能力的拥有关系、公开要求与次数限制（E-6：在状态变更前完成）。
 func (r *runner) validateAbility(action Action) error {
 	if !r.game.Ruleset.Abilities {
 		return fmt.Errorf("engine: ability %q: abilities are disabled: %w", action.Ability, ErrIllegalAction)
 	}
 	p := playerByID(r.game, action.From)
-	if p == nil {
+	if p == nil || !p.Alive {
 		return fmt.Errorf("engine: ability %q: player %q: %w", action.Ability, action.From, ErrIllegalAction)
 	}
 	if !r.hasAbility(p, action.Ability) {
 		return fmt.Errorf("engine: ability %q: not owned by %q: %w", action.Ability, p.ID, ErrIllegalAction)
 	}
-	if _, ok := r.engine.content.AbilityHandler(action.Ability); !ok {
+
+	spec, ok := r.engine.content.AbilitySpec(action.Ability)
+	if !ok || spec.Handler == nil {
 		return fmt.Errorf("engine: ability %q: not implemented: %w", action.Ability, ErrIllegalAction)
+	}
+	if !r.abilitiesUsable(p) {
+		return fmt.Errorf("engine: ability %q: must reveal first: %w", action.Ability, ErrIllegalAction)
+	}
+	if !r.usageAvailable(p, action.Ability, spec) {
+		return fmt.Errorf("engine: ability %q: no uses left: %w", action.Ability, ErrIllegalAction)
 	}
 	return nil
 }
 
-// execAbility 处理特殊能力的发动。
+// execAbility 处理特殊能力的发动：把调用交给 content 注册的 handler。
 //
-// 注意事项：TODO(Phase 7) 补齐时机窗口、公开要求（reveal_condition）与次数限制；
-// 目前校验在 validateAbility 中完成。
+// 注意事项：handler 通过 effects.AddUse 记次、effects.AskYesNo / AskPlayer 追加询问；
+// 应答后引擎会再次调用同一个 handler，并在 params 里带上选择结果。
 func (r *runner) execAbility(action Action) error {
 	handler, ok := r.engine.content.AbilityHandler(action.Ability)
 	if !ok {
 		return fmt.Errorf("engine: ability %q: not implemented: %w", action.Ability, ErrIllegalAction)
 	}
+
+	previous := r.useOwner
+	r.useOwner = action.From
+	defer func() { r.useOwner = previous }()
+
 	return handler(r, action.From, action.Params)
 }
 
-// applyYesNo 处理 yes_no 的回应：为 true 时发动询问对应的能力。
+// applyYesNo 处理 yes_no 的回应：为 true 时再次调用询问对应的能力。
 func (r *runner) applyYesNo(pending *model.Pending, option model.Option) error {
 	if option.Value.Bool == nil {
 		return fmt.Errorf("engine: yes_no %q: %w", pending.ID, ErrInvalidOption)
@@ -87,5 +164,31 @@ func (r *runner) applyYesNo(pending *model.Pending, option model.Option) error {
 	if !*option.Value.Bool || pending.Context.Ability == "" {
 		return nil
 	}
-	return r.execAbility(Action{Type: ActionAbility, From: pending.Player, Ability: pending.Context.Ability})
+	return r.execAbility(Action{
+		Type:    ActionAbility,
+		From:    pending.Player,
+		Ability: pending.Context.Ability,
+		Params:  targetParams(pending),
+	})
+}
+
+// applyChoosePlayer 处理「选择一名玩家」的回应：把选中的玩家作为 params["target"] 交回能力。
+func (r *runner) applyChoosePlayer(pending *model.Pending, option model.Option) error {
+	if option.Value.Str == "" || pending.Context.Ability == "" {
+		return fmt.Errorf("engine: choose_player %q: %w", pending.ID, ErrInvalidOption)
+	}
+	return r.execAbility(Action{
+		Type:    ActionAbility,
+		From:    pending.Player,
+		Ability: pending.Context.Ability,
+		Params:  map[string]string{"target": option.Value.Str},
+	})
+}
+
+// targetParams 从待处理选择的上下文里取出目标玩家，作为能力参数交回 handler。
+func targetParams(pending *model.Pending) map[string]string {
+	if pending.Context.Player == "" {
+		return nil
+	}
+	return map[string]string{"target": pending.Context.Player}
 }

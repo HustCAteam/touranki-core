@@ -6,12 +6,12 @@ import "touranki-core/internal/model"
 //
 // 注意事项：Default() 返回内置全集；测试可以构造只含所需条目的 Set（G-7）。
 type Set struct {
-	Roles     map[string]model.Role     // 角色表，键为角色 id
-	Cards     map[string]model.Card     // 卡牌表，键为卡牌 id
-	Places    []model.Place             // 6 张场所卡（未排布）
-	Ranges    [3][2]int                 // 射程配对
-	Abilities map[string]AbilityHandler // 能力注册表
-	Handlers  map[string]CardHandler    // 卡牌效果注册表
+	Roles     map[string]model.Role  // 角色表，键为角色 id
+	Cards     map[string]model.Card  // 卡牌表，键为卡牌 id
+	Places    []model.Place          // 6 张场所卡（未排布）
+	Ranges    [3][2]int              // 射程配对
+	Abilities map[string]AbilitySpec // 能力注册表（含次数与时机元数据）
+	Handlers  map[string]CardHandler // 卡牌效果注册表
 }
 
 // Default 返回内置内容全集。
@@ -63,10 +63,19 @@ func (s *Set) DeckCards(deck model.DeckID) []string {
 	return DeckCards(s.Cards, deck)
 }
 
-// AbilityHandler 返回某能力 id 的处理函数；未实现时返回 false。
+// AbilitySpec 返回某能力 id 的登记信息；未登记时返回 false。
+func (s *Set) AbilitySpec(id string) (AbilitySpec, bool) {
+	spec, ok := s.Abilities[id]
+	return spec, ok
+}
+
+// AbilityHandler 返回某能力的处理函数；未登记或为被动能力时返回 false。
 func (s *Set) AbilityHandler(id string) (AbilityHandler, bool) {
-	handler, ok := s.Abilities[id]
-	return handler, ok
+	spec, ok := s.Abilities[id]
+	if !ok || spec.Handler == nil {
+		return nil, false
+	}
+	return spec.Handler, true
 }
 
 // CardHandler 返回某卡牌 handler id 的处理函数；未实现时返回 false。

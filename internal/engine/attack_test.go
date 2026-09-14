@@ -139,9 +139,9 @@ func TestDeath_LootAndJudge(t *testing.T) {
 		victim := otherPlayer(g)
 
 		forceRole(g, turn, model.RoleReimu)
-		forceRole(g, victim, model.RoleCirno)
+		forceRole(g, victim, model.RoleParsee)
 		playerByID(g, turn).Equipment = []string{"moriya_phoenix", "moriya_reaper_scythe"}
-		setDamage(t, g, victim, 8) // HP 9：任意伤害致死
+		setDamage(t, g, victim, 10) // HP 11：任意伤害致死（帕露希没有濒死归零能力）
 		playerByID(g, victim).Equipment = []string{"moriya_pocket_watch", model.CardExpandedOnbashira}
 		setSlot(t, g, victim, 0)
 
@@ -191,9 +191,9 @@ func TestDeath_LootAndJudge(t *testing.T) {
 		victim := otherPlayer(g)
 
 		forceRole(g, turn, model.RoleKaguya)
-		forceRole(g, victim, model.RoleCirno)
+		forceRole(g, victim, model.RoleParsee)
 		playerByID(g, turn).Equipment = []string{"moriya_phoenix", "moriya_reaper_scythe"}
-		setDamage(t, g, victim, 8)
+		setDamage(t, g, victim, 10)
 		playerByID(g, victim).Equipment = []string{"moriya_pocket_watch", model.CardExpandedOnbashira}
 		setSlot(t, g, victim, 0)
 
@@ -218,9 +218,9 @@ func TestDeath_LootAndJudge(t *testing.T) {
 		turn := g.Turn.Player
 		victim := otherPlayer(g)
 
-		forceRole(g, victim, model.RoleCirno)
+		forceRole(g, victim, model.RoleParsee)
 		playerByID(g, turn).Equipment = []string{"moriya_phoenix", "moriya_reaper_scythe"}
-		setDamage(t, g, victim, 8)
+		setDamage(t, g, victim, 10)
 		setSlot(t, g, victim, 0)
 
 		events := doOK(t, e, g, engine.Action{Type: engine.ActionAttack, From: turn, Targets: []string{victim}})

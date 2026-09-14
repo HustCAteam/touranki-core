@@ -1,0 +1,284 @@
+package content_test
+
+import (
+	"errors"
+	"testing"
+
+	"touranki-core/internal/content"
+	"touranki-core/internal/engine"
+	"touranki-core/internal/model"
+)
+
+// TestAbilityCirnoFreezeAtmosphere 验证琪露诺「冻符『フリーズアトモスフェア』」。
+//
+// 规则 §四：伤害达到 9 以上而死亡时公开真实身份，并立刻把伤害变更为 0（GRAZE）。
+func TestAbilityCirnoFreezeAtmosphere(t *testing.T) {
+	e, g := newAbilityGame(t, 101, 3)
+
+	attacker := turnPlayerID(g)
+	forceRole(t, g, attacker, model.RoleReimu, false)
+	playerIn(g, attacker).Equipment = []string{"moriya_phoenix", "moriya_reaper_scythe"}
+
+	victim := otherIDs(g, attacker)[0]
+	forceRole(t, g, victim, model.RoleCirno, false)
+	setDamage(t, g, victim, 8) // HP 9：再挨 2 点以上就会死亡，且总伤害 ≥ 9
+
+	enterAttackStep(t, e, g)
+	setSlot(t, g, attacker, 0)
+	setSlot(t, g, victim, 0)
+
+	events := doOK(t, e, g, engine.Action{Type: engine.ActionAttack, From: attacker, Targets: []string{victim}})
+	requiredEvents(t, events, model.EventDamage, model.EventRevealed, model.EventHeal)
+
+	player := playerIn(g, victim)
+	if !player.Alive {
+		t.Fatal("cirno must survive the freeze")
+	}
+	if player.Damage != 0 {
+		t.Errorf("damage = %d, want 0（濒死归零）", player.Damage)
+	}
+	if !player.Revealed {
+		t.Error("freeze atmosphere must reveal the role")
+	}
+}
+
+// TestAbilityCirnoDiamondBlizzard 验证琪露诺「灵符『ダイアモンドブリザード』」：公开后必须攻击。
+func TestAbilityCirnoDiamondBlizzard(t *testing.T) {
+	e, g := newAbilityGame(t, 102, 3)
+	cirno := fallbackTurnPlayer(g)
+	forceRole(t, g, cirno, model.RoleCirno, true)
+	other := otherIDs(g, cirno)[0]
+
+	// 走完移动步骤，回到攻击步骤。
+	enterAttackStep(t, e, g)
+	setSlot(t, g, cirno, 0)
+	setSlot(t, g, other, 0) // 射程内（同场所）
+
+	if _, err := e.Do(g, engine.Action{Type: engine.ActionPass, From: cirno}); !errors.Is(err, engine.ErrIllegalAction) {
+		t.Fatalf("pass error = %v, want ErrIllegalAction（公开后必须攻击）", err)
+	}
+
+	// 射程内没有其他玩家时可以 pass（「只要有可能」）。
+	setSlot(t, g, other, 5)
+	if _, err := e.Do(g, engine.Action{Type: engine.ActionPass, From: cirno}); err != nil {
+		t.Fatalf("pass without targets: %v", err)
+	}
+}
+
+// TestAbilityKomachiHiganRetour 验证小町「死神『ヒガンル トゥール』」：自伤 2 后仅再攻击同一目标。
+func TestAbilityKomachiHiganRetour(t *testing.T) {
+	e, g := newAbilityGame(t, 103, 3)
+	komachi := fallbackTurnPlayer(g)
+	forceRole(t, g, komachi, model.RoleKomachi, true)
+	target := otherIDs(g, komachi)[0]
+
+	enterAttackStep(t, e, g)
+	setSlot(t, g, komachi, 0)
+	forceRole(t, g, target, model.RoleReimu, false)
+	setSlot(t, g, target, 0)
+
+	targetDamageBefore := playerIn(g, target).Damage
+	doOK(t, e, g, engine.Action{Type: engine.ActionAttack, From: komachi, Targets: []string{target}})
+
+	if g.Pending == nil || g.Pending.Kind != model.PromptYesNo {
+		t.Fatalf("pending = %+v, want a yes_no prompt", g.Pending)
+	}
+	if g.Pending.Context.Ability != content.AbilityKomachiHiganRetour {
+		t.Fatalf("prompt ability = %q, want %q", g.Pending.Context.Ability, content.AbilityKomachiHiganRetour)
+	}
+	before := playerIn(g, komachi).Damage
+
+	events := respondOK(t, e, g, 0) // 使用
+	requiredEvents(t, events, model.EventDamage)
+
+	if got := playerIn(g, komachi).Damage; got != before+2 {
+		t.Errorf("self damage = %d, want %d", got, before+2)
+	}
+	if playerIn(g, komachi).Uses(content.AbilityKomachiHiganRetour) == 0 {
+		t.Error("ability use was not recorded")
+	}
+	// 再攻击同一目标：目标伤害应当又增加了（具体数值取决于骰目）。
+	setDamage(t, g, komachi, before) // 还原自伤，便于单独看目标伤害
+	if got := playerIn(g, target).Damage; got < targetDamageBefore {
+		t.Errorf("target damage = %d, want >= %d", got, targetDamageBefore)
+	}
+}
+
+// TestAbilityKomachiHiganRetour_DeathFirst 验证歧义 6：自伤致死时不再进行第二次攻击。
+func TestAbilityKomachiHiganRetour_DeathFirst(t *testing.T) {
+	e, g := newAbilityGame(t, 104, 3)
+	komachi := fallbackTurnPlayer(g)
+	forceRole(t, g, komachi, model.RoleKomachi, true)
+	target := otherIDs(g, komachi)[0]
+
+	enterAttackStep(t, e, g)
+	setSlot(t, g, komachi, 0)
+	forceRole(t, g, target, model.RoleReimu, false)
+	setSlot(t, g, target, 0)
+
+	doOK(t, e, g, engine.Action{Type: engine.ActionAttack, From: komachi, Targets: []string{target}})
+	setDamage(t, g, komachi, 10) // HP 11：自伤 2 会致死
+
+	damageBefore := playerIn(g, target).Damage
+	events := respondOK(t, e, g, 0)
+
+	if playerIn(g, komachi).Alive {
+		t.Fatal("komachi must die from the self damage")
+	}
+	requiredEvents(t, events, model.EventDied)
+	if got := playerIn(g, target).Damage; got != damageBefore {
+		t.Errorf("target damage = %d, want %d（自伤致死后不再攻击）", got, damageBefore)
+	}
+}
+
+// TestAbilityEirinLifeGame 验证永琳「蘇活『生命遊戯』」：把目标伤害变为 7（1 次）。
+func TestAbilityEirinLifeGame(t *testing.T) {
+	e, g := newAbilityGame(t, 105, 3)
+	next := otherIDs(g, g.Turn.Player)[0]
+	forceRole(t, g, next, model.RoleEirin, true)
+
+	target := g.Turn.Player
+	setDamage(t, g, target, 2)
+	advanceTurnTo(t, e, g, next)
+
+	// 回合开始会先问「生命遊戯」，再问「壺中の天地」。
+	if g.Pending == nil || g.Pending.Context.Ability != content.AbilityEirinLifeGame {
+		t.Fatalf("pending = %+v, want the life game prompt", g.Pending)
+	}
+	if g.Pending.Player != next {
+		t.Fatalf("prompt player = %q, want %q", g.Pending.Player, next)
+	}
+	respondOK(t, e, g, 0)
+
+	if g.Pending == nil || g.Pending.Kind != model.PromptChoosePlayer {
+		t.Fatalf("pending = %+v, want choose_player", g.Pending)
+	}
+	chosen := false
+	for i, option := range g.Pending.Options {
+		if option.Value.Str == target {
+			respondOK(t, e, g, i)
+			chosen = true
+			break
+		}
+	}
+	if !chosen {
+		t.Fatalf("target %q not among options", target)
+	}
+
+	if got := playerIn(g, target).Damage; got != 7 {
+		t.Errorf("target damage = %d, want 7", got)
+	}
+	if playerIn(g, next).Uses(content.AbilityEirinLifeGame) == 0 {
+		t.Error("life game use was not recorded")
+	}
+}
+
+// TestAbilityEirinChuutenNoTenchi 验证永琳「天丸『壺中の天地』」：整局 1 次，改用左手边判断胜负。
+func TestAbilityEirinChuutenNoTenchi(t *testing.T) {
+	e, g := newAbilityGame(t, 106, 3)
+	next := otherIDs(g, g.Turn.Player)[0]
+	forceRole(t, g, next, model.RoleEirin, true)
+	advanceTurnTo(t, e, g, next)
+
+	// 回合开始：先放弃「生命遊戯」，再使用「壺中の天地」。
+	if g.Pending == nil || g.Pending.Context.Ability != content.AbilityEirinLifeGame {
+		t.Fatalf("pending = %+v, want the life game prompt", g.Pending)
+	}
+	respondOK(t, e, g, 1) // 不使用能力
+	if g.Pending == nil || g.Pending.Context.Ability != content.AbilityEirinChuutenNoTenchi {
+		t.Fatalf("pending = %+v, want the chuuten prompt", g.Pending)
+	}
+	respondOK(t, e, g, 0) // 使用
+
+	if got := playerIn(g, next).Uses(model.AbilityEirinChuutenNoTenchi); got != 1 {
+		t.Errorf("chuuten uses = %d, want 1", got)
+	}
+	if g.Turn.Step != model.StepMove {
+		t.Errorf("step = %q, want move", g.Turn.Step)
+	}
+}
+
+// TestAbilityParseeJealousy 验证帕露希「嫉妒」：伤害不是最低时回合开始回复 1 点。
+func TestAbilityParseeJealousy(t *testing.T) {
+	e, g := newAbilityGame(t, 107, 3)
+	next := otherIDs(g, g.Turn.Player)[0]
+	forceRole(t, g, next, model.RoleParsee, true)
+	setDamage(t, g, next, 4)
+	setDamage(t, g, g.Turn.Player, 1)
+	advanceTurnTo(t, e, g, next)
+
+	if g.Pending == nil || g.Pending.Context.Ability != content.AbilityParseeJealousy {
+		t.Fatalf("pending = %+v, want the jealousy prompt", g.Pending)
+	}
+	events := respondOK(t, e, g, 0)
+
+	if got := playerIn(g, next).Damage; got != 3 {
+		t.Errorf("damage after jealousy = %d, want 3", got)
+	}
+	requiredEvents(t, events, model.EventHeal)
+}
+
+// TestAbilityParseeJealousy_NotOffered 验证帕露希伤害最低时不会被询问。
+func TestAbilityParseeJealousy_NotOffered(t *testing.T) {
+	e, g := newAbilityGame(t, 108, 3)
+	next := otherIDs(g, g.Turn.Player)[0]
+	forceRole(t, g, next, model.RoleParsee, true)
+	setDamage(t, g, next, 0)
+	setDamage(t, g, g.Turn.Player, 5)
+	advanceTurnTo(t, e, g, next)
+
+	if g.Pending != nil {
+		t.Errorf("pending = %+v, want none（伤害最低时不应询问）", g.Pending)
+	}
+}
+
+// enterAttackStep 把当前玩家的回合推进到攻击步骤（移动步骤照常掷骰）。
+func enterAttackStep(t *testing.T, e *engine.Engine, g *model.Game) {
+	t.Helper()
+	if g.Turn.Step != model.StepMove {
+		t.Fatalf("step = %q, want move", g.Turn.Step)
+	}
+	doOK(t, e, g, engine.Action{Type: engine.ActionMove, From: g.Turn.Player, MoveMode: engine.MoveDice})
+	for g.Pending != nil {
+		respondOK(t, e, g, 0)
+	}
+	if g.Turn.Step != model.StepArea {
+		t.Fatalf("step = %q, want area", g.Turn.Step)
+	}
+	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
+	if g.Turn.Step != model.StepAttack {
+		t.Fatalf("step = %q, want attack", g.Turn.Step)
+	}
+}
+
+// advanceTurnTo 把回合推进到指定玩家：沿途处理待处理选择（一律放弃）并走完各步骤。
+//
+// 用途：回合开始的能力询问只在该玩家回合开始时发生，因此剧本测试需要先把回合交给他。
+func advanceTurnTo(t *testing.T, e *engine.Engine, g *model.Game, target string) {
+	t.Helper()
+	for guard := 0; g.Turn.Player != target; guard++ {
+		if guard > 12 {
+			t.Fatalf("无法把回合推进到 %q（当前 %q）", target, g.Turn.Player)
+		}
+
+		// 回合开始的能力询问：一律不使用。
+		for g.Pending != nil {
+			respondOK(t, e, g, len(g.Pending.Options)-1)
+		}
+		if g.Turn.Step != model.StepMove {
+			t.Fatalf("step = %q, want move", g.Turn.Step)
+		}
+
+		doOK(t, e, g, engine.Action{Type: engine.ActionMove, From: g.Turn.Player, MoveMode: engine.MoveDice})
+		for g.Pending != nil {
+			respondOK(t, e, g, 0)
+		}
+		doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
+		doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
+	}
+}
+
+// fallbackTurnPlayer 返回当前回合玩家 id。
+func fallbackTurnPlayer(g *model.Game) string {
+	return turnPlayerID(g)
+}

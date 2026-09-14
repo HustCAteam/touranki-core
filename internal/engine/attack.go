@@ -3,6 +3,9 @@ package engine
 import (
 	"fmt"
 
+	"go.uber.org/zap"
+
+	"touranki-core/internal/content"
 	"touranki-core/internal/model"
 	"touranki-core/internal/rules"
 )
@@ -54,15 +57,34 @@ func (r *runner) execAttack(action Action) error {
 	return nil
 }
 
-// stepAttack 推进攻击帧：掷骰一次并对全部目标生效（规则 §二・攻击）。
+// stepAttack 推进攻击帧：掷骰一次并对全部目标生效（规则 §二・攻击），
+// 结算完毕后依次考虑早苗的重掷与小町的再攻击。
 func (r *runner) stepAttack() (frameStatus, error) {
 	idx := len(r.game.Stack) - 1
 	frame := r.game.Stack[idx]
 
-	if frame.Stage != "" {
-		// 全部伤害帧已结算完毕（或早苗的重掷挂点处理完），结束攻击步骤。
+	switch frame.Stage {
+	case stageApplied:
 		r.finishStep()
 		r.popFrame()
+		return frameBusy, nil
+	case stageSanaeAsk, stageKomachiAsk:
+		if r.game.Pending != nil {
+			return frameWaiting, nil
+		}
+		r.setStage(idx, nextHookStage(frame.Stage))
+		return frameBusy, nil
+	case stageSanae:
+		if r.askSanaeReroll(idx, frame) {
+			return frameBusy, nil
+		}
+		r.setStage(idx, stageKomachi)
+		return frameBusy, nil
+	case stageKomachi:
+		if r.askKomachiSecondStrike(idx, frame) {
+			return frameBusy, nil
+		}
+		r.setStage(idx, stageApplied)
 		return frameBusy, nil
 	}
 
@@ -72,8 +94,8 @@ func (r *runner) stepAttack() (frameStatus, error) {
 	}
 
 	d4, d6, amount := r.rollAttackDamage(attacker)
-	// 先记攻击事件（骰目公开，R-3），再逐个压入伤害帧。
-	r.setStage(idx, "resolving")
+	r.setStage(idx, stageSanae)
+	r.setAmount(idx, amount) // 记下本次骰子算出的伤害，供「早苗重掷」判断是否 0 伤害
 	for _, target := range frame.Targets {
 		r.pushFrame(model.Frame{
 			Kind:   model.FrameDamage,
@@ -86,6 +108,81 @@ func (r *runner) stepAttack() (frameStatus, error) {
 		})
 	}
 	return frameBusy, nil
+}
+
+// nextHookStage 返回「询问已答复」之后要进入的钩子阶段。
+func nextHookStage(stage string) string {
+	switch stage {
+	case stageSanaeAsk:
+		return stageKomachi
+	default:
+		return stageApplied
+	}
+}
+
+// askSanaeReroll 处理早苗「ミラクルフルーツ」：攻击失败或 0 伤害时询问是否重掷。
+//
+// 返回值：是否挂起了询问；反复进入本阶段不会重复提问（Stage 在询问前已推进）。
+func (r *runner) askSanaeReroll(idx int, frame model.Frame) bool {
+	if r.game.Pending != nil {
+		return true
+	}
+	attacker := playerByID(r.game, frame.Player)
+	if attacker == nil || !attacker.Alive || frame.Amount > 0 {
+		return false
+	}
+	if !r.hasAbility(attacker, content.AbilitySanaeMiracleFruit) || !r.abilitiesUsable(attacker) {
+		return false
+	}
+	spec, ok := r.engine.content.AbilitySpec(content.AbilitySanaeMiracleFruit)
+	if !ok || !r.usageAvailable(attacker, content.AbilitySanaeMiracleFruit, spec) {
+		return false
+	}
+
+	r.setStage(idx, stageSanaeAsk)
+	if err := r.AskYesNo(attacker.ID, content.AbilitySanaeMiracleFruit, "",
+		"攻击失败或造成 0 伤害：是否重掷骰子并回复？"); err != nil {
+		r.engine.logger.Error("sanae reroll prompt failed", zap.Error(err))
+		r.setStage(idx, stageKomachi)
+		return false
+	}
+	return true
+}
+
+// askKomachiSecondStrike 处理小町「ヒガンル トゥール」：攻击后询问是否自伤 2 点再攻击同一目标。
+//
+// 注意事项：再攻击本身（Mode=counter）不再触发本钩子，否则会形成无限链。
+func (r *runner) askKomachiSecondStrike(idx int, frame model.Frame) bool {
+	if r.game.Pending != nil {
+		return true
+	}
+	if frame.Mode == attackModeCounter {
+		return false
+	}
+	attacker := playerByID(r.game, frame.Player)
+	if attacker == nil || !attacker.Alive || len(frame.Targets) != 1 {
+		return false
+	}
+	target := playerByID(r.game, frame.Targets[0])
+	if target == nil || !target.Alive {
+		return false
+	}
+	if !r.hasAbility(attacker, content.AbilityKomachiHiganRetour) || !r.abilitiesUsable(attacker) {
+		return false
+	}
+	spec, ok := r.engine.content.AbilitySpec(content.AbilityKomachiHiganRetour)
+	if !ok || !r.usageAvailable(attacker, content.AbilityKomachiHiganRetour, spec) {
+		return false
+	}
+
+	r.setStage(idx, stageKomachiAsk)
+	if err := r.AskYesNo(attacker.ID, content.AbilityKomachiHiganRetour, target.ID,
+		"是否对自己造成 2 点伤害，并再攻击一次同一目标？"); err != nil {
+		r.engine.logger.Error("higan retour prompt failed", zap.Error(err))
+		r.setStage(idx, stageApplied)
+		return false
+	}
+	return true
 }
 
 // rollAttackDamage 计算一次攻击的伤害与骰目。
@@ -108,7 +205,22 @@ func (r *runner) rollAttackDamage(attacker *model.Player) (d4, d6, amount int) {
 	return d4, d6, rules.ApplyBonus(base, bonus)
 }
 
-// execForceAttack 报告玩家是否必须攻击（装备强制发动；琪露诺的公开后强制在 Phase 7 接入）。
+// forcedToAttack 报告玩家是否必须宣言攻击。
+//
+// 来源：装备「不死『火の鳥 -鳳翼天翔-』」（Q1 / Q5：始终生效）与
+// 琪露诺公开身份后的「ダイアモンドブリザード」（规则 §四）。
+func (r *runner) forcedToAttack(p *model.Player) bool {
+	if p == nil {
+		return false
+	}
+	if r.engine.content.EquipmentForcesAttack(p) {
+		return true
+	}
+	return r.game.Ruleset.Abilities &&
+		r.hasAbility(p, content.AbilityCirnoDiamondBlizzard) && p.Revealed
+}
+
+// execForceAttack 报告玩家是否因装备（如「不死『火の鳥 -鳳翼天翔-』」）而必须攻击。
 func (r *runner) execForceAttack(p *model.Player) bool {
 	return r.engine.content.EquipmentForcesAttack(p)
 }
