@@ -1,0 +1,95 @@
+# test/ 端到端剧本
+
+> 本目录只放 **JSON 与说明文档**，不放 `.go` 文件（防止被当作 Go 包编译）。
+> 对照器是仓库根目录的 `core_e2e_test.go`；包内单元测试的固定数据放在各包的 `testdata/`。
+
+## 目录结构
+
+```
+test/
+├── README.md                     # 本文件：场景清单、运行方法、固化流程
+└── scenarios/
+    ├── <id>_<name>.in.jsonl      # 逐行请求（create 必须显式带 seed）
+    └── <id>_<name>.out.jsonl     # 期望的逐行响应（人工核对语义后固化）
+```
+
+## 运行方法
+
+```powershell
+# 全部场景（结构化对照，DeepEqual）
+cd D:/HitMan/touranki-core
+go test . -run TestScenarios -count=1
+
+# 单个场景
+go test . -run "TestScenarios/s02_readme_walkthrough" -count=1
+
+# 手工复跑（把实际输出与期望逐行对照）
+Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touranki-core > tmp.out.jsonl
+```
+
+对照方式：响应用 `json.Unmarshal` 成 `any` 后做结构化 `DeepEqual`（规避字段顺序 / 空格差异）；
+不一致时测试会打印**首个差异路径**（例如 `state.round (实际 1 != 期望 9)`）。
+
+## 固化流程（新增 / 修改场景时必须走完）
+
+1. **写输入**：先列出该场景要凑成的局面（种子、骰目、卡牌、位置），再写 `.in.jsonl`；
+   `create` 必须显式写 `seed`（P-1：同种子 ⇒ 同结果）。
+2. **探索种子**：用 CLI 跑一遍，从响应的公开事件（`move` 带 d4/d6、`card_drawn` 带卡 id）读实际走向；
+   不满足剧本就换 seed 重跑。
+3. **人工核对**：逐条对照下方「核对要点」与规则书原文确认**语义正确**——这一步不允许省略，
+   否则会把 bug 输出固化为「正确答案」。
+4. **固化输出**：把核对通过的实际输出写入同名 `.out.jsonl`（行数与输入一致，**UTF-8 无 BOM**）。
+5. **登记**：更新本文件的场景表。
+6. **回归**：`go test ./...` 全绿后提交（`test: add scenario sXX ...`）。
+
+## 场景清单
+
+状态：✅ 已固化并对照通过；☐ 待补。
+
+### P0：协议与基础流程
+
+| 编号 | 场景 | 验证内容（引用） | 状态 |
+| :---: | :--- | :--- | :---: |
+| S01 | `s01_setup_3p_normal` | create→start：发牌私有可见、场所洗定、先手、`phase=running`；观战查询（`viewer=p-9`）只出公开信息且 views 为空（README 4.9；规则 §二·准备） | ✅ |
+| S02 | `s02_readme_walkthrough` | README §6 示例会话原样复刻：骰目 7 → `choose_place` → 应招 → 命莲寺交付链（`pending.player` 变为接收者） | ✅ |
+| S03 | `s03_move_sum7_choose` | 骰目合计 7 → 弹 `choose_place`；respond 后落位并推进到 `area`；`pass`/`pass` 结束回合；`state` 不改 `seq`（规则 §二·移动） | ✅ |
+| S04 | `move_stay` | 骰目合计 = 当前场所号码 → `stay` 原地（规则 §二·移动） | ☐ |
+| S05 | `area_eientei` | 永远亭 `damage 2` / `heal 1` 两分支、可指定自己（规则 §二·永远亭） | ☐ |
+| S06 | `area_human_village` | `choose_deck` 三选一后走对应场所流程（规则 §二·人类村落） | ☐ |
+| S07 | `attack_basic` | 射程内攻击、骰差伤害、同骰失败 0 伤（规则 §二·攻击） | ☐ |
+| S08 | `s08_attack_out_of_range` | 射程内无合法目标 → `ILLEGAL_ACTION` 且 `seq` 不变（README 5.6） | ✅ |
+
+### P0/P1：规则深度
+
+| 编号 | 场景 | 验证内容（引用） | 状态 |
+| :---: | :--- | :--- | :---: |
+| S09 | `klein_obey_nothing` | 命莲寺 obey / nothing、宣言公开、卡入弃牌堆（规则 §二·命莲寺卡） | ☐ |
+| S10 | `klein_nue_lie` | 鵺一致但宣言 nothing / 不一致但 obey（规则 §四·鵺） | ☐ |
+| S11 | `klein_refill` | 卡组耗尽洗弃牌补充 + `no_deck_refill` 不补充（规则 §三·山切れ；歧义 10） | ☐ |
+| S12 | `area_magic_forest` | 夺装备 + 全场无装备空转视为已执行（规则 §二·魔法之森；Q3） | ☐ |
+| S13 | `equip_bonus_and_multi` | 死神之镰 +1、歌仙多目标一骰（Q1） | ☐ |
+| S14 | `death_loot` | 死亡→公开→击杀者挑 1→其余弃牌→Q4 多尸各 1 件 | ☐ |
+| S15 | `cirno_freeze` | 琪露诺 ≥9 濒死公开归零（规则 §四·琪露诺） | ☐ |
+| S16 | `youmu_counter` | 妖梦受击反击、可越射程、致死先于死亡（规则 §四·妖梦） | ☐ |
+| S17 | `yuyuko_extra_turn` | 幽幽子按死亡数追加回合（规则 §四·幽幽子） | ☐ |
+| S18 | `sanae_reroll` | 早苗失败重掷、按骰差−1 回复、可选询问（规则 §四·早苗；歧义 4） | ☐ |
+| S19 | `komachi_second_strike` | 小町自伤 2 再攻同目标；自伤致死则不再攻（规则 §四·小町；歧义 6） | ☐ |
+| S20 | `short_time_round` | 时间缩短规则开局命莲寺轮（规则 §三·时间缩短） | ☐ |
+| S21 | `win_checks` | BOSS 两分支 / 自机 / 野次马个人（帕露希）胜利（规则 §一·阵营、§四） | ☐ |
+| S22 | `ability_windows` | 能力次数耗尽 / 未公开不可用 / `reveal_condition` 开启（规则 §三·公开条件） | ☐ |
+
+### P0：整局与专项
+
+| 编号 | 场景 | 验证内容（引用） | 状态 |
+| :---: | :--- | :--- | :---: |
+| S23 | `full_game_3p` | 3 人整局到 `finished` + `result.winners` 断言（综合） | ☐ |
+| S24 | `full_game_5p_hard` | 5 人困难模式整局 + `judge_check`（规则 §三·困难） | ☐ |
+| S25 | `privacy_views` | 多 viewer 查询：私有隔离、命莲寺弃牌不可见（DESIGN 4.7；README 4.9） | ☐ |
+| S26 | `determinism_replay` | 同一输入跑三遍逐行一致（P-1） | ☐ |
+| S27 | `error_cases` | 九种错误码各至少一条（README 5.6） | ☐ |
+
+## 与单元测试的分工
+
+- 需要**注入局面 / 固定棋盘 / 强制角色**才能验证的规则（例如「已落位玩家掷出 7 时选项排除当前场所」），
+  由包内剧本测试覆盖：`internal/engine/*_test.go`、`internal/rules/*_test.go`、`internal/content/abilities_*_test.go`；
+- 本目录只覆盖**能通过 JSON 协议完整走通**的场景（协议形状、seq 语义、隐私过滤、端到端流程）。
