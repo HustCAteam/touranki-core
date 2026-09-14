@@ -20,7 +20,7 @@ const (
 	AbilityEirinLifeGame         = "eirin_life_game"                 // 苏活「生命遊戯」：把一名角色的伤害变为 7
 	AbilityEirinRisingGame       = "eirin_rising_game"               // 苏生「ライジングゲーム」：不受「永遠亭」影响，或与他人同受
 	AbilityEirinChuutenNoTenchi  = model.AbilityEirinChuutenNoTenchi // 天丸「壺中の天地」：胜利条件改为左手边玩家获胜
-	AbilityKanakoKamiNoKayu      = "kanako_kami_no_kayu"             // 筒粥「神の粥」：胜利条件追加守矢神社所在场所
+	AbilityKanakoKamiNoKayu      = model.AbilityKanakoKamiNoKayu     // 筒粥「神の粥」：胜利条件追加守矢神社所在场所
 	AbilityParseeJealousy        = "parsee_jealousy"                 // 花咲爷「華やかなる仁者への嫉妬」：回合开始回复 1 点
 
 	// 自机。

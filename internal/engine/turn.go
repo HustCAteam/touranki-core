@@ -103,22 +103,6 @@ func (r *runner) stepExtraTurn() (frameStatus, error) {
 	return frameBusy, nil
 }
 
-// stepWinCheck 处理胜负检查帧：有玩家达成胜利条件时结束对局。
-//
-// 注意事项：这里按「非终局检查点」求值；一旦有人获胜，endGame 会用终局检查点再求一次，
-// 把只在游戏结束时才成立的条件（琪露诺存活、神奈子的所在场所）合并进同一批胜者（歧义 8）。
-func (r *runner) stepWinCheck() (frameStatus, error) {
-	r.popFrame()
-	if r.game.Phase != model.PhaseRunning {
-		return frameBusy, nil
-	}
-	outcome, ok := rules.Evaluate(r.game, r.engine.content.Roles, false)
-	if !ok {
-		return frameBusy, nil
-	}
-	return frameBusy, r.Finish(outcome.Reason)
-}
-
 // finishStep 结束当前步骤：推进到下一步骤，并让回合帧重新走步骤入口逻辑。
 func (r *runner) finishStep() {
 	r.game.Turn.Step = nextStep(r.game.Turn.Step)
@@ -189,8 +173,8 @@ func seatOf(g *model.Game, id string) int {
 	return 0
 }
 
-// execReveal 处理公开身份：先校验公开限制（reveal_condition 开启时生效），再公开。
-func (r *runner) execReveal(action Action) error {
+// validateReveal 校验公开身份：未公开过且未被公开限制阻止（E-6）。
+func (r *runner) validateReveal(action Action) error {
 	p := playerByID(r.game, action.From)
 	if p == nil {
 		return fmt.Errorf("engine: reveal %q: %w", action.From, ErrIllegalAction)
@@ -201,6 +185,11 @@ func (r *runner) execReveal(action Action) error {
 	if !rules.CanReveal(r.game, r.engine.content.Roles, action.From) {
 		return fmt.Errorf("engine: reveal %q: blocked by reveal condition: %w", action.From, ErrIllegalAction)
 	}
+	return nil
+}
+
+// execReveal 处理公开身份。
+func (r *runner) execReveal(action Action) error {
 	return r.Reveal(action.From)
 }
 

@@ -159,14 +159,17 @@ func TestStart_EntersFirstTurn(t *testing.T) {
 	if g.Seq != 1 {
 		t.Errorf("seq = %d, want 1", g.Seq)
 	}
-	if g.Turn.Player != "p-1" {
-		t.Errorf("turn player = %q, want p-1", g.Turn.Player)
+	if !containsPlayer(g, g.Turn.Player) {
+		t.Errorf("turn player = %q, want one of the players", g.Turn.Player)
 	}
 	if g.Turn.Step != model.StepMove {
 		t.Errorf("step = %q, want %q (回合开始无能力询问时直接进入移动)", g.Turn.Step, model.StepMove)
 	}
 	if len(g.Stack) != 1 || g.Stack[0].Kind != model.FrameTurn {
 		t.Errorf("stack = %+v, want a single turn frame", g.Stack)
+	}
+	if g.Stack[0].Player != g.Turn.Player {
+		t.Errorf("turn frame player = %q, want %q", g.Stack[0].Player, g.Turn.Player)
 	}
 	if g.Pending != nil {
 		t.Errorf("pending = %+v, want nil", g.Pending)
@@ -221,7 +224,7 @@ func TestDo_Errors(t *testing.T) {
 		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
 
 		seq, events := g.Seq, len(g.Events)
-		_, err := e.Do(g, engine.Action{Type: engine.ActionMove, From: "p-2", MoveMode: engine.MoveDice})
+		_, err := e.Do(g, engine.Action{Type: engine.ActionMove, From: otherPlayer(g), MoveMode: engine.MoveDice})
 		if !errors.Is(err, engine.ErrNotYourTurn) {
 			t.Fatalf("error = %v, want ErrNotYourTurn", err)
 		}
@@ -234,7 +237,7 @@ func TestDo_Errors(t *testing.T) {
 		g := newGame(t, e, 1)
 		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
 
-		if _, err := e.Do(g, engine.Action{Type: engine.ActionPass, From: "p-1"}); !errors.Is(err, engine.ErrIllegalAction) {
+		if _, err := e.Do(g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player}); !errors.Is(err, engine.ErrIllegalAction) {
 			t.Errorf("error = %v, want ErrIllegalAction", err)
 		}
 	})
@@ -243,7 +246,7 @@ func TestDo_Errors(t *testing.T) {
 		g := newGame(t, e, 1)
 		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
 
-		_, err := e.Do(g, engine.Action{Type: engine.ActionRespond, From: "p-1", PromptID: "pr-1", Value: model.OptionValue{Str: "obey"}})
+		_, err := e.Do(g, engine.Action{Type: engine.ActionRespond, From: g.Turn.Player, PromptID: "pr-1", Value: model.OptionValue{Str: "obey"}})
 		if !errors.Is(err, engine.ErrNoPending) {
 			t.Errorf("error = %v, want ErrNoPending", err)
 		}
@@ -254,7 +257,7 @@ func TestDo_Errors(t *testing.T) {
 		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
 		g.Phase = model.PhaseFinished
 
-		_, err := e.Do(g, engine.Action{Type: engine.ActionMove, From: "p-1", MoveMode: engine.MoveDice})
+		_, err := e.Do(g, engine.Action{Type: engine.ActionMove, From: g.Turn.Player, MoveMode: engine.MoveDice})
 		if !errors.Is(err, engine.ErrGameFinished) {
 			t.Errorf("error = %v, want ErrGameFinished", err)
 		}
@@ -264,7 +267,7 @@ func TestDo_Errors(t *testing.T) {
 		g := newGame(t, e, 1)
 		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
 
-		_, err := e.Do(g, engine.Action{Type: "teleport", From: "p-1"})
+		_, err := e.Do(g, engine.Action{Type: "teleport", From: g.Turn.Player})
 		if !errors.Is(err, engine.ErrIllegalAction) {
 			t.Errorf("error = %v, want ErrIllegalAction", err)
 		}
@@ -279,7 +282,7 @@ func TestDo_Errors(t *testing.T) {
 	t.Run("reserved_abort", func(t *testing.T) {
 		g := newGame(t, e, 1)
 
-		if _, err := e.Do(g, engine.Action{Type: engine.ActionAbort, From: "p-1"}); !errors.Is(err, engine.ErrIllegalAction) {
+		if _, err := e.Do(g, engine.Action{Type: engine.ActionAbort, From: g.Players[0].ID}); !errors.Is(err, engine.ErrIllegalAction) {
 			t.Errorf("error = %v, want ErrIllegalAction", err)
 		}
 	})
@@ -288,12 +291,66 @@ func TestDo_Errors(t *testing.T) {
 		g := newGame(t, e, 1)
 		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
 
-		_, err := e.Do(g, engine.Action{Type: engine.ActionAbility, From: "p-1", Ability: "marisa_master_spark"})
+		turn := playerByID(g, g.Turn.Player)
+		_ = turn
+		_, err := e.Do(g, engine.Action{Type: engine.ActionAbility, From: g.Turn.Player, Ability: "not_a_real_ability"})
 		if !errors.Is(err, engine.ErrIllegalAction) {
 			t.Errorf("error = %v, want ErrIllegalAction", err)
 		}
 	})
 }
+
+// setSlot 直接把玩家放到指定场所格（测试专用：绕过掷骰构造确定性剧本）。
+func setSlot(t *testing.T, g *model.Game, id string, slot int) {
+	t.Helper()
+	p := playerByID(g, id)
+	if p == nil {
+		t.Fatalf("player %q not found", id)
+	}
+	p.Slot = slot
+}
+
+// setDamage 直接设置玩家的伤害计数（测试专用）。
+func setDamage(t *testing.T, g *model.Game, id string, damage int) {
+	t.Helper()
+	p := playerByID(g, id)
+	if p == nil {
+		t.Fatalf("player %q not found", id)
+	}
+	p.Damage = damage
+}
+
+// containsPlayer 报告 id 是否对局内的玩家。
+func containsPlayer(g *model.Game, id string) bool {
+	for _, p := range g.Players {
+		if p.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// otherPlayer 返回不是当前回合玩家的一个玩家 id。
+func otherPlayer(g *model.Game) string {
+	for _, p := range g.Players {
+		if p.ID != g.Turn.Player {
+			return p.ID
+		}
+	}
+	return ""
+}
+
+// playerByID 返回对局内的玩家。
+func playerByID(g *model.Game, id string) *model.Player {
+	for _, p := range g.Players {
+		if p.ID == id {
+			return p
+		}
+	}
+	return nil
+}
+
+// notOwnedAbility 已并入测试：使用不存在的能力 id 即可验证「不拥有」分支。
 
 // eventTypes 把事件列表压成类型切片，便于断言。
 func eventTypes(events []model.Event) []model.EventType {

@@ -214,7 +214,7 @@ func (r *runner) validate(action Action) error {
 			}
 			return nil
 		case ActionReveal:
-			return nil
+			return r.validateReveal(action)
 		default:
 			return ErrNotYourTurn
 		}
@@ -223,13 +223,22 @@ func (r *runner) validate(action Action) error {
 	if action.Type == ActionRespond {
 		return ErrNoPending
 	}
-	if action.Type == ActionReveal {
-		return nil
-	}
 	if action.From != g.Turn.Player {
 		return ErrNotYourTurn
 	}
-	if action.Type == ActionPass {
+
+	switch action.Type {
+	case ActionMove:
+		return r.validateMove(action)
+	case ActionArea:
+		return r.validateArea(action)
+	case ActionAttack:
+		return r.validateAttack(action)
+	case ActionAbility:
+		return r.validateAbility(action)
+	case ActionReveal:
+		return r.validateReveal(action)
+	case ActionPass:
 		return r.validatePass()
 	}
 	return nil
@@ -251,6 +260,10 @@ func (r *runner) execute(action Action) error {
 		return r.execStart()
 	case ActionMove:
 		return r.execMove(action)
+	case ActionArea:
+		return r.execArea(action)
+	case ActionAttack:
+		return r.execAttack(action)
 	case ActionAbility:
 		return r.execAbility(action)
 	case ActionReveal:

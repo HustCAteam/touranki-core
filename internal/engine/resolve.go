@@ -22,11 +22,12 @@ const (
 	frameBusy                       // 已推进，继续调度
 )
 
-// 回合帧 Stage 取值。空串表示「尚未处理本步骤的入口逻辑」。
+// 帧 Stage 取值。空串表示「尚未处理本帧的入口逻辑」。
 const (
 	stageAwaiting = "awaiting" // 已进入步骤，等待玩家动作
 	stagePrompt   = "prompt"   // 已挂起 Pending，等待玩家回应
 	stageQueue    = "queue"    // 正在逐个询问回合开始能力
+	stageApplied  = "applied"  // 本帧的主体效果已施加，等后续帧结算完再弹出
 )
 
 // maxRunSteps 是调度循环的保险丝，防止帧逻辑写错时死循环；正常对局远达不到。
@@ -75,10 +76,20 @@ func (r *runner) stepTop() (frameStatus, error) {
 		return r.stepTurn()
 	case model.FrameMove:
 		return r.stepMove()
-	case model.FrameExtraTurn:
-		return r.stepExtraTurn()
+	case model.FrameArea:
+		return r.stepArea()
+	case model.FrameAttack:
+		return r.stepAttack()
+	case model.FrameDamage:
+		return r.stepDamage()
+	case model.FrameDeath:
+		return r.stepDeath()
 	case model.FrameWinCheck:
 		return r.stepWinCheck()
+	case model.FrameExtraTurn:
+		return r.stepExtraTurn()
+	case model.FrameShortTime:
+		return r.stepShortTime()
 	}
 	return frameWaiting, fmt.Errorf("engine: resolve: unsupported frame %q: %w", kind, ErrIllegalAction)
 }
@@ -223,8 +234,14 @@ func (r *runner) RollFace(faces int) int {
 
 // Damage 对目标造成伤害并记录事件；伤害达到角色 HP 时压入死亡帧。
 //
-// 注意事项：死亡与战利品的结算由死亡帧负责（engine/death.go）。
+// 注意事项：死亡与战利品的结算由死亡帧负责（engine/death.go）；
+// 经由本方法造成的伤害不带骰目，需要记录骰目的攻击走 damageWith。
 func (r *runner) Damage(target string, amount int, cause, by string) error {
+	return r.damageWith(target, amount, cause, by, 0, 0)
+}
+
+// damageWith 造成伤害并记录事件，可带上本次伤害的骰目（R-3）。
+func (r *runner) damageWith(target string, amount int, cause, by string, d4, d6 int) error {
 	p := playerByID(r.game, target)
 	if p == nil {
 		return fmt.Errorf("engine: damage %q: %w", target, ErrIllegalAction)
@@ -234,18 +251,45 @@ func (r *runner) Damage(target string, amount int, cause, by string) error {
 	}
 
 	p.Damage += amount
-	r.emit(model.EventDamage, model.VisibilityPublic, nil, model.EventData{
+	data := model.EventData{
 		Player: target,
 		Amount: model.Ptr(amount),
 		Cause:  cause,
 		By:     by,
 		After:  model.Ptr(p.Damage),
-	})
+		D4:     d4,
+		D6:     d6,
+	}
+	if d4 > 0 && d6 > 0 {
+		data.Sum = d4 + d6
+	}
+	r.emit(model.EventDamage, model.VisibilityPublic, nil, data)
 
 	if hp := r.roleHP(p); hp > 0 && p.Alive && p.Damage >= hp {
 		r.pushFrame(model.Frame{Kind: model.FrameDeath, Player: target, By: by, Cause: cause})
 	}
 	return nil
+}
+
+// stepDamage 处理伤害帧：先施加伤害（可能压入死亡帧），待后续帧结算完后弹出。
+//
+// 注意事项：Stage=applied 与弹出之间是「受到攻击伤害时」类反应能力（妖梦的反击等）的挂点，
+// Phase 7 在此处接入。
+func (r *runner) stepDamage() (frameStatus, error) {
+	idx := len(r.game.Stack) - 1
+	frame := r.game.Stack[idx]
+
+	if frame.Stage == stageApplied {
+		r.popFrame()
+		return frameBusy, nil
+	}
+
+	if err := r.damageWith(frame.Player, frame.Amount, frame.Cause, frame.By, frame.D4, frame.D6); err != nil {
+		return frameWaiting, err
+	}
+	r.checkForcedReveal()
+	r.setStage(idx, stageApplied)
+	return frameBusy, nil
 }
 
 // Heal 为玩家回复伤害（钳制到 0）并记录事件。

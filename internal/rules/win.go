@@ -283,7 +283,14 @@ func (cp *checkpoint) kanakoKilledTarget(p *model.Player) bool {
 //
 // 默认要求身处守矢神社；若她未因公开限制被迫公开、且装备着オンバシラ，
 // 则放宽为「守矢神社的射程内」。
+//
+// 注意事项：这条追加条件是「神の粥」的效果，因此要求 abilities 开启且角色能力表里登记了它；
+// 否则神奈子的胜利条件只有「以攻击击杀 HP 13 以上的角色」（基础规则）。
 func (cp *checkpoint) kanakoAtShrine(p *model.Player) bool {
+	role, ok := cp.roleOf(p)
+	if !ok || !cp.game.Ruleset.Abilities || !hasAbility(role, model.AbilityKanakoKamiNoKayu) {
+		return false
+	}
 	shrine, ok := cp.game.Board.SlotOf(model.PlaceMoriya)
 	if !ok {
 		return false
@@ -292,6 +299,16 @@ func (cp *checkpoint) kanakoAtShrine(p *model.Player) bool {
 		return InRange(cp.game.Board, p.Slot, shrine)
 	}
 	return p.Slot == shrine
+}
+
+// hasAbility 报告角色能力表里是否登记了给定能力 id。
+func hasAbility(role model.Role, abilityID string) bool {
+	for _, id := range role.Abilities {
+		if id == abilityID {
+			return true
+		}
+	}
+	return false
 }
 
 // parseeDiedFirst 报告帕露希是否为对局中第一个死亡的角色。

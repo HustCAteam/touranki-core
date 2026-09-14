@@ -49,11 +49,8 @@ func (r *runner) askAbility(player, abilityID string) {
 	pending.AllowPass = true
 }
 
-// execAbility 处理特殊能力的发动。
-//
-// 注意事项：TODO(Phase 7) 补齐时机窗口、公开要求（reveal_condition）与次数限制；
-// 目前只校验「能力开关、角色拥有该能力、注册表已实现」。
-func (r *runner) execAbility(action Action) error {
+// validateAbility 校验能力的拥有关系与注册情况（E-6）。
+func (r *runner) validateAbility(action Action) error {
 	if !r.game.Ruleset.Abilities {
 		return fmt.Errorf("engine: ability %q: abilities are disabled: %w", action.Ability, ErrIllegalAction)
 	}
@@ -64,7 +61,17 @@ func (r *runner) execAbility(action Action) error {
 	if !r.hasAbility(p, action.Ability) {
 		return fmt.Errorf("engine: ability %q: not owned by %q: %w", action.Ability, p.ID, ErrIllegalAction)
 	}
+	if _, ok := r.engine.content.AbilityHandler(action.Ability); !ok {
+		return fmt.Errorf("engine: ability %q: not implemented: %w", action.Ability, ErrIllegalAction)
+	}
+	return nil
+}
 
+// execAbility 处理特殊能力的发动。
+//
+// 注意事项：TODO(Phase 7) 补齐时机窗口、公开要求（reveal_condition）与次数限制；
+// 目前校验在 validateAbility 中完成。
+func (r *runner) execAbility(action Action) error {
 	handler, ok := r.engine.content.AbilityHandler(action.Ability)
 	if !ok {
 		return fmt.Errorf("engine: ability %q: not implemented: %w", action.Ability, ErrIllegalAction)

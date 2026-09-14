@@ -14,7 +14,7 @@ func moveSetup(t *testing.T, seed int64) (*engine.Engine, *model.Game, []model.E
 	e := newEngine()
 	g := newGame(t, e, seed)
 	doOK(t, e, g, engine.Action{Type: engine.ActionStart})
-	events := doOK(t, e, g, engine.Action{Type: engine.ActionMove, From: "p-1", MoveMode: engine.MoveDice})
+	events := doOK(t, e, g, engine.Action{Type: engine.ActionMove, From: g.Turn.Player, MoveMode: engine.MoveDice})
 	return e, g, events
 }
 
@@ -68,7 +68,7 @@ func TestMove_DiceMove(t *testing.T) {
 		t.Errorf("sum = %d, want %d", moveEvent.Data.Sum, moveEvent.Data.D4+moveEvent.Data.D6)
 	}
 
-	p := g.Players[0]
+	p := playerByID(g, g.Turn.Player)
 	switch moveEvent.Type {
 	case model.EventMove:
 		slot, ok := g.Board.DiceMap[moveEvent.Data.Sum]
@@ -98,8 +98,8 @@ func TestMove_ChoosePlacePrompt(t *testing.T) {
 	if pending.ID != "pr-1" {
 		t.Errorf("prompt id = %q, want pr-1", pending.ID)
 	}
-	if pending.Player != "p-1" {
-		t.Errorf("pending player = %q, want p-1", pending.Player)
+	if pending.Player != g.Turn.Player {
+		t.Errorf("pending player = %q, want %q", pending.Player, g.Turn.Player)
 	}
 	if pending.Context.D4+pending.Context.D6 != 7 {
 		t.Errorf("prompt dice = %d/%d, want sum 7", pending.Context.D4, pending.Context.D6)
@@ -131,7 +131,7 @@ func TestMove_ChoosePlacePrompt(t *testing.T) {
 	chosen := *pending.Options[0].Value.Int
 	events := doOK(t, e, g, engine.Action{
 		Type:     engine.ActionRespond,
-		From:     "p-1",
+		From:     pending.Player,
 		PromptID: "pr-1",
 		Value:    pending.Options[0].Value,
 	})
@@ -148,7 +148,7 @@ func TestMove_ChoosePlacePrompt(t *testing.T) {
 	if len(g.Stack) != 1 || g.Stack[0].Kind != model.FrameTurn {
 		t.Errorf("stack = %+v, want only the turn frame", g.Stack)
 	}
-	if got := g.Players[0].Slot; got != chosen {
+	if got := playerByID(g, g.Turn.Player).Slot; got != chosen {
 		t.Errorf("player slot = %d, want %d", got, chosen)
 	}
 	moveEvent, ok := findEvent(events, model.EventMove)
@@ -174,17 +174,17 @@ func TestRespond_Errors(t *testing.T) {
 	}{
 		{
 			name:   "wrong_prompt",
-			action: engine.Action{Type: engine.ActionRespond, From: "p-1", PromptID: "pr-99", Value: pending.Options[0].Value},
+			action: engine.Action{Type: engine.ActionRespond, From: pending.Player, PromptID: "pr-99", Value: pending.Options[0].Value},
 			want:   engine.ErrWrongPrompt,
 		},
 		{
 			name:   "invalid_option",
-			action: engine.Action{Type: engine.ActionRespond, From: "p-1", PromptID: pending.ID, Value: model.OptionValue{Str: "nope"}},
+			action: engine.Action{Type: engine.ActionRespond, From: pending.Player, PromptID: pending.ID, Value: model.OptionValue{Str: "nope"}},
 			want:   engine.ErrInvalidOption,
 		},
 		{
 			name:   "not_the_prompt_owner",
-			action: engine.Action{Type: engine.ActionRespond, From: "p-2", PromptID: pending.ID, Value: pending.Options[0].Value},
+			action: engine.Action{Type: engine.ActionRespond, From: otherPlayer(g), PromptID: pending.ID, Value: pending.Options[0].Value},
 			want:   engine.ErrNotYourTurn,
 		},
 	}
@@ -202,22 +202,23 @@ func TestRespond_Errors(t *testing.T) {
 	}
 
 	// pass 在不可放弃的选择上非法。
-	if _, err := e.Do(g, engine.Action{Type: engine.ActionPass, From: "p-1"}); !errors.Is(err, engine.ErrIllegalAction) {
+	if _, err := e.Do(g, engine.Action{Type: engine.ActionPass, From: pending.Player}); !errors.Is(err, engine.ErrIllegalAction) {
 		t.Errorf("pass error = %v, want ErrIllegalAction", err)
 	}
 }
 
 func TestTurn_PassAdvancesAndNextPlayer(t *testing.T) {
 	e, g, _ := findSeedForPlainMove(t)
+	turn := g.Turn.Player
 
-	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: "p-1"})
+	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: turn})
 	if g.Turn.Step != model.StepAttack {
 		t.Fatalf("step = %q, want %q", g.Turn.Step, model.StepAttack)
 	}
 
-	events := doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: "p-1"})
-	if g.Turn.Player != "p-2" {
-		t.Errorf("turn player = %q, want p-2", g.Turn.Player)
+	events := doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: turn})
+	if g.Turn.Player == turn {
+		t.Errorf("turn player = %q, want the next player", g.Turn.Player)
 	}
 	if g.Turn.Step != model.StepMove {
 		t.Errorf("step = %q, want %q", g.Turn.Step, model.StepMove)
@@ -241,8 +242,9 @@ func TestTurn_RoundAdvancesAfterLastSeat(t *testing.T) {
 	e := newEngine()
 	g := newGame(t, e, 2024)
 	doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+	first := g.Turn.Player
 
-	// 依次走完 p-1、p-2、p-3 的回合（每回合：移动 → pass → pass）。
+	// 依次走完 3 名玩家的回合（每回合：移动 → pass → pass）。
 	for i := 0; i < 3; i++ {
 		if g.Turn.Step != model.StepMove {
 			t.Fatalf("round %d: step = %q, want move", i, g.Turn.Step)
@@ -252,8 +254,8 @@ func TestTurn_RoundAdvancesAfterLastSeat(t *testing.T) {
 		doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
 	}
 
-	if g.Turn.Player != "p-1" {
-		t.Errorf("turn player = %q, want p-1", g.Turn.Player)
+	if g.Turn.Player != first {
+		t.Errorf("turn player = %q, want %q (走完一圈回到先手)", g.Turn.Player, first)
 	}
 	if g.Round != 2 {
 		t.Errorf("round = %d, want 2 (走完一圈后轮次 +1)", g.Round)

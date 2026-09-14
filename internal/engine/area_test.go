@@ -1,0 +1,323 @@
+package engine_test
+
+import (
+	"errors"
+	"testing"
+
+	"touranki-core/internal/engine"
+	"touranki-core/internal/model"
+)
+
+// prepareTurn 建立一局并推进到「当前回合玩家位于指定场所」的场所行动步骤。
+func prepareTurn(t *testing.T, e *engine.Engine, seed int64, players int, place model.PlaceID, rs model.Ruleset) *model.Game {
+	t.Helper()
+	g := startGame(t, e, seed, players, rs)
+	playMove(t, e, g)
+	setSlot(t, g, g.Turn.Player, slotOfPlace(g, place))
+	return g
+}
+
+func TestArea_PlaceMustMatch(t *testing.T) {
+	e := newEngine()
+	g := prepareTurn(t, e, 1, 3, model.PlaceKleinji, model.Ruleset{Mode: model.ModeNormal})
+	if g.Turn.Step != model.StepArea {
+		t.Fatalf("step = %q, want area", g.Turn.Step)
+	}
+
+	other := otherPlace(model.PlaceKleinji)
+	if _, err := e.Do(g, engine.Action{Type: engine.ActionArea, From: g.Turn.Player, Place: other}); !errors.Is(err, engine.ErrIllegalAction) {
+		t.Errorf("area at %q while at kleinji: error = %v, want ErrIllegalAction", other, err)
+	}
+}
+
+func TestArea_EienteiDamageAndHeal(t *testing.T) {
+	t.Run("damage", func(t *testing.T) {
+		e := newEngine()
+		g := prepareTurn(t, e, 2, 3, model.PlaceEientei, model.Ruleset{Mode: model.ModeNormal})
+		turn := g.Turn.Player
+		victim := otherPlayer(g)
+
+		events := doOK(t, e, g, engine.Action{
+			Type: engine.ActionArea, From: turn,
+			Place: model.PlaceEientei, Target: victim, AreaMode: engine.AreaDamage,
+		})
+		damage, ok := findEvent(events, model.EventDamage)
+		if !ok {
+			t.Fatalf("no damage event in %v", eventTypes(events))
+		}
+		if damage.Data.Amount == nil || *damage.Data.Amount != 2 {
+			t.Errorf("damage amount = %v, want 2", damage.Data.Amount)
+		}
+		if got := playerByID(g, victim).Damage; got != 2 {
+			t.Errorf("victim damage = %d, want 2", got)
+		}
+		if g.Turn.Step != model.StepAttack {
+			t.Errorf("step = %q, want attack", g.Turn.Step)
+		}
+	})
+
+	t.Run("heal_self", func(t *testing.T) {
+		e := newEngine()
+		g := prepareTurn(t, e, 2, 3, model.PlaceEientei, model.Ruleset{Mode: model.ModeNormal})
+		turn := g.Turn.Player
+		setDamage(t, g, turn, 3)
+
+		events := doOK(t, e, g, engine.Action{
+			Type: engine.ActionArea, From: turn,
+			Place: model.PlaceEientei, Target: turn, AreaMode: engine.AreaHeal,
+		})
+		heal, ok := findEvent(events, model.EventHeal)
+		if !ok {
+			t.Fatalf("no heal event in %v", eventTypes(events))
+		}
+		if heal.Data.After == nil || *heal.Data.After != 2 {
+			t.Errorf("damage after heal = %v, want 2", heal.Data.After)
+		}
+	})
+}
+
+func TestArea_MagicForest(t *testing.T) {
+	t.Run("steals_equipment", func(t *testing.T) {
+		e := newEngine()
+		g := prepareTurn(t, e, 3, 4, model.PlaceMagicForest, model.Ruleset{Mode: model.ModeNormal})
+		turn := g.Turn.Player
+		holder := otherPlayer(g)
+		playerByID(g, holder).Equipment = []string{"moriya_reaper_scythe"}
+
+		events := doOK(t, e, g, engine.Action{
+			Type: engine.ActionArea, From: turn,
+			Place: model.PlaceMagicForest, Card: "moriya_reaper_scythe",
+		})
+		if _, ok := findEvent(events, model.EventEquipmentGained); !ok {
+			t.Errorf("missing equipment_gained in %v", eventTypes(events))
+		}
+		if !playerByID(g, turn).HasEquipment("moriya_reaper_scythe") {
+			t.Error("attacker did not gain the equipment")
+		}
+		if playerByID(g, holder).HasEquipment("moriya_reaper_scythe") {
+			t.Error("victim still holds the equipment")
+		}
+		if g.Turn.Step != model.StepAttack {
+			t.Errorf("step = %q, want attack", g.Turn.Step)
+		}
+	})
+
+	t.Run("no_equipment_is_noop", func(t *testing.T) {
+		e := newEngine()
+		g := prepareTurn(t, e, 3, 4, model.PlaceMagicForest, model.Ruleset{Mode: model.ModeNormal})
+		turn := g.Turn.Player
+
+		events := doOK(t, e, g, engine.Action{
+			Type: engine.ActionArea, From: turn, Place: model.PlaceMagicForest,
+		})
+		if _, ok := findEvent(events, model.EventEquipmentGained); ok {
+			t.Errorf("unexpected equipment_gained in %v", eventTypes(events))
+		}
+		if g.Turn.Step != model.StepAttack {
+			t.Errorf("step = %q, want attack (无装备时视为已执行，Q3)", g.Turn.Step)
+		}
+	})
+
+	t.Run("wrong_card_is_rejected", func(t *testing.T) {
+		e := newEngine()
+		g := prepareTurn(t, e, 3, 4, model.PlaceMagicForest, model.Ruleset{Mode: model.ModeNormal})
+
+		if _, err := e.Do(g, engine.Action{
+			Type: engine.ActionArea, From: g.Turn.Player,
+			Place: model.PlaceMagicForest, Card: "moriya_pocket_watch",
+		}); !errors.Is(err, engine.ErrIllegalAction) {
+			t.Errorf("error = %v, want ErrIllegalAction", err)
+		}
+	})
+}
+
+func TestArea_KleinjiObeyAndNothing(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared string
+	}{
+		{name: "obey", declared: "obey"},
+		{name: "nothing", declared: "nothing"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEngine()
+			g := prepareTurn(t, e, 4, 3, model.PlaceKleinji, model.Ruleset{Mode: model.ModeNormal})
+
+			turn := g.Turn.Player
+			target := otherPlayer(g)
+			before := playerByID(g, target).Damage
+
+			doOK(t, e, g, engine.Action{
+				Type: engine.ActionArea, From: turn,
+				Place: model.PlaceKleinji, Target: target,
+			})
+
+			pending := g.Pending
+			if pending == nil || pending.Kind != model.PromptKleinResolve {
+				t.Fatalf("pending = %+v, want klein_resolve", pending)
+			}
+			if pending.Player != target {
+				t.Errorf("pending player = %q, want %q", pending.Player, target)
+			}
+			if pending.Context.Card == nil || pending.Context.Card.ID == "" {
+				t.Errorf("pending context = %+v, want the card", pending.Context)
+			}
+
+			events := doOK(t, e, g, engine.Action{
+				Type: engine.ActionRespond, From: target,
+				PromptID: pending.ID, Value: model.OptionValue{Str: tt.declared},
+			})
+
+			if _, ok := findEvent(events, model.EventKleinResolved); !ok {
+				t.Errorf("missing klein_resolved in %v", eventTypes(events))
+			}
+			after := playerByID(g, target).Damage
+			if tt.declared == "obey" {
+				if after != before+1 {
+					t.Errorf("damage after obey = %d, want %d", after, before+1)
+				}
+			} else if after != before {
+				t.Errorf("damage after nothing = %d, want %d", after, before)
+			}
+			if g.Pending != nil {
+				t.Errorf("pending = %+v, want nil", g.Pending)
+			}
+			if g.Turn.Step != model.StepAttack {
+				t.Errorf("step = %q, want attack", g.Turn.Step)
+			}
+			if !hasKleinMemory(g, turn) || !hasKleinMemory(g, target) {
+				t.Error("both the drawer and the receiver must remember the card")
+			}
+			if got := len(g.Decks[model.DeckKleinji].Discard); got != 1 {
+				t.Errorf("kleinji discard = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestArea_KleinjiDeckRefill(t *testing.T) {
+	tests := []struct {
+		name     string
+		noRefill bool
+	}{
+		{name: "refill_from_discard"},
+		{name: "no_deck_refill", noRefill: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEngine()
+			g := prepareTurn(t, e, 5, 3, model.PlaceKleinji, model.Ruleset{Mode: model.ModeNormal, NoDeckRefill: tt.noRefill})
+
+			deck := g.Decks[model.DeckKleinji]
+			deck.Cards = nil
+			deck.Discard = []string{"kleinji-07"}
+
+			turn := g.Turn.Player
+			target := otherPlayer(g)
+			doOK(t, e, g, engine.Action{
+				Type: engine.ActionArea, From: turn,
+				Place: model.PlaceKleinji, Target: target,
+			})
+
+			if tt.noRefill {
+				if g.Pending != nil {
+					t.Errorf("pending = %+v, want nil (卡组耗尽且不补充：什么都不会发生)", g.Pending)
+				}
+				if g.Turn.Step != model.StepAttack {
+					t.Errorf("step = %q, want attack", g.Turn.Step)
+				}
+				return
+			}
+
+			if g.Pending == nil {
+				t.Fatal("expected the refilled deck to produce a klein prompt")
+			}
+			doOK(t, e, g, engine.Action{
+				Type: engine.ActionRespond, From: g.Pending.Player,
+				PromptID: g.Pending.ID, Value: model.OptionValue{Str: "nothing"},
+			})
+			if got := g.Decks[model.DeckKleinji].Remaining(); got != 0 {
+				t.Errorf("kleinji remaining = %d, want 0", got)
+			}
+		})
+	}
+}
+
+func TestArea_ShrineDrawsEquipment(t *testing.T) {
+	e := newEngine()
+	g := prepareTurn(t, e, 6, 3, model.PlaceMoriya, model.Ruleset{Mode: model.ModeNormal})
+
+	turn := g.Turn.Player
+	events := doOK(t, e, g, engine.Action{
+		Type: engine.ActionArea, From: turn, Place: model.PlaceMoriya,
+	})
+
+	if _, ok := findEvent(events, model.EventCardDrawn); !ok {
+		t.Fatalf("missing card_drawn in %v", eventTypes(events))
+	}
+	if _, ok := findEvent(events, model.EventEquipmentGained); !ok {
+		t.Fatalf("missing equipment_gained in %v (守矢卡都是装备)", eventTypes(events))
+	}
+	if got := len(playerByID(g, turn).Equipment); got != 1 {
+		t.Errorf("equipment count = %d, want 1", got)
+	}
+}
+
+func TestArea_HumanVillageDeckChoice(t *testing.T) {
+	t.Run("moriya_deck", func(t *testing.T) {
+		e := newEngine()
+		g := prepareTurn(t, e, 7, 3, model.PlaceHumanVillage, model.Ruleset{Mode: model.ModeNormal})
+		turn := g.Turn.Player
+
+		events := doOK(t, e, g, engine.Action{
+			Type: engine.ActionArea, From: turn,
+			Place: model.PlaceHumanVillage, Deck: model.DeckMoriya,
+		})
+		if _, ok := findEvent(events, model.EventEquipmentGained); !ok {
+			t.Fatalf("missing equipment_gained in %v", eventTypes(events))
+		}
+	})
+
+	t.Run("unknown_deck", func(t *testing.T) {
+		e := newEngine()
+		g := prepareTurn(t, e, 7, 3, model.PlaceHumanVillage, model.Ruleset{Mode: model.ModeNormal})
+
+		if _, err := e.Do(g, engine.Action{
+			Type: engine.ActionArea, From: g.Turn.Player,
+			Place: model.PlaceHumanVillage, Deck: "unknown_deck",
+		}); !errors.Is(err, engine.ErrIllegalAction) {
+			t.Errorf("unknown deck error = %v, want ErrIllegalAction", err)
+		}
+	})
+}
+
+// hasKleinMemory 报告玩家是否至少记住了一张命莲寺卡。
+func hasKleinMemory(g *model.Game, id string) bool {
+	p := playerByID(g, id)
+	return p != nil && len(p.KleinMemory) > 0
+}
+
+// otherPlace 返回一个与 given 不同的场所 id。
+func otherPlace(given model.PlaceID) model.PlaceID {
+	for _, id := range []model.PlaceID{
+		model.PlaceHakurei, model.PlaceMoriya, model.PlaceEientei,
+		model.PlaceMagicForest, model.PlaceKleinji, model.PlaceHumanVillage,
+	} {
+		if id != given {
+			return id
+		}
+	}
+	return model.PlaceHakurei
+}
+
+// slotOfPlace 返回某场所当前所在的场所格。
+func slotOfPlace(g *model.Game, place model.PlaceID) int {
+	slot, ok := g.Board.SlotOf(place)
+	if !ok {
+		panic("place not on the board: " + string(place))
+	}
+	return slot
+}

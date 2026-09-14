@@ -47,6 +47,8 @@ type Game struct {
 	PromptSeq int64            `json:"prompt_seq"`        // prompt_id 计数器，下一个 Pending 取 pr-<PromptSeq+1>
 	Round     int              `json:"round"`             // 轮次，从 1 起
 	Result    *Result          `json:"result,omitempty"`  // 终局结果，仅 phase 为 finished 时非空
+	// JudgeCards 是困难 / Lunatic 模式下多出来的角色卡 id（审判员开局确认，不对其他玩家公开）。
+	JudgeCards []string `json:"judge_cards,omitempty"`
 }
 
 // TurnState 描述当前回合：谁在行动、走到哪一步、还有几个额外回合要连续进行。
@@ -91,6 +93,7 @@ const (
 	FrameDeath     FrameKind = "death"      // 死亡结算帧
 	FrameWinCheck  FrameKind = "win_check"  // 胜负检查帧
 	FrameExtraTurn FrameKind = "extra_turn" // 额外回合帧
+	FrameShortTime FrameKind = "short_time" // 时间缩短规则的开局命莲寺轮（规则 §三）
 )
 
 // Frame 是结算栈上的一帧。
@@ -112,8 +115,10 @@ type Frame struct {
 	Kind    FrameKind `json:"kind"`
 	Stage   string    `json:"stage,omitempty"`
 	Player  string    `json:"player,omitempty"`
+	Target  string    `json:"target,omitempty"` // 单一目标玩家 id（场所行动等）
 	Targets []string  `json:"targets,omitempty"`
 	By      string    `json:"by,omitempty"`
+	Mode    string    `json:"mode,omitempty"` // 帧内的子模式（移动方式 / 永远亭的 damage-heal 等）
 	Amount  int       `json:"amount,omitempty"`
 	Cause   string    `json:"cause,omitempty"`
 	Card    string    `json:"card,omitempty"`
@@ -121,5 +126,7 @@ type Frame struct {
 	Place   string    `json:"place,omitempty"`
 	Slot    *int      `json:"slot,omitempty"`
 	Deck    DeckID    `json:"deck,omitempty"`
+	D4      int       `json:"d4,omitempty"`    // 本次结算涉及的四面骰骰目（攻击 / 伤害帧记录用，R-3）
+	D6      int       `json:"d6,omitempty"`    // 本次结算涉及的六面骰骰目
 	Queue   []string  `json:"queue,omitempty"` // 帧内待处理队列（如回合开始要逐个询问的能力 id）
 }

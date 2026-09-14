@@ -10,15 +10,36 @@ import (
 // freeChoiceSum 是「自由选择目的地」的骰目合计（规则 §二・移动：合计为 7 时可去任意场所）。
 const freeChoiceSum = 7
 
-// execMove 处理移动步骤：把动作登记为移动帧，由移动帧掷骰或校验相邻移动。
-func (r *runner) execMove(action Action) error {
+// validateMove 校验移动步骤的参数与时机（E-6：在状态变更前完成全部校验）。
+func (r *runner) validateMove(action Action) error {
+	if r.game.Turn.Step != model.StepMove {
+		return fmt.Errorf("engine: move in step %q: %w", r.game.Turn.Step, ErrIllegalAction)
+	}
 	if action.MoveMode != MoveDice && action.MoveMode != MoveAdjacent {
 		return fmt.Errorf("engine: move mode %q: %w", action.MoveMode, ErrIllegalAction)
 	}
-	if action.MoveMode == MoveAdjacent && action.Slot == nil {
-		return fmt.Errorf("engine: adjacent move without slot: %w", ErrIllegalAction)
+	if action.MoveMode != MoveAdjacent {
+		return nil
 	}
 
+	p := playerByID(r.game, r.game.Turn.Player)
+	if p == nil {
+		return fmt.Errorf("engine: adjacent move: turn player %q: %w", r.game.Turn.Player, ErrIllegalAction)
+	}
+	if action.Slot == nil {
+		return fmt.Errorf("engine: adjacent move without slot: %w", ErrIllegalAction)
+	}
+	if !r.canMoveAdjacent(p) {
+		return fmt.Errorf("engine: adjacent move: %q has no such ability: %w", p.ID, ErrIllegalAction)
+	}
+	if !rules.Adjacent(r.game.Board, p.Slot, *action.Slot) {
+		return fmt.Errorf("engine: adjacent move to %d: %w", *action.Slot, ErrIllegalAction)
+	}
+	return nil
+}
+
+// execMove 处理移动步骤：把动作登记为移动帧，由移动帧掷骰或校验相邻移动。
+func (r *runner) execMove(action Action) error {
 	r.pushFrame(model.Frame{
 		Kind:   model.FrameMove,
 		Player: r.game.Turn.Player,
@@ -53,9 +74,6 @@ func (r *runner) stepMove() (frameStatus, error) {
 // mode=adjacent：仅拥有相邻移动能力的角色可用，目标必须是相邻场所（Q6：可跨射程）。
 func (r *runner) rollMove(idx int, frame model.Frame, p *model.Player) (frameStatus, error) {
 	if MoveMode(frame.Cause) == MoveAdjacent {
-		if !r.canMoveAdjacent(p) {
-			return frameWaiting, fmt.Errorf("engine: adjacent move: %q has no such ability: %w", p.ID, ErrIllegalAction)
-		}
 		if frame.Slot == nil || !rules.Adjacent(r.game.Board, p.Slot, *frame.Slot) {
 			return frameWaiting, fmt.Errorf("engine: adjacent move to %v: %w", frame.Slot, ErrIllegalAction)
 		}

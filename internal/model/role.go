@@ -76,4 +76,7 @@ const (
 	// AbilityEirinChuutenNoTenchi 是永琳「天丸『壺中の天地』」：使用后把跟随方向由右手边改为左手边，
 	// 因此 rules 的胜利条件求值必须能识别它。
 	AbilityEirinChuutenNoTenchi = "eirin_chuuten_no_tenchi"
+	// AbilityKanakoKamiNoKayu 是神奈子「筒粥『神の粥』」：胜利条件追加「游戏结束时身处守矢神社」，
+	// 因此 rules 的判断必须能识别它（能力未启用时不得套用这条追加条件）。
+	AbilityKanakoKamiNoKayu = "kanako_kami_no_kayu"
 )

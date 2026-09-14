@@ -29,7 +29,7 @@ func fixedRoles() map[string]model.Role {
 		model.RoleKaguya:  {ID: model.RoleKaguya, Name: "蓬莱山辉夜", Camp: model.CampYajiuma, HP: 10, WinCond: model.WinKaguyaEquipment},
 		model.RoleKomachi: {ID: model.RoleKomachi, Name: "小野塚小町", Camp: model.CampYajiuma, HP: 11, WinCond: model.WinKomachiKills},
 		model.RoleEirin:   {ID: model.RoleEirin, Name: "八意永琳", Camp: model.CampYajiuma, HP: 8, WinCond: model.WinEirinFollow},
-		model.RoleKanako:  {ID: model.RoleKanako, Name: "八坂神奈子", Camp: model.CampYajiuma, HP: 12, WinCond: model.WinKanakoHpKill, Reveal: model.RevealKanakoLimit},
+		model.RoleKanako:  {ID: model.RoleKanako, Name: "八坂神奈子", Camp: model.CampYajiuma, HP: 12, WinCond: model.WinKanakoHpKill, Reveal: model.RevealKanakoLimit, Abilities: []string{model.AbilityKanakoKamiNoKayu}},
 		model.RoleParsee:  {ID: model.RoleParsee, Name: "水桥帕露希", Camp: model.CampYajiuma, HP: 11, WinCond: model.WinParseeFirstOrTwo},
 
 		model.RoleReimu:  {ID: model.RoleReimu, Name: "博丽灵梦", Camp: model.CampJiki, HP: 11, WinCond: model.WinJikiCamp},

@@ -1,0 +1,215 @@
+package engine_test
+
+import (
+	"reflect"
+	"testing"
+
+	"touranki-core/internal/content"
+	"touranki-core/internal/engine"
+	"touranki-core/internal/model"
+)
+
+// startGame 建立并开始一局 n 人（给定规则）的对局。
+func startGame(t *testing.T, e *engine.Engine, seed int64, players int, rs model.Ruleset) *model.Game {
+	t.Helper()
+	g, err := e.Create(engine.CreateSpec{
+		GameID:       "g-1",
+		Players:      testPlayers(players),
+		Ruleset:      rs,
+		Seed:         seed,
+		SeedProvided: true,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+	return g
+}
+
+func TestSetup_DeterministicAcrossRuns(t *testing.T) {
+	build := func() (*model.Game, *engine.Engine) {
+		e := newEngine()
+		return startGame(t, e, 98765, 5, model.Ruleset{Mode: model.ModeNormal, Abilities: true}), e
+	}
+
+	first, _ := build()
+	second, _ := build()
+
+	if !reflect.DeepEqual(first.Board, second.Board) {
+		t.Errorf("board differs between identical seeds:\n%+v\n%+v", first.Board, second.Board)
+	}
+	if !reflect.DeepEqual(rolesOf(first), rolesOf(second)) {
+		t.Errorf("roles differ: %v vs %v", rolesOf(first), rolesOf(second))
+	}
+	if !reflect.DeepEqual(deckCards(first), deckCards(second)) {
+		t.Error("deck order differs between identical seeds")
+	}
+	if first.Turn.Player != second.Turn.Player {
+		t.Errorf("first player differs: %q vs %q", first.Turn.Player, second.Turn.Player)
+	}
+}
+
+func TestSetup_Modes(t *testing.T) {
+	tests := []struct {
+		name        string
+		mode        model.Mode
+		players     int
+		wantJudge   int
+		wantBossMin int
+		wantJikiMin int
+	}{
+		{name: "basic_3p", mode: model.ModeBasic, players: 3, wantJudge: 0, wantBossMin: 1, wantJikiMin: 1},
+		{name: "normal_4p", mode: model.ModeNormal, players: 4, wantJudge: 0, wantBossMin: 1, wantJikiMin: 1},
+		{name: "normal_8p", mode: model.ModeNormal, players: 8, wantJudge: 0, wantBossMin: 3, wantJikiMin: 3},
+		{name: "hard_6p", mode: model.ModeHard, players: 6, wantJudge: 1, wantBossMin: 2, wantJikiMin: 2},
+		{name: "hard_7p", mode: model.ModeHard, players: 7, wantJudge: 1, wantBossMin: 2, wantJikiMin: 2},
+		{name: "lunatic_5p", mode: model.ModeLunatic, players: 5, wantJudge: 0, wantBossMin: 1, wantJikiMin: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEngine()
+			g := startGame(t, e, 4242, tt.players, model.Ruleset{Mode: tt.mode, Abilities: tt.mode != model.ModeBasic})
+
+			if got := len(g.JudgeCards); got != tt.wantJudge {
+				t.Errorf("judge cards = %d, want %d", got, tt.wantJudge)
+			}
+			counts := campCountsOf(g)
+			if counts[model.CampBoss] < tt.wantBossMin {
+				t.Errorf("boss count = %d, want >= %d (%v)", counts[model.CampBoss], tt.wantBossMin, rolesOf(g))
+			}
+			if counts[model.CampJiki] < tt.wantJikiMin {
+				t.Errorf("jiki count = %d, want >= %d (%v)", counts[model.CampJiki], tt.wantJikiMin, rolesOf(g))
+			}
+			if dup := duplicateRole(g); dup != "" {
+				t.Errorf("role %q was dealt twice", dup)
+			}
+			if g.Phase != model.PhaseRunning {
+				t.Errorf("phase = %q, want running", g.Phase)
+			}
+		})
+	}
+}
+
+func TestSetup_SmallGamesExcludeKomachiAndEirin(t *testing.T) {
+	for players := 3; players <= 4; players++ {
+		for seed := int64(1); seed <= 20; seed++ {
+			e := newEngine()
+			g := startGame(t, e, seed, players, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+
+			for _, p := range g.Players {
+				if p.Role == model.RoleKomachi || p.Role == model.RoleEirin {
+					t.Fatalf("%d players, seed %d: dealt excluded role %q", players, seed, p.Role)
+				}
+			}
+		}
+	}
+}
+
+func TestSetup_ShortTimeRound(t *testing.T) {
+	e := newEngine()
+	g := startGame(t, e, 777, 6, model.Ruleset{Mode: model.ModeNormal, Abilities: true, ShortTime: true})
+
+	pending := g.Pending
+	if pending == nil {
+		t.Fatal("short time round must start with a klein_resolve prompt")
+	}
+	if pending.Kind != model.PromptKleinResolve {
+		t.Fatalf("pending kind = %q, want %q", pending.Kind, model.PromptKleinResolve)
+	}
+
+	first := g.Turn.Player
+	left := leftNeighborOf(g, first)
+	if pending.Player != left {
+		t.Errorf("prompt player = %q, want the left neighbor %q of the first player %q", pending.Player, left, first)
+	}
+	if g.Stack[len(g.Stack)-1].Kind != model.FrameShortTime {
+		t.Errorf("top frame = %+v, want a short time frame", g.Stack[len(g.Stack)-1])
+	}
+	if got := g.Decks[model.DeckKleinji].Remaining(); got != 15 {
+		t.Errorf("kleinji deck remaining = %d, want 15", got)
+	}
+
+	// 全部 6 人各用一次之后才进入正式回合。
+	for i := 0; i < 6; i++ {
+		if g.Pending == nil {
+			t.Fatalf("round %d: expected a klein prompt", i)
+		}
+		doOK(t, e, g, engine.Action{
+			Type:     engine.ActionRespond,
+			From:     g.Pending.Player,
+			PromptID: g.Pending.ID,
+			Value:    model.OptionValue{Str: "nothing"},
+		})
+	}
+
+	if g.Pending != nil {
+		t.Fatalf("short time round left a pending: %+v", g.Pending)
+	}
+	if g.Turn.Player != first {
+		t.Errorf("turn player = %q, want the first player %q", g.Turn.Player, first)
+	}
+	if g.Turn.Step != model.StepMove {
+		t.Errorf("step = %q, want move", g.Turn.Step)
+	}
+}
+
+// rolesOf 返回按座位顺序的角色 id。
+func rolesOf(g *model.Game) []string {
+	ids := make([]string, 0, len(g.Players))
+	for _, p := range g.Players {
+		ids = append(ids, p.Role)
+	}
+	return ids
+}
+
+// deckCards 返回三副卡组的剩余牌序快照。
+func deckCards(g *model.Game) map[model.DeckID][]string {
+	snapshot := make(map[model.DeckID][]string, len(g.Decks))
+	for id, deck := range g.Decks {
+		if deck == nil {
+			continue
+		}
+		snapshot[id] = append([]string(nil), deck.Cards...)
+	}
+	return snapshot
+}
+
+// campCountsOf 统计手牌（已发出的角色卡）各阵营数量。
+func campCountsOf(g *model.Game) map[model.Camp]int {
+	roles := content.Roles()
+	counts := map[model.Camp]int{}
+	for _, p := range g.Players {
+		counts[roles[p.Role].Camp]++
+	}
+	return counts
+}
+
+// duplicateRole 返回被重复发出的角色 id；没有重复时返回空串。
+func duplicateRole(g *model.Game) string {
+	seen := map[string]bool{}
+	for _, p := range g.Players {
+		if seen[p.Role] {
+			return p.Role
+		}
+		seen[p.Role] = true
+	}
+	return ""
+}
+
+// leftNeighborOf 返回按座位顺序排在某玩家之后的存活玩家 id（左侧邻座）。
+func leftNeighborOf(g *model.Game, id string) string {
+	index := 0
+	for i, p := range g.Players {
+		if p.ID == id {
+			index = i
+		}
+	}
+	for step := 1; step <= len(g.Players); step++ {
+		p := g.Players[(index+step)%len(g.Players)]
+		if p.Alive && p.ID != id {
+			return p.ID
+		}
+	}
+	return ""
+}

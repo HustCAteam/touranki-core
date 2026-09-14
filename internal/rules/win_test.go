@@ -394,20 +394,39 @@ func TestEvaluate_Kanako(t *testing.T) {
 			want:  false,
 		},
 		{
-			name:    "at_shrine_at_game_end",
-			setup:   func(g *model.Game, p *model.Player) { p.Slot = 3 },
+			name: "at_shrine_at_game_end",
+			setup: func(g *model.Game, p *model.Player) {
+				p.Slot = 3
+				g.Ruleset = model.Ruleset{Mode: model.ModeNormal, Abilities: true}
+			},
 			gameEnd: true,
 			want:    true,
 		},
 		{
-			name:    "at_shrine_mid_game",
-			setup:   func(g *model.Game, p *model.Player) { p.Slot = 3 },
+			name: "at_shrine_at_game_end_without_abilities",
+			setup: func(g *model.Game, p *model.Player) {
+				p.Slot = 3
+				g.Ruleset = model.Ruleset{Mode: model.ModeBasic}
+			},
+			gameEnd: true,
+			want:    false,
+		},
+		{
+			name: "at_shrine_mid_game",
+			setup: func(g *model.Game, p *model.Player) {
+				p.Slot = 3
+				g.Ruleset = model.Ruleset{Mode: model.ModeNormal, Abilities: true}
+			},
 			gameEnd: false,
 			want:    false,
 		},
 		{
-			name:    "in_range_with_onbashira",
-			setup:   func(g *model.Game, p *model.Player) { p.Slot = 2; p.Equipment = []string{model.CardExpandedOnbashira} },
+			name: "in_range_with_onbashira",
+			setup: func(g *model.Game, p *model.Player) {
+				p.Slot = 2
+				p.Equipment = []string{model.CardExpandedOnbashira}
+				g.Ruleset = model.Ruleset{Mode: model.ModeNormal, Abilities: true}
+			},
 			gameEnd: true,
 			want:    true,
 		},
@@ -415,6 +434,7 @@ func TestEvaluate_Kanako(t *testing.T) {
 			name: "in_range_without_onbashira",
 			setup: func(g *model.Game, p *model.Player) {
 				p.Slot = 2
+				g.Ruleset = model.Ruleset{Mode: model.ModeNormal, Abilities: true}
 			},
 			gameEnd: true,
 			want:    false,
@@ -425,6 +445,7 @@ func TestEvaluate_Kanako(t *testing.T) {
 				p.Slot = 2
 				p.Equipment = []string{model.CardExpandedOnbashira}
 				p.ForcedReveal = true
+				g.Ruleset = model.Ruleset{Mode: model.ModeNormal, Abilities: true}
 			},
 			gameEnd: true,
 			want:    false,
