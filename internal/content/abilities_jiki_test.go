@@ -87,8 +87,9 @@ func TestAbilitySakuyaEternalMeek(t *testing.T) {
 		sakuya := startTurnWithAbility(t, e, g, model.RoleSakuya, content.AbilitySakuyaEternalMeek)
 		target := otherIDs(g, sakuya)[0]
 
-		respondOK(t, e, g, 0)
-		events := respondAbilityTarget(t, e, g, target)
+		respondOK(t, e, g, 0) // 使用能力
+		respondAbilityTarget(t, e, g, target)
+		events := chooseAbilityOption(t, e, g, "damage")
 
 		if got := damageOf(events); got < 1 || got > 4 {
 			t.Errorf("damage = %d, want 1..4 (d4)", got)
@@ -101,12 +102,9 @@ func TestAbilitySakuyaEternalMeek(t *testing.T) {
 		target := otherIDs(g, sakuya)[0]
 		playerIn(g, target).Equipment = []string{"moriya_reaper_scythe"}
 
-		// 先放弃回合开始的询问，再用带参的 ability 动作夺取装备。
-		respondOK(t, e, g, 1)
-		doOK(t, e, g, engine.Action{
-			Type: engine.ActionAbility, From: sakuya, Ability: content.AbilitySakuyaEternalMeek,
-			Params: map[string]string{"target": target, "mode": "equipment"},
-		})
+		respondOK(t, e, g, 0) // 使用能力
+		respondAbilityTarget(t, e, g, target)
+		chooseAbilityOption(t, e, g, "equipment")
 
 		if !playerIn(g, sakuya).HasEquipment("moriya_reaper_scythe") {
 			t.Error("sakuya did not gain the equipment")

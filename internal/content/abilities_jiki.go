@@ -64,7 +64,14 @@ func handleSakuyaEternalMeek(effects Effects, owner string, params map[string]st
 	}
 
 	effects.AddUse(AbilitySakuyaEternalMeek)
-	if params["mode"] != "equipment" {
+	if params["option"] == "" && params["mode"] == "" {
+		return effects.AskOption(owner, AbilitySakuyaEternalMeek, target, "选择效果：造成四面骰伤害，或夺取对方 1 件装备",
+			[]AbilityOption{
+				{Value: "damage", Label: "造成伤害"},
+				{Value: "equipment", Label: "夺取 1 件装备"},
+			})
+	}
+	if params["option"] != "equipment" && params["mode"] != "equipment" {
 		face := effects.RollFace(4)
 		return effects.DamageWithDice(target, face, model.CauseAbility, owner, face, 0)
 	}

@@ -118,9 +118,10 @@ func TestAbilityNueRyuujiBow(t *testing.T) {
 	if g.Pending == nil || g.Pending.Context.Ability != content.AbilityNueRyuujiBow {
 		t.Fatalf("pending = %+v, want the ryuuji bow prompt（鵺未公开也能用）", g.Pending)
 	}
-	respondOK(t, e, g, 0)
+	respondOK(t, e, g, 0) // 使用能力
 	target := otherIDs(g, next)[0]
-	events := respondAbilityTarget(t, e, g, target)
+	respondAbilityTarget(t, e, g, target)
+	events := chooseAbilityOption(t, e, g, "damage")
 
 	if got := playerIn(g, target).Damage; got != 1 {
 		t.Errorf("target damage = %d, want 1", got)
@@ -128,27 +129,39 @@ func TestAbilityNueRyuujiBow(t *testing.T) {
 	requiredEvents(t, events, model.EventDamage)
 }
 
-// TestAbilityNueRyuujiBow_Heal 验证「赖政之弓」的回复分支（由 params.mode 指定）。
+// TestAbilityNueRyuujiBow_Heal 验证「赖政之弓」的回复分支（回合开始询问 → 选目标 → 效果选择）。
 func TestAbilityNueRyuujiBow_Heal(t *testing.T) {
 	e, g := newAbilityGame(t, 305, 3)
 	next := otherIDs(g, g.Turn.Player)[0]
 	forceRole(t, g, next, model.RoleNue, true)
 	advanceTurnTo(t, e, g, next)
 
-	// 先放弃回合开始的能力询问，再用带参的 ability 动作走回复分支。
-	respondOK(t, e, g, 1)
 	target := otherIDs(g, next)[0]
 	setDamage(t, g, target, 2)
 
-	events := doOK(t, e, g, engine.Action{
-		Type: engine.ActionAbility, From: next, Ability: content.AbilityNueRyuujiBow,
-		Params: map[string]string{"target": target, "mode": "heal"},
-	})
+	respondOK(t, e, g, 0) // 使用能力
+	respondAbilityTarget(t, e, g, target)
+	events := chooseAbilityOption(t, e, g, "heal")
 
 	if got := playerIn(g, target).Damage; got != 1 {
 		t.Errorf("target damage = %d, want 1（回复 1 点）", got)
 	}
 	requiredEvents(t, events, model.EventHeal)
+}
+
+// chooseAbilityOption 在能力自己的选项询问（choose_mode）里选择给定取值，并返回该次响应的事件。
+func chooseAbilityOption(t *testing.T, e *engine.Engine, g *model.Game, value string) []model.Event {
+	t.Helper()
+	if g.Pending == nil || g.Pending.Kind != model.PromptChooseMode {
+		t.Fatalf("pending = %+v, want choose_mode", g.Pending)
+	}
+	for i, option := range g.Pending.Options {
+		if option.Value.Str == value {
+			return respondOK(t, e, g, i)
+		}
+	}
+	t.Fatalf("option %q not offered: %+v", value, g.Pending.Options)
+	return nil
 }
 
 // TestEquipmentComboQ1 验证 Q1 组合：火鸟（强制攻击 + d4 伤害）+ 死神之镰（+1）+ 歌仙与动物（射程内全体），

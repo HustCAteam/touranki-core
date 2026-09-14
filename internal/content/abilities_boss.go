@@ -93,7 +93,14 @@ func handleNueRyuujiBow(effects Effects, owner string, params map[string]string)
 	}
 
 	effects.AddUse(AbilityNueRyuujiBow)
-	if params["mode"] == "heal" {
+	if params["option"] == "" && params["mode"] == "" {
+		return effects.AskOption(owner, AbilityNueRyuujiBow, target, "选择效果：造成 1 点伤害，或回复 1 点伤害",
+			[]AbilityOption{
+				{Value: "damage", Label: "造成 1 点伤害"},
+				{Value: "heal", Label: "回复 1 点伤害"},
+			})
+	}
+	if params["option"] == "heal" || params["mode"] == "heal" {
 		return effects.Heal(target, ryuujiBowAmount, model.CauseAbility, owner)
 	}
 	return effects.Damage(target, ryuujiBowAmount, model.CauseAbility, owner)

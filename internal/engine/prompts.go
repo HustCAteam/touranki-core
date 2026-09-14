@@ -17,6 +17,8 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 		return r.applyChoosePlace(pending, option)
 	case model.PromptChoosePlayer:
 		return r.applyChoosePlayer(pending, option)
+	case model.PromptChooseMode:
+		return r.applyChooseOption(pending, option)
 	case model.PromptChooseDice:
 		return r.applyChooseDice(pending, option)
 	case model.PromptChoosePlaceCard:
@@ -27,11 +29,30 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 		return r.applyLootChoice(pending, option)
 	case model.PromptYesNo:
 		return r.applyYesNo(pending, option)
-	case model.PromptChooseDeck, model.PromptChooseMode:
-		// TODO(Phase 7B): 人类村落 / 永远亭的选择在动作参数里携带，不走 prompt。
+	case model.PromptChooseDeck:
+		// 人类村落的选择由动作参数（deck）携带，不走 prompt。
 		return fmt.Errorf("engine: prompt %q: %w", pending.Kind, ErrIllegalAction)
 	}
 	return fmt.Errorf("engine: unknown prompt %q: %w", pending.Kind, ErrIllegalAction)
+}
+
+// applyChooseOption 处理能力自己的选项询问（如笑夜的伤害 / 夺装备、鳺的伤害 / 回复）。
+//
+// 注意事项：把上下文里的目标一并回交 handler，避免「先选目标再选效果」时丢目标。
+func (r *runner) applyChooseOption(pending *model.Pending, option model.Option) error {
+	if option.Value.Str == "" || pending.Context.Ability == "" {
+		return fmt.Errorf("engine: choose_mode %q: %w", pending.ID, ErrInvalidOption)
+	}
+	params := map[string]string{"option": option.Value.Str}
+	if pending.Context.Player != "" {
+		params["target"] = pending.Context.Player
+	}
+	return r.execAbility(Action{
+		Type:    ActionAbility,
+		From:    pending.Player,
+		Ability: pending.Context.Ability,
+		Params:  params,
+	})
 }
 
 // applyChooseDice 处理「选骰子与点数」：把选择作为 params 交回能力（灵梦「夢想封印」）。

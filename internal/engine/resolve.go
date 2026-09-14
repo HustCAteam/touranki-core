@@ -765,6 +765,26 @@ func (r *runner) AskPlaceCard(owner, abilityID, text string, slots []int) error 
 	return nil
 }
 
+// AskOption 挂起「从给定选项里选一个」的询问；回应后以 params["option"] 再次调用 handler。
+//
+// 注意事项：target 非空时记入上下文，回应时与选项一起回交 handler——
+// 中间夹过一次「选目标」的能力（笑夜 / 鳺）需要它才不会丢掉目标。
+func (r *runner) AskOption(owner, abilityID, target, text string, choices []content.AbilityOption) error {
+	if r.game.Pending != nil {
+		return fmt.Errorf("engine: ask %q: pending exists: %w", abilityID, ErrIllegalAction)
+	}
+	if len(choices) == 0 {
+		return fmt.Errorf("engine: ask %q: no options: %w", abilityID, ErrIllegalAction)
+	}
+
+	options := make([]model.Option, 0, len(choices))
+	for _, choice := range choices {
+		options = append(options, strOption(choice.Value, choice.Label))
+	}
+	r.pushPrompt(model.PromptChooseMode, owner, text, options, model.PromptContext{Ability: abilityID, Player: target})
+	return nil
+}
+
 // AskDice 挂起「选骰子与点数」的询问；回应后以 params["die"]/["face"] 再次调用 handler。
 func (r *runner) AskDice(owner, abilityID string, d4, d6 int) error {
 	if r.game.Pending != nil {

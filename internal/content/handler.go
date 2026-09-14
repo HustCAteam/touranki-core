@@ -47,6 +47,8 @@ type Effects interface {
 	AskPlayer(owner, abilityID, text string, candidates []string) error
 	// AskPlaceCard 挂起「指定一张场所卡」的询问；回应后以 params["slot"] 再次调用 handler。
 	AskPlaceCard(owner, abilityID, text string, slots []int) error
+	// AskOption 挂起「从给定选项里选一个」的询问；回应后以 params["option"]（与之前选定的 target）再次调用 handler。
+	AskOption(owner, abilityID, target, text string, options []AbilityOption) error
 	// AskDice 挂起「选骰子与点数」的询问；回应后以 params["die"]/["face"] 再次调用 handler。
 	AskDice(owner, abilityID string, d4, d6 int) error
 	// ModifyAttackDice 改写当前攻击帧的一颗骰子并按新骰目重算伤害（灵梦「夢想封印」）。
@@ -65,6 +67,12 @@ type Effects interface {
 	Finish(reason string) error
 }
 
+// AbilityOption 是能力自己的选择项（值 + 显示文本），用于 AskOption。
+type AbilityOption struct {
+	Value string
+	Label string
+}
+
 // AbilityUsage 是能力的使用次数约束（规则 §四：标注「（1 次）」的只用一次，未标注的不限次数）。
 type AbilityUsage string
 
@@ -75,8 +83,7 @@ const (
 	UsageUnlimited AbilityUsage = "unlimited" // 不限次数
 )
 
-// AbilitySpec 是一条能力登记信息：次数约束、触发时机与处理函数。
-//
+// AbilitySpec 是一条能力登记信息：次数约束、触发时机与处理函数。//
 // 成员：
 //   - Usage：使用次数约束。
 //   - TurnStart：是否在自己回合开始时逐个询问（主动能力）。
