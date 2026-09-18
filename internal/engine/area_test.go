@@ -3,6 +3,7 @@ package engine_test
 import (
 	"errors"
 	"testing"
+	"touranki-core/internal/content"
 
 	"touranki-core/internal/engine"
 	"touranki-core/internal/model"
@@ -285,6 +286,12 @@ func TestArea_ShrineDrawsEquipment(t *testing.T) {
 	g := prepareTurn(t, e, 6, 3, model.PlaceMoriya, model.Ruleset{Mode: model.ModeNormal})
 
 	turn := g.Turn.Player
+	// 真实守矢卡组既有装备也有一次性卡；本用例只关心「抽到装备」的路径，因此把卡组钉成一张已知装备。
+	for i := range g.Decks {
+		if g.Decks[i].ID == model.DeckMoriya {
+			g.Decks[i].Cards = []string{"moriya_hisou_sword"}
+		}
+	}
 	events := doOK(t, e, g, engine.Action{
 		Type: engine.ActionArea, From: turn, Place: model.PlaceMoriya,
 	})
@@ -293,7 +300,7 @@ func TestArea_ShrineDrawsEquipment(t *testing.T) {
 		t.Fatalf("missing card_drawn in %v", eventTypes(events))
 	}
 	if _, ok := findEvent(events, model.EventEquipmentGained); !ok {
-		t.Fatalf("missing equipment_gained in %v (守矢卡都是装备)", eventTypes(events))
+		t.Fatalf("missing equipment_gained in %v（抽到装备）", eventTypes(events))
 	}
 	if got := len(playerByID(g, turn).Equipment); got != 1 {
 		t.Errorf("equipment count = %d, want 1", got)
@@ -310,6 +317,12 @@ func TestArea_ShrineDrawKaguyaFourth(t *testing.T) {
 	forceRole(g, turn, model.RoleKaguya)
 	playerByID(g, turn).Equipment = []string{
 		"moriya_reaper_scythe", "moriya_phoenix", "moriya_pocket_watch",
+	}
+	// 把守矢卡组钉成一张已知装备：真实卡组混有一次性卡，若不钉死则抽到哪张取决于洗牌结果。
+	for i := range g.Decks {
+		if g.Decks[i].ID == model.DeckMoriya {
+			g.Decks[i].Cards = []string{"moriya_hisou_sword"}
+		}
 	}
 
 	events := doOK(t, e, g, engine.Action{
@@ -342,8 +355,27 @@ func TestArea_HumanVillageDeckChoice(t *testing.T) {
 			Type: engine.ActionArea, From: turn,
 			Place: model.PlaceHumanVillage, Deck: model.DeckMoriya,
 		})
-		if _, ok := findEvent(events, model.EventEquipmentGained); !ok {
-			t.Fatalf("missing equipment_gained in %v", eventTypes(events))
+		// 注意事项：真实守矢卡组既有装备也有【使用后舍弃】卡（卡面数据），因此只断言
+		// 「抽到并结算」，并核对抽到的卡确实来自所选卡组。
+		drawn, ok := findEvent(events, model.EventCardDrawn)
+		if !ok {
+			t.Fatalf("missing card_drawn in %v", eventTypes(events))
+		}
+		if _, ok := findEvent(events, model.EventCardResolved); !ok {
+			t.Fatalf("missing card_resolved in %v", eventTypes(events))
+		}
+		if drawn.Data.Card == nil {
+			t.Fatal("card_drawn carries no card reference")
+		}
+		inDeck := false
+		for _, id := range content.DeckCards(content.Cards(), model.DeckMoriya) {
+			if id == drawn.Data.Card.ID {
+				inDeck = true
+				break
+			}
+		}
+		if !inDeck {
+			t.Errorf("drawn card %q is not in the moriya deck", drawn.Data.Card.ID)
 		}
 	})
 

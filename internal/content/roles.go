@@ -43,12 +43,14 @@ const (
 
 // 一次性卡牌与复杂装备的效果 handler id。
 const (
-	HandlerHakureiSake       = "hakurei_sake"        // 酒：指定一名玩家回复伤害（Q3）
-	HandlerHakureiEientei    = "hakurei_eientei"     // 永远亭：永琳「ライジングゲーム」对其免疫
-	HandlerHakureiServantFly = "hakurei_servant_fly" // サーヴァントフライ：对目标造成伤害，并使蕾米莉亚可以公开身份
-	HandlerMoriyaChainsaw    = "moriya_chainsaw"     // 电锯：TODO(OPEN-3) 卡面效果待补
-	HandlerMoriyaPocketWatch = "moriya_pocket_watch" // 怀表：移动时可自行决定是否发动（Q5）
-	HandlerKleinjiDamageOne  = "kleinji_damage_one"  // 命莲寺范例卡：判定一致时受到 1 点伤害
+	HandlerHakureiSake           = "hakurei_sake"             // 酒：回复 2 点伤害值
+	HandlerHakureiLastJudgement  = "hakurei_last_judgement"   // 审判：除自己以外的玩家受到 2 点伤害
+	HandlerHakureiPocketWatch    = "hakurei_pocket_watch"     // 咲夜的怀表：本回合结束后立即追加一个回合
+	HandlerHakureiShavedIce      = "hakurei_shaved_ice"       // 琪露诺的刨冰：公开身份并把伤害值置 0
+	HandlerHakureiSatoriEye      = "hakurei_satori_third_eye" // 觉的第三只眼睛：BOSS（封兽鵺除外）必须立即公开
+	HandlerMoriyaUndergroundRose = "moriya_underground_rose"  // 地底蔷薇：骰目对应场所的全体玩家受到 3 点伤害
+	HandlerMoriyaIncidentOccurs  = "moriya_incident_occurs"   // 异变发生：BOSS 公开身份并把伤害值置 0
+	HandlerKleinjiDamageOne      = "kleinji_damage_one"       // 迁移期夹具卡：命莲寺文本示例（Core README 5.4）
 )
 
 // Roles 返回 16 名角色的数据表，按规则 §四 逐项抄录。

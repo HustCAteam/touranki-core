@@ -28,10 +28,23 @@ type Card struct {
 	Deck    DeckID       `json:"deck"`              // 所属卡组
 	Kind    CardKind     `json:"kind"`              // 一次性 / 装备
 	Text    string       `json:"text"`              // 卡面文本；命莲寺卡只对当事人可见
+	Set     SetID        `json:"set"`               // 所属卡包（基础版 / DLC）
+	Copies  int          `json:"copies"`            // 该卡在卡组中的张数（卡面标注）
 	Handler string       `json:"handler,omitempty"` // 效果 handler id（一次性卡与复杂装备）
 	Equip   *EquipEffect `json:"equip,omitempty"`   // 装备卡的被动效果
 	Klein   *KleinEffect `json:"klein,omitempty"`   // 命莲寺卡的判定条件与指示效果
+	Pending string       `json:"pending,omitempty"` // 卡面效果尚未实现的原因；非空时该卡不参与发牌
+	Partial string       `json:"partial,omitempty"` // 部分实现：已实现的部分与仍缺失的部分（进发牌）
 }
+
+// SetID 是卡包（卡牌版本）标识；DLC 通过卡包选择加入对局，卡组张数不写死。
+type SetID string
+
+// 卡包取值。
+const (
+	SetBase SetID = "base" // 基础版三副卡组
+	SetDLC1 SetID = "dlc1" // 扩展包一（埴轮 / 红绿补牌）
+)
 
 // EquipEffect 描述装备卡的被动效果（规则 §二・装备、Q1、Q5）。
 //
@@ -89,3 +102,9 @@ const (
 	// 八坂神奈子的公开限制与胜利条件追加判定都要按 id 识别它（规则 §四・八坂神奈子）。
 	CardExpandedOnbashira = "expanded_onbashira"
 )
+
+// Dealable 报告该卡是否可以进入发牌与抽卡流程。
+//
+// 返回值：
+//   - bool：卡面效果已实现时为 true；仍标注 Pending 的卡不参与发牌，避免出现「抽到但无效果」。
+func (c Card) Dealable() bool { return c.Pending == "" }

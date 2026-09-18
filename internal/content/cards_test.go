@@ -1,228 +1,232 @@
 package content_test
 
 import (
+	"strings"
 	"testing"
 
 	"touranki-core/internal/content"
 	"touranki-core/internal/model"
 )
 
-func TestCards_KnownEntries(t *testing.T) {
-	cards := content.Cards()
+// 本文件验收实物卡面数据（资源卡/ 目录抽取）与发牌组合的契约。
 
-	tests := []struct {
-		id   string
-		deck model.DeckID
-		kind model.CardKind
-	}{
-		{id: "hakurei_sake", deck: model.DeckHakurei, kind: model.CardOnce},
-		{id: "hakurei_eientei", deck: model.DeckHakurei, kind: model.CardOnce},
-		{id: "hakurei_servant_fly", deck: model.DeckHakurei, kind: model.CardOnce},
-		{id: model.CardExpandedOnbashira, deck: model.DeckMoriya, kind: model.CardEquipment},
-		{id: "moriya_phoenix", deck: model.DeckMoriya, kind: model.CardEquipment},
-		{id: "moriya_reaper_scythe", deck: model.DeckMoriya, kind: model.CardEquipment},
-		{id: "moriya_poet_and_animal", deck: model.DeckMoriya, kind: model.CardEquipment},
-		{id: "moriya_chainsaw", deck: model.DeckMoriya, kind: model.CardEquipment},
-		{id: "moriya_pocket_watch", deck: model.DeckMoriya, kind: model.CardEquipment},
-		{id: "kleinji-07", deck: model.DeckKleinji, kind: model.CardOnce},
+// TestCards_AllEntriesWellFormed 校验卡表的字段完整性与「发牌即可用」不变式。
+func TestCards_AllEntriesWellFormed(t *testing.T) {
+	validDecks := map[model.DeckID]bool{
+		model.DeckHakurei: true, model.DeckMoriya: true, model.DeckKleinji: true,
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.id, func(t *testing.T) {
-			card, ok := cards[tt.id]
-			if !ok {
-				t.Fatalf("card %q missing", tt.id)
+	for id, card := range content.Cards() {
+		if card.ID != id {
+			t.Errorf("%s: ID = %q, want the map key", id, card.ID)
+		}
+		if card.Name == "" || card.Text == "" {
+			t.Errorf("%s: name/text must not be empty", id)
+		}
+		if !validDecks[card.Deck] {
+			t.Errorf("%s: deck = %q", id, card.Deck)
+		}
+		if card.Kind != model.CardOnce && card.Kind != model.CardEquipment {
+			t.Errorf("%s: kind = %q", id, card.Kind)
+		}
+		if card.Set == "" || card.Copies <= 0 {
+			t.Errorf("%s: set = %q copies = %d", id, card.Set, card.Copies)
+		}
+		if card.Dealable() {
+			// 可发牌的卡必须真的有效果可言，否则会出现「抽到但无效果」。
+			if card.Handler == "" && card.Equip == nil && card.Klein == nil && card.Partial == "" {
+				t.Errorf("%s: dealable but has no handler / equip / klein effect", id)
 			}
-			if card.ID != tt.id {
-				t.Errorf("card %q has ID %q", tt.id, card.ID)
-			}
-			if card.Deck != tt.deck {
-				t.Errorf("card %q deck = %q, want %q", tt.id, card.Deck, tt.deck)
-			}
-			if card.Kind != tt.kind {
-				t.Errorf("card %q kind = %q, want %q", tt.id, card.Kind, tt.kind)
-			}
-			if card.Name == "" || card.Text == "" {
-				t.Errorf("card %q must have name and text", tt.id)
-			}
-		})
-	}
-}
-
-func TestCards_KleinjiSampleMatchesProtocolExample(t *testing.T) {
-	card, ok := content.Cards()["kleinji-07"]
-	if !ok {
-		t.Fatal("kleinji-07 missing")
-	}
-	if card.Klein == nil {
-		t.Fatal("kleinji-07 has no klein effect")
-	}
-	if card.Klein.Camp != model.CampBoss {
-		t.Errorf("klein camp = %q, want %q", card.Klein.Camp, model.CampBoss)
-	}
-	if card.Klein.Damage != 1 {
-		t.Errorf("klein damage = %d, want 1", card.Klein.Damage)
-	}
-	if card.Text != "你其实是『ボス』吧。受到 1 点伤害。" {
-		t.Errorf("klein text = %q, want the Core README 5.4 example", card.Text)
-	}
-}
-
-func TestCards_EquipmentMetadata(t *testing.T) {
-	cards := content.Cards()
-
-	tests := []struct {
-		id    string
-		check func(*model.EquipEffect) bool
-		field string
-	}{
-		{id: "moriya_reaper_scythe", field: "damage_bonus", check: func(e *model.EquipEffect) bool { return e.DamageBonus == 1 }},
-		{id: "moriya_phoenix", field: "force_attack", check: func(e *model.EquipEffect) bool { return e.ForceAttack }},
-		{id: "moriya_poet_and_animal", field: "attack_all", check: func(e *model.EquipEffect) bool { return e.AttackAll }},
-		{id: "moriya_pocket_watch", field: "optional", check: func(e *model.EquipEffect) bool { return e.Optional }},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.id, func(t *testing.T) {
-			card := cards[tt.id]
-			if card.Equip == nil {
-				t.Fatalf("card %q has no equip effect", tt.id)
-			}
-			if !tt.check(card.Equip) {
-				t.Errorf("card %q equip.%s = false", tt.id, tt.field)
-			}
-		})
-	}
-}
-
-func TestDeckCards(t *testing.T) {
-	cards := content.Cards()
-
-	for _, deck := range []model.DeckID{model.DeckHakurei, model.DeckMoriya, model.DeckKleinji} {
-		t.Run(string(deck), func(t *testing.T) {
-			ids := content.DeckCards(cards, deck)
-			if len(ids) != 16 {
-				t.Fatalf("deck %q size = %d, want 16 (%v)", deck, len(ids), ids)
-			}
-			for _, id := range ids {
-				card, ok := cards[id]
-				if !ok {
-					t.Fatalf("deck %q references unknown card %q", deck, id)
-				}
-				if card.Deck != deck {
-					t.Errorf("deck %q references card %q of deck %q", deck, id, card.Deck)
-				}
-			}
-		})
-	}
-}
-
-func TestSet_Default(t *testing.T) {
-	set := content.Default()
-
-	if len(set.Roles) != 16 {
-		t.Errorf("Default().Roles size = %d, want 16", len(set.Roles))
-	}
-	if len(set.Cards) == 0 {
-		t.Error("Default().Cards is empty")
-	}
-	if _, ok := set.Role(model.RoleReimu); !ok {
-		t.Error("Default().Role(reimu) not found")
-	}
-	if _, ok := set.Role("unknown"); ok {
-		t.Error("Default().Role(unknown) found, want missing")
-	}
-	if _, ok := set.Card("kleinji-07"); !ok {
-		t.Error("Default().Card(kleinji-07) not found")
-	}
-	if _, ok := set.Card("unknown"); ok {
-		t.Error("Default().Card(unknown) found, want missing")
-	}
-
-	board := set.Board()
-	if len(board.Places) != 6 {
-		t.Fatalf("board has %d places, want 6", len(board.Places))
-	}
-	for sum := 2; sum <= 10; sum++ {
-		if sum == 7 {
-			if _, ok := board.DiceMap[sum]; ok {
-				t.Error("dice map must not contain the free-choice sum 7")
+			if card.Pending != "" {
+				t.Errorf("%s: dealable cards must not carry a pending reason", id)
 			}
 			continue
 		}
-		slot, ok := board.DiceMap[sum]
+		if card.Pending == "" && card.Partial == "" {
+			t.Errorf("%s: not dealable but no reason recorded", id)
+		}
+	}
+}
+
+// TestCards_MatchCardFaces 抽查若干张卡的卡面事实（卡名、种类、张数、关键文本）。
+func TestCards_MatchCardFaces(t *testing.T) {
+	cards := content.Cards()
+	cases := []struct {
+		id     string
+		name   string
+		kind   model.CardKind
+		copies int
+		text   string
+	}{
+		{id: "hakurei_sake", name: "酒", kind: model.CardOnce, copies: 2, text: "回复【2】点伤害值"},
+		{id: "hakurei_pocket_watch", name: "咲夜的怀表", kind: model.CardOnce, copies: 1, text: "额外的回合"},
+		{id: "hakurei_last_judgement", name: "审判「Last Judgement」", kind: model.CardOnce, copies: 1, text: "【2】点伤害"},
+		{id: "hakurei_sangetsu_hideout", name: "三月精的隐蔽处", kind: model.CardOnce, copies: 1, text: "不受攻击造成的伤害"},
+		{id: "expanded_onbashira", name: "扩展御柱", kind: model.CardEquipment, copies: 1, text: "【+1】"},
+		{id: "moriya_hisou_sword", name: "绯想之剑", kind: model.CardEquipment, copies: 1, text: "【+1】"},
+		{id: "moriya_servant_flier", name: "Servant flier", kind: model.CardOnce, copies: 3, text: "2点伤害"},
+		{id: "moriya_kaguya_treasure", name: "辉夜的宝物收集", kind: model.CardOnce, copies: 2, text: "获得场上的一件装备"},
+		{id: "moriya_underground_rose", name: "地底蔷薇", kind: model.CardOnce, copies: 1, text: "【3】点伤害"},
+	}
+	for _, testCase := range cases {
+		card, ok := cards[testCase.id]
 		if !ok {
-			t.Errorf("dice map missing sum %d", sum)
+			t.Errorf("%s: missing from the card table", testCase.id)
 			continue
 		}
-		if slot < 0 || slot > 5 {
-			t.Errorf("dice map sum %d → slot %d out of range", sum, slot)
+		if card.Name != testCase.name {
+			t.Errorf("%s: name = %q, want %q", testCase.id, card.Name, testCase.name)
 		}
-		if !placeHasNumber(board.Places[slot], sum) {
-			t.Errorf("dice map sum %d → slot %d, but that card does not print %d", sum, slot, sum)
+		if card.Kind != testCase.kind {
+			t.Errorf("%s: kind = %q, want %q", testCase.id, card.Kind, testCase.kind)
+		}
+		if card.Copies != testCase.copies {
+			t.Errorf("%s: copies = %d, want %d（卡面张数标注）", testCase.id, card.Copies, testCase.copies)
+		}
+		if !strings.Contains(card.Text, testCase.text) {
+			t.Errorf("%s: text %q does not contain %q", testCase.id, card.Text, testCase.text)
 		}
 	}
 }
 
-// placeHasNumber 报告场所卡上是否印有某个骰目号码。
-func placeHasNumber(card model.Place, number int) bool {
-	for _, n := range card.Numbers {
-		if n == number {
-			return true
+// TestCards_DeckAssignmentMatchesCardHeader 校验卡组归属来自卡面页眉（博丽神社 / 守矢神社 / 命莲寺）。
+func TestCards_DeckAssignmentMatchesCardHeader(t *testing.T) {
+	cards := content.Cards()
+	// 抽掉电锯（占位期虚构的卡，卡面中不存在），并把怀表归回博丽（卡面为红卡）。
+	if _, ok := cards["moriya_chainsaw"]; ok {
+		t.Error("moriya_chainsaw must not exist: no such card face in 资源卡/")
+	}
+	for _, id := range []string{"hakurei_pocket_watch", "moriya_servant_flier"} {
+		card, ok := cards[id]
+		if !ok {
+			t.Fatalf("%s missing", id)
+		}
+		want := model.DeckHakurei
+		if id == "moriya_servant_flier" {
+			want = model.DeckMoriya
+		}
+		if card.Deck != want {
+			t.Errorf("%s: deck = %q, want %q（卡面页眉）", id, card.Deck, want)
 		}
 	}
-	return false
 }
 
-func TestSet_EquipmentAccessors(t *testing.T) {
+// TestDeckCards_ComposeFromCardData 校验发牌组合：张数来自 Copies、顺序确定、只有可发牌的卡。
+func TestDeckCards_ComposeFromCardData(t *testing.T) {
+	cards := content.Cards()
+	for _, deck := range []model.DeckID{model.DeckHakurei, model.DeckMoriya, model.DeckKleinji} {
+		first := content.DeckCards(cards, deck)
+		second := content.DeckCards(cards, deck)
+		if len(first) == 0 {
+			t.Fatalf("%s: empty deck", deck)
+		}
+		if strings.Join(first, ",") != strings.Join(second, ",") {
+			t.Errorf("%s: deck order is not deterministic（R-5）", deck)
+		}
+		for _, id := range first {
+			card, ok := cards[id]
+			if !ok {
+				t.Fatalf("%s: unknown card %q in deck", deck, id)
+			}
+			if card.Deck != deck {
+				t.Errorf("%s: card %q belongs to %q", deck, id, card.Deck)
+			}
+			// 占位卡是迁移期的兜底（该卡组还没有已实现的真实卡），单独放行。
+			if strings.HasPrefix(id, "placeholder_") {
+				continue
+			}
+			if card.Pending != "" && card.Partial == "" && card.Handler == "" && card.Equip == nil && card.Klein == nil {
+				t.Errorf("%s: card %q is pending and has no implemented part", deck, id)
+			}
+		}
+	}
+
+	// Copies 生效：酒在博丽卡组里出现 2 次。
+	count := 0
+	for _, id := range content.DeckCards(cards, model.DeckHakurei) {
+		if id == "hakurei_sake" {
+			count++
+		}
+	}
+	if count != 2 {
+		t.Errorf("酒 appears %d times, want 2（卡面标注 ×2）", count)
+	}
+
+	// 待实现的卡不得进入发牌。
+	inDeck := map[string]bool{}
+	for _, id := range content.DeckCards(cards, model.DeckMoriya) {
+		inDeck[id] = true
+	}
+	for _, pending := range []string{"moriya_servant_flier", "moriya_pocket_watch", "moriya_master_spark"} {
+		if inDeck[pending] {
+			t.Errorf("pending card %q must not be dealt", pending)
+		}
+	}
+}
+
+// TestSet_Accessors 校验内容集合的查询入口。
+func TestSet_Accessors(t *testing.T) {
 	set := content.Default()
+	if _, ok := set.Card("hakurei_sake"); !ok {
+		t.Error("Default().Card(hakurei_sake) not found")
+	}
+	if _, ok := set.CardHandler(content.HandlerHakureiSake); !ok {
+		t.Error("Default().CardHandler(酒) not found")
+	}
+	if _, ok := set.CardHandler(content.HandlerMoriyaUndergroundRose); !ok {
+		t.Error("Default().CardHandler(地底蔷薇) not found")
+	}
+}
 
-	t.Run("bonus_stacks", func(t *testing.T) {
-		player := &model.Player{Equipment: []string{"moriya_reaper_scythe", "moriya_reaper_scythe"}}
-		if got := set.EquipmentBonus(player); got != 2 {
-			t.Errorf("EquipmentBonus = %d, want 2 (Q1: 可叠加)", got)
-		}
-		player.Equipment = append(player.Equipment, "moriya_phoenix")
-		if got := set.EquipmentBonus(player); got != 2 {
-			t.Errorf("EquipmentBonus = %d, want 2 (火鸟不加算)", got)
-		}
-		if got := set.EquipmentBonus(&model.Player{}); got != 0 {
-			t.Errorf("EquipmentBonus(no equipment) = %d, want 0", got)
-		}
-		if got := set.EquipmentBonus(nil); got != 0 {
-			t.Errorf("EquipmentBonus(nil) = %d, want 0", got)
-		}
-	})
+// TestSet_EquipmentEffects 校验装备的被动效果（卡面数值）。
+func TestSet_EquipmentEffects(t *testing.T) {
+	set := content.Default()
+	stacked := &model.Player{Equipment: []string{"moriya_reaper_scythe", "moriya_hisou_sword", model.CardExpandedOnbashira}}
+	if bonus := set.EquipmentBonus(stacked); bonus != 3 {
+		t.Errorf("equipment bonus = %d, want 3（三张 +1 装备叠加）", bonus)
+	}
+	if !set.EquipmentForcesAttack(&model.Player{Equipment: []string{"moriya_phoenix"}}) {
+		t.Error("凤翼天翔 must force attacks")
+	}
+	if !set.EquipmentAttacksAllInRange(&model.Player{Equipment: []string{"moriya_poet_and_animal"}}) {
+		t.Error("歌仙与动物 currently approximates 攻击射程内全体")
+	}
+	if bonus := set.EquipmentBonus(&model.Player{Equipment: []string{"unknown_card"}}); bonus != 0 {
+		t.Errorf("unknown equipment must contribute 0, got %d", bonus)
+	}
+}
 
-	t.Run("forced_attack", func(t *testing.T) {
-		if !set.EquipmentForcesAttack(&model.Player{Equipment: []string{"moriya_phoenix"}}) {
-			t.Error("phoenix must force an attack")
+// TestSet_DeckContainsOnlyKnownCards 校验默认内容集合的三副卡组都能组成。
+func TestSet_DeckContainsOnlyKnownCards(t *testing.T) {
+	set := content.Default()
+	for _, deck := range []model.DeckID{model.DeckHakurei, model.DeckMoriya, model.DeckKleinji} {
+		ids := set.DeckCards(deck)
+		if len(ids) == 0 {
+			t.Errorf("%s: empty deck", deck)
 		}
-		if set.EquipmentForcesAttack(&model.Player{Equipment: []string{"moriya_reaper_scythe"}}) {
-			t.Error("reaper scythe must not force an attack")
+		for _, id := range ids {
+			if _, ok := set.Card(id); !ok {
+				t.Errorf("%s: unknown card %q", deck, id)
+			}
 		}
-	})
+	}
+}
 
-	t.Run("attacks_all_in_range", func(t *testing.T) {
-		if !set.EquipmentAttacksAllInRange(&model.Player{Equipment: []string{"moriya_poet_and_animal"}}) {
-			t.Error("poet and animal must hit everyone in range")
+// TestPlaces_BoardNumbers 校验场所卡的骰目号码与射程配对（OPEN-2：卡面未到位，仍是占位默认值）。
+func TestPlaces_BoardNumbers(t *testing.T) {
+	places := content.Places()
+	if len(places) != 6 {
+		t.Fatalf("places = %d, want 6", len(places))
+	}
+	seen := map[int]bool{}
+	for _, place := range places {
+		for _, number := range place.Numbers {
+			if number == 7 {
+				t.Errorf("place %s prints 7, but 7 is the free-choice total", place.ID)
+			}
+			seen[number] = true
 		}
-		if set.EquipmentAttacksAllInRange(&model.Player{Equipment: []string{"moriya_phoenix"}}) {
-			t.Error("phoenix must not hit everyone")
-		}
-	})
-
-	t.Run("optional_equipment", func(t *testing.T) {
-		player := &model.Player{Equipment: []string{"moriya_phoenix", "moriya_pocket_watch"}}
-		optional := set.OptionalEquipment(player)
-		if len(optional) != 1 || optional[0] != "moriya_pocket_watch" {
-			t.Errorf("OptionalEquipment = %v, want [moriya_pocket_watch]", optional)
-		}
-	})
-
-	t.Run("handler_lookup", func(t *testing.T) {
-		if _, ok := set.CardHandler(content.HandlerHakureiSake); !ok {
-			t.Error("酒的效果应当已登记（Phase 7）")
-		}
-	})
+	}
+	if len(seen) != 8 {
+		t.Errorf("numbers = %v, want 8 distinct totals", seen)
+	}
 }
