@@ -1,0 +1,161 @@
+# 进度与交接（touranki-core @ go_dev_core）
+
+> 最后更新：2026-09-19 · 对应提交 `da86401`（本地提交，未推送）
+> 用途：记录当前进度、本轮交付、未完成清单与验证方式；也作为交给其他开发者 review 的入口。
+
+---
+
+## 1. 这个仓库是什么
+
+**游戏逻辑核心**：规则、状态与内容数据。对外是 **JSON 进、JSON 出** 的 Go 库（`core.go` 的 `New` / `Handle`），也可以直接用 CLI 单独调试。
+
+**不做**：网络与连接、房间/鉴权、UI 渲染、数据库选型 —— 那些属于 `touranki-server` 与 `touranki-web`。
+
+原始约束（引自本仓库最初的注释）：Core 只与 Server 交互；输入是「某玩家做了某操作」，输出是「当前对局状态」；Core 自己持有对局状态（默认内存，可替换）。
+
+---
+
+## 2. 代码结构（分层与依赖方向）
+
+| 包 | 职责 | 允许依赖 |
+| :--- | :--- | :--- |
+| `internal/model` | 纯数据结构：`Game` / `Player` / `Board` / `Card` / `Role` / `Ruleset` / `Pending` / `Event` / `Deck` | 无（最底层） |
+| `internal/rng` | 可序列化随机流 `mulberry32-v1`（splitmix64 播种） | 无 |
+| `internal/rules` | 规则求值：伤害、射程、胜利条件、公开限制 | `model` |
+| `internal/content` | 内容数据与效果注册：`roles` / `cards` / `places` / `abilities*` / `cardhandlers` / `deal` / `deck` / `Set` | `model`（**不 import engine**） |
+| `internal/engine` | 结算：回合步骤机、移动/场所/攻击/死亡/胜负、分辨率、prompt、能力与命莲寺流程、准备 | `content` `model` `rng` `rules` `log` |
+| `internal/proto` | 协议 DTO 与编解码：请求、响应、state、views、pending、events、错误码 | `content` `model`（**不 import engine**） |
+| `internal/store` | 对局存储接口、内存实现、深拷贝 | `model` |
+| `internal/log`（+`logtest`） | zap 封装与测试用日志器 | — |
+| `cmd/touranki-core` | JSONL CLI：stdin 一行请求 → stdout 一行响应 | 根包 |
+| 根目录 `core.go` | **唯一对外门面**：`New` / `Handle`、每局锁、创建与分发、错误码映射 | 全部 internal |
+
+**根目录的测试**：`core_test.go`（协议级行为）、`core_e2e_test.go`（14 组黄金剧本回放）、`readme_example_test.go`（README 示例逐行复现）；剧本数据在 `test/scenarios/*.in.jsonl` / `*.out.jsonl`（`test/README.md` 说明运行与固化流程）。
+
+### 必须守住的约束（代码注释里以编号引用）
+
+- **D-2 / D-3**：`content` 不得 import `engine`；对外只暴露根包，实现细节留在 `internal/`。
+- **G-2 / G-3 / D-5**：能力与卡牌 handler **只能**通过 `content.Effects` 接口改世界（端口声明在 `content` 侧、引擎实现它）；不得直接读写 `*model.Game`，不得自行掷骰。
+- **J-2**：协议 DTO 与内部模型各自演进，不共享结构体。
+- **S-2**：同一 `game_id` 串行（每局一把锁），不同对局并行。
+- **E-6**：请求失败不改变任何状态（引擎在副本上工作，成功才写回）。
+- **R-5**：遍历顺序必须确定 —— 发牌、事件顺序都不得依赖 map 迭代顺序。
+
+---
+
+## 3. 数据流
+
+```
+JSON 请求
+  → proto 解码（信封 + action 校验）
+  → core.go 取该 game_id 的锁（S-2）
+  → engine.Do：校验 → seq++ → 执行 → run() 帧栈结算 → RNG 状态回写
+  → proto.Response：state（公开）+ views[player]（自包含视图）+ pending + events
+  → JSON 响应
+```
+
+**视角语义**：`viewer` 为空是广播模式（含全部玩家的私有视图，由 Server 按收件人切分）；`viewer` 指定时只含该玩家视角（观战查询则只含公开信息）。私有信息一律不进公开 `state`。
+
+---
+
+## 4. 本轮交付（2026-09-19，`da86401`）：实物卡面数据入库
+
+### 4.1 数据来源与抽取
+
+素材在仓库外（`../资源卡/`、`../卡面和卡背/`）：
+
+| 素材 | 数量 | 抽取方式 | 结果 |
+| :--- | :--- | :--- | :--- |
+| 角色卡（卡背黑色，40 张） | 40 | 逐张 OCR；HP 用「HP 标签框定位 + 局部裁剪」单独提取 | HP / 胜利条件 / 通常能力 / 特殊能力全部拿到 |
+| 博丽神社卡（红卡） | 15 种 → **16 张** | PSD **文字图层**（逐字精确） | 与规则「各 16 张」吻合 |
+| 守矢神社卡（绿卡） | 13 种 → **16 张** | 同上 | 吻合 |
+| 命莲寺卡（白卡） | 17 种 → 20 张 | RapidOCR(3×) + tesseract(5×) 双引擎互校 | 张数不设限（按卡面标注，含 DLC） |
+| DLC 卡（橙/红/绿各 8） | 24 | 同上 | 已抽取，待随卡包机制接入 |
+
+- 卡组归属由**卡面页眉** OCR 确认：红卡 = 博丽神社、绿卡 = 守矢神社、白卡 = 命莲寺。
+- 抽取产物（机器可读 + 人工核对清单 + 可复跑脚本）在 `../资源卡/_extracted/`：`cards.json`、`roles.json`、`dlc_cards.json`、`REVIEW.md`、`tools/`。
+- **交叉验证**：仓库里按规则书录入的 16 个角色 HP 与卡面**逐个一致（16/16）** —— 角色数值本身不是占位，缺的是名单（见 §6）。
+
+### 4.2 代码改动
+
+| 文件 | 改动 |
+| :--- | :--- |
+| `internal/content/cards.go` | 45 张基础卡的真实数据：卡名、卡面文本、种类（`once` / `equipment`）、张数；效果未实现的卡用 `Pending` 标出 |
+| `internal/content/deck.go`（新） | 发牌组合：按 `Copies` 展开、只收录 `Dealable()` 的卡、顺序确定；迁移期用占位卡补足 16 张（见 4.4） |
+| `internal/content/cardhandlers.go` | 实现 7 张卡面效果 + 三张 `+1` 装备的被动 |
+| `internal/model/card.go` | `Card` 新增 `Set`（卡包）、`Copies`（张数）、`Pending`（不可发牌的原因）、`Partial`（部分实现说明）+ `Dealable()` |
+| `internal/content/roles.go` | handler id 常量表换成真实卡对应的 7 个 |
+| `internal/content/cards_test.go` | 重写：字段完整性、卡面事实抽查、卡组归属、发牌组合、装备被动、场所号码 |
+| `internal/engine/area_test.go` | 按真实卡组修正两处「占位期假设」（守矢卡不全是装备 → 用例改为钉死卡组） |
+| `test/scenarios/s06_human_village.out.jsonl` | 随抽牌结果更新（24 处改动已逐路径核对，全部是「抽到的卡变了」的连锁） |
+
+已实现的卡面效果（`cardhandlers.go`）：酒（回复 2）、审判（其他玩家各受 2）、咲夜的怀表（追加一个回合）、琪露诺的刨冰（公开身份并把伤害值置 0）、觉的第三只眼睛（BOSS 除封兽鵺外必须公开）、地底蔷薇（骰目对应场所全体受 3）、异变发生（BOSS 公开并归零）；装备被动：扩展御柱 / 死神镰刀 / 绯想之剑 `+1`。
+
+### 4.3 修正了与卡面冲突的旧数据
+
+- 删除「电锯」：卡面里不存在这张卡（占位期虚构）。
+- 「咲夜的怀表」归回**博丽**（卡面为红卡），且卡面是【使用后舍弃】而不是装备。
+- 「Servant flier」归回**守矢**（卡面为绿卡）。
+- 「歌仙和动物」：卡面是**范围反转**（可打领域外、不能打领域内），当前近似为「攻击射程内全体」，已用 `Partial` 标注，待新射程规则实现后替换。
+
+### 4.4 迁移期的两个临时设计（有 TODO 标注，收尾时删除）
+
+1. **占位卡补足 16 张**：卡面效果尚未全部落地时，卡组用占位卡补足到 16 张 —— 目的是**保持洗牌消耗的随机数不变**，使既有 14 组剧本与一批种子测试在数据迁移期间继续有效。全部落地后删除 `migrationDeckSize` 与占位兜底，改用卡面张数。
+2. **夹具卡**：`moriya_pocket_watch`（规则书 Q5 的「可选装备」形态）与 `kleinji-07`（Core README 5.4 的协议示例卡）保留给既有测试与文档示例使用，**不参与发牌**，各自带 `Pending` 原因。命莲寺卡组当前用 `kleinji-07` 兜底，保证命莲寺流程与相关剧本可用。
+
+---
+
+## 5. 验证方式
+
+```bash
+# 静态检查
+gofmt -l .                      # 应无输出
+go vet ./...
+
+# 全量测试（含 14 组黄金剧本、README 示例回放）
+go test -race ./...
+
+# 单个剧本
+go test -run "TestScenarios/s06_area_human_village" -count=1 .
+
+# 手工回放（与 .out.jsonl 逐行对照）
+go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl
+```
+
+---
+
+## 6. 未完成清单（按依赖顺序）
+
+| # | 事项 | 说明 |
+| :--- | :--- | :--- |
+| 1 | **卡牌目标询问** | 7 张卡需要「指定玩家 / 选择装备」：永远亭的治疗、永远亭的医疗事故、Servant flier、出现失误的小恶魔、帕秋莉的大魔法、诅咒的毒人偶、辉夜的宝物收集。引擎侧需要卡牌级 prompt 的恢复路径 |
+| 2 | **命莲寺判定模型扩展** | 现有 `KleinEffect` 只支持「单阵营 + HP 区间 + 固定伤害/回复」；真实卡面有**多阵营**（「自机或BOSS」）、**按 HP 分段给不同回复值**（【2】/【1】）、「伤害为 0 则改为受 1 点」、**装备转移**（E1–E3）、**强制公开**（南无三）、**装备型命莲寺卡**（法力经典） |
+| 3 | **新机制** | 免伤（三月精 / 异变解决 / 蛙与蛇的发饰 / 博丽神社的赛钱箱，含按卡组或按卡名免疫）、范围反转（歌仙和动物）、攻击射程内全体且自身受伤（魔炮）、攻击伤害改为 1d4（凤翼天翔）、移动重掷（灵摆）、击杀掠夺装备（白楼剑）、公开限制豁免与条件加成（神枪）、受到攻击伤害 −1（外界の****） |
+| 4 | **DLC 卡包** | `Card.Set` 已就位；24 张 DLC 卡入库 + 规则集里选择启用哪些卡包 |
+| 5 | **角色名单补全** | 仓库现有 16 个角色，真实为 **40 个**（BOSS 14 / 自机 14 / 野次马 12），缺 24 个；HP、胜利条件与能力文本已从卡面抽出，待录入并实现能力 |
+| 6 | **场所卡（OPEN-2）** | 6 张场所卡的骰目号码与相邻/射程配对仍是占位默认值；目前没有场所卡实物图片 |
+| 7 | **迁移期收尾** | 删除占位补足与夹具卡（见 4.4） |
+
+---
+
+## 7. 已知问题（review 时请重点看）
+
+1. **`create` 缺少 `ruleset` 会 panic**（空指针解引用，`core.go:143`）。
+   复现：`echo '{"protocol":1,"request_id":"r","game_id":"g","action":{"type":"create","players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}]}}' | go run ./cmd/touranki-core`
+   Server 侧已用 `recover` 兜住（见 `touranki-server/internal/room`），但根因在 Core。
+2. **Lunatic 模式发牌不确定**：同样输入连跑 8 次出现 2 种结果（`normal` 模式稳定）。
+   定位：`internal/engine/setup.go` 在共享 RNG 下遍历 `content.RolesByCamp` 的 map。
+   影响：`seed` 的「同种子可复现」承诺在 Lunatic 下失效。
+3. 迁移期状态（占位补足、夹具卡）是**临时**的，收尾前不要把卡组组成当作最终值。
+4. 角色名单只录了 16/40（见 §6 第 5 条）。
+
+---
+
+## 8. 评审要点（给接手的人）
+
+- **依赖方向**：`content` 是否仍然不 import `engine`？handler 是否只通过 `Effects` 改世界？
+- **数据出处**：每张卡的 `Text` 应能在卡面上逐字找到；`Copies` 应与卡面张数标注一致；`Deck` 应与卡面页眉一致。
+- **`Pending` / `Partial` 的语义**：`Pending` 非空的卡绝不进入发牌（避免「抽到但无效果」）；`Partial` 表示「已实现的部分可用，仍缺的部分写在注释里」。
+- **确定性**：新增的遍历是否都排序？新增的随机消费是否只在 RNG 流上（不得用 `map` 迭代顺序、时间或全局状态）。
+- **私有信息**：新增的 prompt / 事件是否只在应当看到的人视角里出现（`views[player].private`、`events[].to`）。
+- **测试**：改动数据后，受影响的剧本 golden 必须**逐路径核对**后再固化（`test/README.md` 的固化流程）。
