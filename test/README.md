@@ -54,6 +54,11 @@ Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touran
 > s03=12、s04=33、s05=5、s06=5、s07=246、s08=1、s09=257、s10=114、s20=1、s22=1、s25=1、s27=1。
 6. **回归**：`go test ./...` 全绿后提交（`test: add scenario sXX ...`）。
 
+> **剧本意图由测试兜住**：`scenario_intents_test.go` 按剧本名逐条断言「这个剧本还在演它名字
+> 说的那件事」（例如 s04 必须出现 `stay`、s08 必须越界被拒且状态不变、s20 必须结算 6 张
+> 命莲寺卡）。golden 只能证明输出与固化时一致，证明不了行为还在；重新选种子（数据变化、
+> 卡组张数调整）之后必须跑这个测试。
+
 ## 场景清单
 
 状态：✅ 已固化并对照通过；☐ 待补。
