@@ -330,7 +330,7 @@ Server 只做三件事：
       "win_condition": "活到游戏结束", "revealed": false
     },
     "klein_memory": [
-      { "seq": 40, "direction": "received", "card_id": "kleinji_a2", "text": "……" }
+      { "seq": 40, "direction": "received", "card_id": "kleinji_c3", "text": "……" }
     ],
     "abilities": [
       { "id": "cirno_freeze_atmosphere", "usable": true, "used": false }
@@ -356,7 +356,7 @@ Server 只做三件事：
   ],
   "allow_pass": false,
   "private_info": {
-    "card": { "id": "kleinji_a2", "text": "若是的话，受到【1】点伤害哦" }
+    "card": { "id": "kleinji_c3", "text": "若是的话，受到【1】点伤害！ HP 在 12 以上时改为受到【2】点伤害。" }
   }
 }
 ```
@@ -390,7 +390,7 @@ Prompt 种类（初版，可扩展；前端按 `kind` 渲染即可）：
   { "seq": 13, "type": "damage", "visibility": "public",
     "data": { "player": "p-3", "amount": 2, "cause": "attack", "by": "p-1", "after": 5 } },
   { "seq": 14, "type": "klein_drawn", "visibility": "private", "to": ["p-1"],
-    "data": { "card": { "id": "kleinji_a2", "text": "……" } } }
+    "data": { "card": { "id": "kleinji_c3", "text": "……" } } }
 ]
 ```
 
@@ -430,7 +430,7 @@ go run ./cmd/touranki-core < session.jsonl
 
 读这段示例前需要知道四件事：
 
-- **先手由 rng 决定**（规则书：用适当的方法决定最初行动的玩家）：`seed:9` 时先手是 `p-2`，换个种子就可能换人，**不要假定 `p-1` 先手**。
+- **先手由 rng 决定**（规则书：用适当的方法决定最初行动的玩家）：`seed:1` 时先手是 `p-3`，换个种子就可能换人，**不要假定 `p-1` 先手**。
 - `create` 的 `players[]` 可以省略 `seat`，此时按数组顺序分配 `0..n-1`。
 - `from` 只在变更类 action 上必填：`create` / `start` / `state` 都不带。
 - `seq` 是状态版本号：只在状态实际变化时 +1，`state` 查询不改变它。
@@ -438,12 +438,12 @@ go run ./cmd/touranki-core < session.jsonl
 ### 6.1 请求（JSONL，每条请求一行）
 
 ```jsonl
-{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create","players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],"ruleset":{"mode":"normal","abilities":true},"seed":9}}
+{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create","players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],"ruleset":{"mode":"normal","abilities":true},"seed":1}}
 {"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}
 {"protocol":1,"request_id":"r-3","game_id":"g-1","action":{"type":"state","viewer":"p-2"}}
-{"protocol":1,"request_id":"r-4","game_id":"g-1","from":"p-2","action":{"type":"move","mode":"dice"}}
-{"protocol":1,"request_id":"r-5","game_id":"g-1","from":"p-2","action":{"type":"respond","prompt_id":"pr-1","value":3}}
-{"protocol":1,"request_id":"r-6","game_id":"g-1","from":"p-2","action":{"type":"area","place":"kleinji","target":"p-1"}}
+{"protocol":1,"request_id":"r-4","game_id":"g-1","from":"p-3","action":{"type":"move","mode":"dice"}}
+{"protocol":1,"request_id":"r-5","game_id":"g-1","from":"p-3","action":{"type":"respond","prompt_id":"pr-1","value":3}}
+{"protocol":1,"request_id":"r-6","game_id":"g-1","from":"p-3","action":{"type":"area","place":"kleinji","target":"p-1"}}
 {"protocol":1,"request_id":"r-7","game_id":"g-1","from":"p-1","action":{"type":"respond","prompt_id":"pr-2","value":"obey"}}
 {"protocol":1,"request_id":"r-8","game_id":"g-1","action":{"type":"state","since_seq":3}}
 ```
@@ -455,61 +455,61 @@ go run ./cmd/touranki-core < session.jsonl
 { "protocol":1,"request_id":"r-1","game_id":"g-1","seq":0,"ok":true,
   "state":{"phase":"waiting"},"pending":null,"events":[] }
 
-// ← r-2 开始：seq=1（一次状态变化，两个事件共享该版本号），先手 p-2、直接进入移动步骤；
-//    每位玩家在 views[p].private.role_card 里收到自己的角色卡；博丽/守矢各剩 16 张、命莲寺剩 20 张
+// ← r-2 开始：seq=1（一次状态变化，两个事件共享该版本号），先手 p-3、直接进入移动步骤；
+//    每位玩家在 views[p].private.role_card 里收到自己的角色卡；卡组张数按卡面的 Copies 展开
 { "protocol":1,"request_id":"r-2","game_id":"g-1","seq":1,"ok":true,
-  "state":{"phase":"running","turn":{"player":"p-2","step":"move"},
-           "decks":{"hakurei":{"remaining":16,"discard":0,"discard_visible":true},
-                    "moriya":{"remaining":16,"discard":0,"discard_visible":true},
+  "state":{"phase":"running","turn":{"player":"p-3","step":"move"},
+           "decks":{"hakurei":{"remaining":8,"discard":0,"discard_visible":true},
+                    "moriya":{"remaining":15,"discard":0,"discard_visible":true},
                     "kleinji":{"remaining":20,"discard":0,"discard_visible":false}}},
   "pending":null,
   "events":[{"seq":1,"type":"game_started","visibility":"public","data":{}},
-            {"seq":1,"type":"turn_started","visibility":"public","data":{"player":"p-2","round":1}}] }
+            {"seq":1,"type":"turn_started","visibility":"public","data":{"player":"p-3","round":1}}] }
 
 // ← r-3 查询状态（viewer=p-2）：seq 不变，views 只含 p-2
 { "protocol":1,"request_id":"r-3","game_id":"g-1","seq":1,"ok":true,
-  "views":{"p-2":{"public":{},"private":{"role_card":{"id":"cirno","name":"琪露诺","camp":"yajiuma","hp":9,
-            "win_condition":"活到游戏结束","revealed":false},
-            "abilities":[{"id":"cirno_diamond_blizzard","usable":false,"used":false},
-                         {"id":"cirno_freeze_atmosphere","usable":false,"used":false}]}}} }
+  "views":{"p-2":{"public":{},"private":{"role_card":{"id":"nue","name":"封兽鵺","camp":"boss","hp":11,
+            "win_condition":"消灭自机阵营的全部成员，或使野次马阵营死亡 3 人以上","revealed":false},
+            "abilities":[{"id":"nue_unknown_seed","usable":false,"used":false},
+                         {"id":"nue_ryuuji_bow","usable":false,"used":false}]}}} }
 
-// ← r-4 p-2 移动：掷出 4 面骰 1、6 面骰 6，合计 7 → 需要自由选择目的地；
+// ← r-4 p-3 移动：掷出 4 面骰 4、6 面骰 3，合计 7 → 需要自由选择目的地；
 //    此时棋子尚未落位（slot=-1），所以 6 个场所都可选
 { "protocol":1,"request_id":"r-4","game_id":"g-1","seq":2,"ok":true,
-  "pending":{"prompt_id":"pr-1","player":"p-2","kind":"choose_place",
-             "options":[{"value":0,"label":"守矢神社"},{"value":1,"label":"魔法之森"},
-                        {"value":2,"label":"人类村落"},{"value":3,"label":"命莲寺"},
-                        {"value":4,"label":"博丽神社"},{"value":5,"label":"永远亭"}]} }
+  "pending":{"prompt_id":"pr-1","player":"p-3","kind":"choose_place",
+             "options":[{"value":0,"label":"人类村落"},{"value":1,"label":"博丽神社"},
+                        {"value":2,"label":"守矢神社"},{"value":3,"label":"命莲寺"},
+                        {"value":4,"label":"永远亭"},{"value":5,"label":"魔法之森"}]} }
 
 // ← r-5 选择命莲寺（slot 3）：移动落地并记录骰目（R-3），步骤推进到 area
 { "protocol":1,"request_id":"r-5","game_id":"g-1","seq":3,"ok":true,
-  "state":{"turn":{"player":"p-2","step":"area"}},"pending":null,
+  "state":{"turn":{"player":"p-3","step":"area"}},"pending":null,
   "events":[{"seq":3,"type":"move","visibility":"public",
-             "data":{"player":"p-2","d4":1,"d6":6,"sum":7,"to_slot":3}}] }
+             "data":{"player":"p-3","d4":4,"d6":3,"sum":7,"to_slot":3}}] }
 
 // ← r-6 在命莲寺抽卡交给 p-1：卡面只对当事人可见（私有事件 + pending.private_info）
 { "protocol":1,"request_id":"r-6","game_id":"g-1","seq":4,"ok":true,
   "pending":{"prompt_id":"pr-2","player":"p-1","kind":"klein_resolve",
              "options":[{"value":"obey","label":"遵从指示"},
                         {"value":"nothing","label":"宣言「什么都不会发生」"}],
-             "private_info":{"card":{"id":"kleinji_a2","text":"若是的话，受到【1】点伤害哦"}}},
-  "events":[{"seq":4,"type":"klein_drawn","visibility":"private","to":["p-2"],
-             "data":{"card":{"id":"kleinji_a2","text":"若是的话，受到【1】点伤害哦"}}},
-            {"seq":4,"type":"klein_given","visibility":"private","to":["p-2","p-1"],
-             "data":{"target":"p-1","card":{"id":"kleinji_a2","text":"若是的话，受到【1】点伤害哦"}}}] }
+             "private_info":{"card":{"id":"kleinji_c3","text":"若是的话，受到【1】点伤害！ HP 在 12 以上时改为受到【2】点伤害。"}}},
+  "events":[{"seq":4,"type":"klein_drawn","visibility":"private","to":["p-3"],
+             "data":{"card":{"id":"kleinji_c3","text":"若是的话，受到【1】点伤害！ HP 在 12 以上时改为受到【2】点伤害。"}}},
+            {"seq":4,"type":"klein_given","visibility":"private","to":["p-1","p-3"],
+             "data":{"target":"p-1","card":{"id":"kleinji_c3","text":"若是的话，受到【1】点伤害！ HP 在 12 以上时改为受到【2】点伤害。"}}}] }
 
-// ← r-7 p-1 遵从指示（由被交付者回应；回合仍属于 p-2）：卡牌进命莲寺弃牌堆，伤害公开
+// ← r-7 p-1 遵从指示（由被交付者回应；回合仍属于 p-3）：卡牌进命莲寺弃牌堆，伤害公开
 { "protocol":1,"request_id":"r-7","game_id":"g-1","seq":5,"ok":true,
-  "state":{"turn":{"player":"p-2","step":"attack"}},"pending":null,
+  "state":{"turn":{"player":"p-3","step":"attack"}},"pending":null,
   "events":[{"seq":5,"type":"klein_resolved","visibility":"public",
-             "data":{"player":"p-1","card_id":"kleinji_a2","direction":"obey"}},
+             "data":{"player":"p-1","card_id":"kleinji_c3","direction":"obey"}},
             {"seq":5,"type":"damage","visibility":"public",
-             "data":{"player":"p-1","cause":"card","by":"p-2","amount":1,"after":1}}] }
+             "data":{"player":"p-1","cause":"card","by":"p-3","amount":1,"after":1}}] }
 
 // ← r-8 增量查询（since_seq=3）：只返回 seq > 3 的事件，state/seq 仍是当前值
 { "protocol":1,"request_id":"r-8","game_id":"g-1","seq":5,"ok":true,
   "events":[ ... 上面 seq 4、5 的四个事件 ... ] }
 ```
 
-后续可以继续：p-2 在攻击步骤选择射程内的目标（`{"type":"attack","targets":["p-1"]}`），或者 `{"type":"pass"}` 结束回合。
+后续可以继续：p-3 在攻击步骤选择射程内的目标（`{"type":"attack","targets":["p-1"]}`），或者 `{"type":"pass"}` 结束回合。
 

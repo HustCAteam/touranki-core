@@ -51,8 +51,8 @@ func TestReadmeExampleSession(t *testing.T) {
 	if pending.Player != "p-1" {
 		t.Errorf("第 6 行 pending.player = %q, want p-1", pending.Player)
 	}
-	if pending.PrivateInfo == nil || pending.PrivateInfo.Card == nil || pending.PrivateInfo.Card.ID != "kleinji_a2" {
-		t.Errorf("第 6 行 private_info = %+v, want card kleinji_a2", pending.PrivateInfo)
+	if pending.PrivateInfo == nil || pending.PrivateInfo.Card == nil || pending.PrivateInfo.Card.ID != "kleinji_c3" {
+		t.Errorf("第 6 行 private_info = %+v, want card kleinji_c3", pending.PrivateInfo)
 	}
 
 	// 增量查询：只返回 seq > 3 的事件。

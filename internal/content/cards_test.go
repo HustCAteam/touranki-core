@@ -130,10 +130,6 @@ func TestDeckCards_ComposeFromCardData(t *testing.T) {
 			if card.Deck != deck {
 				t.Errorf("%s: card %q belongs to %q", deck, id, card.Deck)
 			}
-			// 占位卡是迁移期的兜底（该卡组还没有已实现的真实卡），单独放行。
-			if strings.HasPrefix(id, "placeholder_") {
-				continue
-			}
 			if card.Pending != "" && card.Partial == "" && card.Handler == "" && card.Equip == nil && card.Klein == nil {
 				t.Errorf("%s: card %q is pending and has no implemented part", deck, id)
 			}

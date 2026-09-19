@@ -1,5 +1,5 @@
 {"protocol": 1, "request_id": "s27-0", "game_id": null, "action": {"type": "state"}}
-{"protocol": 1, "request_id": "s27-1", "game_id": "g-1", "action": {"type": "create", "players": [{"id": "p-1", "name": "A"}, {"id": "p-2", "name": "B"}, {"id": "p-3", "name": "C"}], "ruleset": {"mode": "normal", "abilities": true}, "seed": 3}}
+{"protocol": 1, "request_id": "s27-1", "game_id": "g-1", "action": {"type": "create", "players": [{"id": "p-1", "name": "A"}, {"id": "p-2", "name": "B"}, {"id": "p-3", "name": "C"}], "ruleset": {"mode": "normal", "abilities": true}, "seed": 1}}
 {"protocol": 1, "request_id": "s27-2", "game_id": "g-404", "action": {"type": "state"}}
 {"protocol": 1, "request_id": "s27-3", "game_id": "g-1", "action": {"type": "start"}}
 {"protocol": 1, "request_id": "s27-4", "game_id": "g-1", "action": {"type": "move", "mode": "dice"}, "from": "p-1"}

@@ -47,8 +47,11 @@ Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touran
 > 逐行保持 `ok` / 错误码 / pending 种类 / 本行新增事件类型与旧版一致；`choose_place` 按
 > **地点名**重映射选项、行动者按「旧局面的对应玩家」重映射 `from`；新局面多出来的询问
 > （法力经典留牌、先手角色的能力窗）按固定政策消化。`s27_error_cases` 改为按实时局面
-> 自适应重建（八种错误码仍然逐条触发）。新种子：s01=1、s02=9、s03=3、s04=26、s05=7、
-> s06=14、s07=30、s08=3、s09=7、s10=7、s20=2、s22=2、s25=9、s27=3。
+> 自适应重建（八种错误码仍然逐条触发）。
+>
+> **又一轮（删除占位补位，`docs/PROGRESS.md` §4.6）**：卡组张数 16→8（博丽）、16→15（守矢），
+> 同一套流程再重选一次。**当前种子以各 `.in.jsonl` 的 `create.seed` 为准**，例如 s01=2、s02=1、
+> s03=12、s04=33、s05=5、s06=5、s07=246、s08=1、s09=257、s10=114、s20=1、s22=1、s25=1、s27=1。
 6. **回归**：`go test ./...` 全绿后提交（`test: add scenario sXX ...`）。
 
 ## 场景清单
@@ -62,17 +65,17 @@ Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touran
 | S01 | `s01_setup_3p_normal` | create→start：发牌私有可见、场所洗定、先手、`phase=running`；观战查询（`viewer=p-9`）只出公开信息且 views 为空（README 4.9；规则 §二·准备） | ✅ |
 | S02 | `s02_readme_walkthrough` | README §6 示例会话原样复刻：骰目 7 → `choose_place` → 应招 → 命莲寺交付链（`pending.player` 变为接收者） | ✅ |
 | S03 | `s03_move_sum7_choose` | 骰目合计 7 → 弹 `choose_place`；respond 后落位并推进到 `area`；`pass`/`pass` 结束回合；`state` 不改 `seq`（规则 §二·移动） | ✅ |
-| S04 | `s04_move_stay` | 骰目合计 = 当前场所号码 → `stay` 原地（规则 §二·移动；种子 26，由探针扫出） | ✅ |
+| S04 | `s04_move_stay` | 骰目合计 = 当前场所号码 → `stay` 原地（规则 §二·移动；种子 33，由探针扫出） | ✅ |
 | S05 | `s05_area_eientei` | 永远亭 `damage 2`（`heal 1` 分支见 `internal/engine` 的剧本测试；本场景用 `respond` 选场所把玩家送到永远亭） | ✅ |
 | S06 | `s06_area_human_village` | 人类村落选守矢卡组 → 抽到装备并持有（规则 §二·人类村落） | ✅ |
-| S07 | `s07_attack_basic` | 射程内攻击、骰差伤害（种子 30，伤害 1）；同骰失败 0 伤的分支由 `internal/engine` 的骰目分支剧本测试覆盖 | ✅ |
+| S07 | `s07_attack_basic` | 射程内攻击、骰差伤害（种子 246）；同骰失败 0 伤的分支由 `internal/engine` 的骰目分支剧本测试覆盖 | ✅ |
 | S08 | `s08_attack_out_of_range` | 射程内无合法目标 → `ILLEGAL_ACTION` 且 `seq` 不变（README 5.6） | ✅ |
 
 ### P0/P1：规则深度
 
 | 编号 | 场景 | 验证内容（引用） | 状态 |
 | :---: | :--- | :--- | :---: |
-| S09 | `s09_klein_obey` | 命莲寺卡交给接收者（种子 7 抽到 `kleinji_a3`，判定自机/野次马；接收者 p-3 是雾雨魔理沙=自机）→ 遵从 → 受 1 伤、卡入弃牌堆（规则 §二·命莲寺卡） | ✅ |
+| S09 | `s09_klein_obey` | 命莲寺卡交给接收者（种子 257，抽到的卡与接收者身份以 golden 为准）→ 遵从 → 按卡面结算、卡入弃牌堆（规则 §二·命莲寺卡） | ✅ |
 | S10 | `s10_klein_lie` | 同样的卡与接收者，但宣言「什么都不会发生」→ **无伤害**（撒谎；引擎不校验一致性以免泄露阵营） | ✅ |
 | S11 | `klein_refill` | 卡组耗尽洗弃牌补充 + `no_deck_refill` 不补充（规则 §三·山切れ；歧义 10） | 由 `TestArea_KleinjiDeckRefill` 覆盖（可注入 1 张卡组） |
 | S12 | `area_magic_forest` | 夺装备 + 全场无装备空转视为已执行（规则 §二·魔法之森；Q3） | 由 `TestArea_MagicForest` 覆盖 |

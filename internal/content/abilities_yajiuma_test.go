@@ -235,6 +235,10 @@ func TestAbilityParseeJealousy_NotOffered(t *testing.T) {
 // enterAttackStep 把当前玩家的回合推进到攻击步骤（移动步骤照常掷骰）。
 func enterAttackStep(t *testing.T, e *engine.Engine, g *model.Game) {
 	t.Helper()
+	// 先手角色的能力在回合开始时询问（角色由种子决定）→ 先关掉再断言步骤。
+	for g.Pending != nil {
+		respondOK(t, e, g, len(g.Pending.Options)-1)
+	}
 	if g.Turn.Step != model.StepMove {
 		t.Fatalf("step = %q, want move", g.Turn.Step)
 	}

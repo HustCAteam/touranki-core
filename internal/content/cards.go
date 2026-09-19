@@ -9,7 +9,7 @@ import "touranki-core/internal/model"
 //   - Copies：该卡在卡组中的张数（卡面文件名标注；卡组张数不写死，DLC 追加时自然扩展）。
 //   - Pending：卡面效果尚未实现的原因；非空的卡不参与发牌，避免「抽到但无效果」。
 //
-// 注意事项：命莲寺卡（kleinji）当前仍使用占位卡 kleinji_placeholder，真实卡面数据的
+// 注意事项：卡组只发 Dealable() 的真实卡（张数由 Copies 决定，见 deck.go）；卡面数据的
 // 判定模型（多阵营 / HP 分段 / 装备转移）落地后替换。
 func Cards() map[string]model.Card {
 	cards := map[string]model.Card{
@@ -326,9 +326,6 @@ func Cards() map[string]model.Card {
 			Equip:   &model.EquipEffect{Optional: true},
 			Pending: "迁移期夹具卡（真实卡面效果见 hakurei_pocket_watch）",
 		},
-	}
-	for id, card := range PlaceholderCards() {
-		cards[id] = card
 	}
 	return cards
 }
