@@ -140,9 +140,10 @@ func (c *Core) handleCreate(ctx context.Context, requestID, gameID string, decod
 
 	spec := engine.CreateSpec{
 		GameID:       gameID,
-		Ruleset:      decoded.Action.Ruleset.Ruleset(),
 		SeedProvided: decoded.Action.Seed != nil,
 	}
+	// 注意事项：ruleset 可省略（README 4.3：字段各有默认值），此时保持零值交给引擎归一
+	// （mode 为空 → basic）。这里必须先判空再取值，否则会解引用空指针。
 	if decoded.Action.Ruleset != nil {
 		spec.Ruleset = decoded.Action.Ruleset.Ruleset()
 	}

@@ -27,25 +27,33 @@ func startGame(t *testing.T, e *engine.Engine, seed int64, players int, rs model
 }
 
 func TestSetup_DeterministicAcrossRuns(t *testing.T) {
-	build := func() (*model.Game, *engine.Engine) {
+	// 回归背景：Lunatic 的乱序池曾用 `for range map` 洗牌，随机流的消费顺序随 map 迭代
+	// 顺序变化，同一种子在不同进程里会发出不同角色（R-5）。因此这里覆盖全部模式，并且每种
+	// 模式重复多次 —— 单次对照可能恰好一致，重复才能稳定暴露顺序依赖。
+	build := func(mode model.Mode) *model.Game {
 		e := newEngine()
-		return startGame(t, e, 98765, 5, model.Ruleset{Mode: model.ModeNormal, Abilities: true}), e
+		return startGame(t, e, 98765, 5, model.Ruleset{Mode: mode, Abilities: mode != model.ModeBasic})
 	}
 
-	first, _ := build()
-	second, _ := build()
-
-	if !reflect.DeepEqual(first.Board, second.Board) {
-		t.Errorf("board differs between identical seeds:\n%+v\n%+v", first.Board, second.Board)
-	}
-	if !reflect.DeepEqual(rolesOf(first), rolesOf(second)) {
-		t.Errorf("roles differ: %v vs %v", rolesOf(first), rolesOf(second))
-	}
-	if !reflect.DeepEqual(deckCards(first), deckCards(second)) {
-		t.Error("deck order differs between identical seeds")
-	}
-	if first.Turn.Player != second.Turn.Player {
-		t.Errorf("first player differs: %q vs %q", first.Turn.Player, second.Turn.Player)
+	for _, mode := range []model.Mode{model.ModeBasic, model.ModeNormal, model.ModeHard, model.ModeLunatic} {
+		t.Run(string(mode), func(t *testing.T) {
+			first := build(mode)
+			for attempt := range 5 {
+				again := build(mode)
+				if !reflect.DeepEqual(rolesOf(first), rolesOf(again)) {
+					t.Fatalf("第 %d 次重复的角色分配不同：%v vs %v", attempt+1, rolesOf(first), rolesOf(again))
+				}
+				if !reflect.DeepEqual(first.Board, again.Board) {
+					t.Fatalf("第 %d 次重复的棋盘不同", attempt+1)
+				}
+				if !reflect.DeepEqual(deckCards(first), deckCards(again)) {
+					t.Fatalf("第 %d 次重复的牌序不同", attempt+1)
+				}
+				if first.Turn.Player != again.Turn.Player {
+					t.Fatalf("第 %d 次重复的先手不同：%q vs %q", attempt+1, first.Turn.Player, again.Turn.Player)
+				}
+			}
+		})
 	}
 }
 

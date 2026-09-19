@@ -111,7 +111,10 @@ func (r *runner) buildRolePool(roles map[string]model.Role, count int) ([]string
 	}
 
 	grouped := content.RolesByCamp(roles)
-	for _, ids := range grouped {
+	// 注意事项（R-5）：必须按固定顺序洗牌 —— 直接 range map 会让随机流的消费顺序随
+	// 迭代顺序变化，导致同一种子在不同进程里发出不同的角色（Lunatic 曾因此不确定）。
+	for _, camp := range []model.Camp{model.CampBoss, model.CampJiki, model.CampYajiuma} {
+		ids := grouped[camp]
 		r.rng.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
 	}
 	others := append([]string{}, grouped[model.CampBoss][1:]...)

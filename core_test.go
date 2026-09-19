@@ -326,3 +326,50 @@ func TestHandle_ConcurrentGames(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// TestHandle_CreateWithoutRuleset 覆盖 ruleset 省略或为 null 的建局请求。
+//
+// 回归背景：create 曾在这里解引用空指针直接 panic（Core README 4.3 允许省略 ruleset，
+// 字段各有默认值），修复后必须返回 ok:true 且 mode 归一为 basic。
+func TestHandle_CreateWithoutRuleset(t *testing.T) {
+	cases := []struct {
+		name    string
+		request string
+	}{
+		{
+			name: "ruleset 省略",
+			request: `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create",
+ "players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],"seed":12345}}`,
+		},
+		{
+			name: "ruleset 为 null",
+			request: `{"protocol":1,"request_id":"r-1","game_id":"g-2","action":{"type":"create",
+ "players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],"ruleset":null,"seed":12345}}`,
+		},
+		{
+			name: "ruleset 为空对象",
+			request: `{"protocol":1,"request_id":"r-1","game_id":"g-3","action":{"type":"create",
+ "players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],"ruleset":{},"seed":12345}}`,
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			core := newCore(t)
+			created := handle(t, core, testCase.request)
+			if !created.OK {
+				t.Fatalf("create failed: %+v", created.Error)
+			}
+			if created.State == nil || created.State.Mode != "basic" {
+				t.Fatalf("mode = %+v, want basic（省略 ruleset 时的默认值）", created.State)
+			}
+			// 建局必须真的可用：紧接着 start 要能进入 running。
+			started := handle(t, core, `{"protocol":1,"request_id":"r-2","game_id":"`+created.GameID+`","action":{"type":"start"}}`)
+			if !started.OK {
+				t.Fatalf("start failed: %+v", started.Error)
+			}
+			if started.State == nil || started.State.Phase != "running" {
+				t.Fatalf("phase = %+v, want running", started.State)
+			}
+		})
+	}
+}

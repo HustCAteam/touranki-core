@@ -1,6 +1,6 @@
 # 进度与交接（touranki-core @ go_dev_core）
 
-> 最后更新：2026-09-19 · 对应提交 `da86401`（本地提交，未推送）
+> 最后更新：2026-09-19 · 对应提交 `a4b684e` + 本次修复（本地提交，未推送）
 > 用途：记录当前进度、本轮交付、未完成清单与验证方式；也作为交给其他开发者 review 的入口。
 
 ---
@@ -115,6 +115,10 @@ go vet ./...
 # 全量测试（含 14 组黄金剧本、README 示例回放）
 go test -race ./...
 
+# 回归用例（本轮修复）
+go test -run TestHandle_CreateWithoutRuleset -v .
+go test -run TestSetup_DeterministicAcrossRuns -v ./internal/engine/
+
 # 单个剧本
 go test -run "TestScenarios/s06_area_human_village" -count=1 .
 
@@ -138,16 +142,23 @@ go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl
 
 ---
 
-## 7. 已知问题（review 时请重点看）
+## 7. 已修与仍待处理的问题
 
-1. **`create` 缺少 `ruleset` 会 panic**（空指针解引用，`core.go:143`）。
-   复现：`echo '{"protocol":1,"request_id":"r","game_id":"g","action":{"type":"create","players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}]}}' | go run ./cmd/touranki-core`
-   Server 侧已用 `recover` 兜住（见 `touranki-server/internal/room`），但根因在 Core。
-2. **Lunatic 模式发牌不确定**：同样输入连跑 8 次出现 2 种结果（`normal` 模式稳定）。
-   定位：`internal/engine/setup.go` 在共享 RNG 下遍历 `content.RolesByCamp` 的 map。
-   影响：`seed` 的「同种子可复现」承诺在 Lunatic 下失效。
+### 已修（本次）
+
+1. **`create` 缺少 `ruleset` 的空指针 panic** —— `core.go` 里 `decoded.Action.Ruleset.Ruleset()`
+   在判空之前被求值。已改为先判空再取值（省略 / `null` / `{}` 都归一为 `mode: basic`）。
+   回归用例：`TestHandle_CreateWithoutRuleset`（root，三种取值 + 建局后必须能 `start`）。
+2. **Lunatic 模式发牌不确定** —— `internal/engine/setup.go` 用 `for range map` 洗各阵营池，
+   随机流的消费顺序随 map 迭代顺序变化（R-5 违规）。已改为按 `boss → jiki → yajiuma`
+   固定顺序洗牌。回归用例：`TestSetup_DeterministicAcrossRuns`（四种模式 × 每种重复 5 次对照角色/棋盘/牌序/先手）。
+   两处修复都用「还原注入」验证过：还原后用例分别 panic 与报「角色分配不同」，恢复后全绿。
+
+### 仍然存在
+
 3. 迁移期状态（占位补足、夹具卡）是**临时**的，收尾前不要把卡组组成当作最终值。
 4. 角色名单只录了 16/40（见 §6 第 5 条）。
+5. 场所卡的骰目号码与射程配对仍是占位值（见 §6 第 6 条，缺实物图）。
 
 ---
 
