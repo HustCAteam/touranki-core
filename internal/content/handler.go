@@ -45,6 +45,12 @@ type Effects interface {
 	AskYesNo(owner, abilityID, target, text string) error
 	// AskPlayer 挂起「选择一名玩家」的询问；回应后以 params["target"] 再次调用 handler。
 	AskPlayer(owner, abilityID, text string, candidates []string) error
+	// AskCardPlayer 挂起卡牌效果的「选择一名玩家」询问：回应后引擎以选中的玩家 id 作为
+	// target 再次调用同一张卡的 handler（与能力询问互不影响）。
+	AskCardPlayer(owner, cardID, text string, candidates []string) error
+	// AskCardEquipment 挂起卡牌效果的「选择一件装备」询问：回应后引擎以选中的装备 id 作为
+	// target 再次调用同一张卡的 handler。
+	AskCardEquipment(owner, cardID, text string, candidates []string) error
 	// AskPlaceCard 挂起「指定一张场所卡」的询问；回应后以 params["slot"] 再次调用 handler。
 	AskPlaceCard(owner, abilityID, text string, slots []int) error
 	// AskOption 挂起「从给定选项里选一个」的询问；回应后以 params["option"]（与之前选定的 target）再次调用 handler。

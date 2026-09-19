@@ -26,6 +26,9 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 	case model.PromptKleinResolve:
 		return r.applyKleinResolve(pending, option)
 	case model.PromptChooseEquipment:
+		if pending.Context.Card != nil {
+			return r.applyCardChoice(pending, option.Value.Str)
+		}
 		return r.applyLootChoice(pending, option)
 	case model.PromptYesNo:
 		return r.applyYesNo(pending, option)
@@ -34,6 +37,21 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 		return fmt.Errorf("engine: prompt %q: %w", pending.Kind, ErrIllegalAction)
 	}
 	return fmt.Errorf("engine: unknown prompt %q: %w", pending.Kind, ErrIllegalAction)
+}
+
+// applyCardChoice 处理卡牌效果的目标 / 装备询问：把选择作为 target 交回同一张卡的 handler。
+//
+// 注意事项：效果发起者就是回答者（pending.Player）—— 这些卡都由抽到卡的人自己选择；
+// 卡牌 id 记在 Context.Card 上，用来区分「卡牌询问」与「能力询问」。
+func (r *runner) applyCardChoice(pending *model.Pending, chosen string) error {
+	if pending.Context.Card == nil || pending.Context.Card.ID == "" || chosen == "" {
+		return fmt.Errorf("engine: card choice %q: %w", pending.ID, ErrInvalidOption)
+	}
+	card, ok := r.engine.content.Card(pending.Context.Card.ID)
+	if !ok {
+		return fmt.Errorf("engine: card choice %q: unknown card %q: %w", pending.ID, pending.Context.Card.ID, ErrIllegalAction)
+	}
+	return r.applyCardEffect(card, pending.Player, chosen)
 }
 
 // applyChooseOption 处理能力自己的选项询问（如笑夜的伤害 / 夺装备、鳺的伤害 / 回复）。

@@ -156,7 +156,7 @@ func TestDeckCards_ComposeFromCardData(t *testing.T) {
 	for _, id := range content.DeckCards(cards, model.DeckMoriya) {
 		inDeck[id] = true
 	}
-	for _, pending := range []string{"moriya_servant_flier", "moriya_pocket_watch", "moriya_master_spark"} {
+	for _, pending := range []string{"moriya_master_spark", "hakurei_pendulum", "hakurei_offering_box", "moriya_pocket_watch"} {
 		if inDeck[pending] {
 			t.Errorf("pending card %q must not be dealt", pending)
 		}

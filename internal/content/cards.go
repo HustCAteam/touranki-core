@@ -57,15 +57,15 @@ func Cards() map[string]model.Card {
 		},
 		// 博丽神社：永远亭的医疗事故
 		"hakurei_eientei_malpractice": {
-			ID: "hakurei_eientei_malpractice", Name: "永远亭的医疗事故", Deck: model.DeckHakurei, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "【使用后舍弃】 将一名玩家的伤害值调至【7】。",
-			Pending: "永远亭的医疗事故：需要「选择一名玩家」（同上）",
+			Handler: HandlerHakureiEienteiBad,
+			ID:      "hakurei_eientei_malpractice", Name: "永远亭的医疗事故", Deck: model.DeckHakurei, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "【使用后舍弃】 将一名玩家的伤害值调至【7】。",
 		},
 		// 博丽神社：永远亭的治疗
 		"hakurei_eientei_heal": {
-			ID: "hakurei_eientei_heal", Name: "永远亭的治疗", Deck: model.DeckHakurei, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "【使用后舍弃】 给一名其他玩家回复1d6的伤害值。",
-			Pending: "永远亭的治疗：需要「选择一名其他玩家」（引擎的卡牌目标询问尚未接入）",
+			Handler: HandlerHakureiEienteiHeal,
+			ID:      "hakurei_eientei_heal", Name: "永远亭的治疗", Deck: model.DeckHakurei, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "【使用后舍弃】 给一名其他玩家回复1d6的伤害值。",
 		},
 		// 博丽神社：灵摆
 		"hakurei_pendulum": {
@@ -105,9 +105,9 @@ func Cards() map[string]model.Card {
 		},
 		// 守矢神社：Servant flier
 		"moriya_servant_flier": {
-			ID: "moriya_servant_flier", Name: "Servant flier", Deck: model.DeckMoriya, Kind: model.CardOnce, Set: model.SetBase, Copies: 3,
-			Text:    "【使用后舍弃】 你对一名玩家造成2点伤害，随后你回复1点体力。",
-			Pending: "サーヴァントフライ：需要「选择一名玩家」（同上）",
+			Handler: HandlerMoriyaServantFlier,
+			ID:      "moriya_servant_flier", Name: "Servant flier", Deck: model.DeckMoriya, Kind: model.CardOnce, Set: model.SetBase, Copies: 3,
+			Text: "【使用后舍弃】 你对一名玩家造成2点伤害，随后你回复1点体力。",
 		},
 		// 守矢神社：不死「火鸟　-凤翼天翔-」
 		"moriya_phoenix": {
@@ -124,15 +124,16 @@ func Cards() map[string]model.Card {
 		},
 		// 守矢神社：出现失误的小恶魔
 		"moriya_little_devil": {
-			ID: "moriya_little_devil", Name: "出现失误的小恶魔", Deck: model.DeckMoriya, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Handler: HandlerMoriyaLittleDevil,
+			ID:      "moriya_little_devil", Name: "出现失误的小恶魔", Deck: model.DeckMoriya, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
 			Text:    "【使用后舍弃】 你须将你的一件装备交给一名其他玩家。若你没有装备，则你受到【1】点伤害。",
-			Pending: "出现失误的小恶魔：需要「选择一名其他玩家 + 一件装备」（同上）",
+			Partial: "卡面未规定由谁挑选交出的装备：当前按持有顺序交出第一件",
 		},
 		// 守矢神社：帕秋莉的大魔法
 		"moriya_patchouli_magic": {
-			ID: "moriya_patchouli_magic", Name: "帕秋莉的大魔法", Deck: model.DeckMoriya, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "【使用后舍弃】 你令自己和一名你指定的其他玩家同时受到【2】点伤害。",
-			Pending: "帕秋莉的大魔法：需要「指定一名其他玩家」（同上）",
+			Handler: HandlerMoriyaPatchouliMagic,
+			ID:      "moriya_patchouli_magic", Name: "帕秋莉的大魔法", Deck: model.DeckMoriya, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "【使用后舍弃】 你令自己和一名你指定的其他玩家同时受到【2】点伤害。",
 		},
 		// 守矢神社：异变发生
 		"moriya_incident_occurs": {
@@ -167,15 +168,15 @@ func Cards() map[string]model.Card {
 		},
 		// 守矢神社：诅咒的毒人偶
 		"moriya_cursed_doll": {
-			ID: "moriya_cursed_doll", Name: "诅咒的毒人偶", Deck: model.DeckMoriya, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "【使用后舍弃】 你须指定一名其他玩家并投掷一次六面骰，按结果发动以下效果：1~4：对方受到【3】点伤害。5~6：自己受到【3】点伤害。",
-			Pending: "诅咒的毒人偶：需要「指定一名其他玩家」（同上）",
+			Handler: HandlerMoriyaCursedDoll,
+			ID:      "moriya_cursed_doll", Name: "诅咒的毒人偶", Deck: model.DeckMoriya, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "【使用后舍弃】 你须指定一名其他玩家并投掷一次六面骰，按结果发动以下效果：1~4：对方受到【3】点伤害。5~6：自己受到【3】点伤害。",
 		},
 		// 守矢神社：辉夜的宝物收集
 		"moriya_kaguya_treasure": {
-			ID: "moriya_kaguya_treasure", Name: "辉夜的宝物收集", Deck: model.DeckMoriya, Kind: model.CardOnce, Set: model.SetBase, Copies: 2,
-			Text:    "【使用后舍弃】 你可以获得场上的一件装备。",
-			Pending: "辉夜的宝物收集：需要「选择场上的一件装备」（同上）",
+			Handler: HandlerMoriyaKaguyaTreasure,
+			ID:      "moriya_kaguya_treasure", Name: "辉夜的宝物收集", Deck: model.DeckMoriya, Kind: model.CardOnce, Set: model.SetBase, Copies: 2,
+			Text: "【使用后舍弃】 你可以获得场上的一件装备。",
 		},
 		// 守矢神社：恋符「Master Spark」
 		"moriya_master_spark": {

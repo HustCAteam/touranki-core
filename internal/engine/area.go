@@ -164,7 +164,9 @@ func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 			return frameWaiting, err
 		}
 	default:
-		if err := r.applyCardEffect(card, frame.Player, frame.Player); err != nil {
+		// 注意事项：区域抽到的卡不预选目标 —— 需要目标的卡（永远亭的治疗、Servant flier 等）
+		// 由 handler 通过 AskCardPlayer / AskCardEquipment 挂起询问；不需要目标的卡自行使用 owner。
+		if err := r.applyCardEffect(card, frame.Player, ""); err != nil {
 			return frameWaiting, err
 		}
 		r.Discard(deck, card.ID)

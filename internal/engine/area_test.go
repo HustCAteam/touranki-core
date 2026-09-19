@@ -361,8 +361,11 @@ func TestArea_HumanVillageDeckChoice(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing card_drawn in %v", eventTypes(events))
 		}
-		if _, ok := findEvent(events, model.EventCardResolved); !ok {
-			t.Fatalf("missing card_resolved in %v", eventTypes(events))
+		if _, resolved := findEvent(events, model.EventCardResolved); !resolved {
+			// 抽到装备时走的是装备获得路径，不会有 card_resolved。
+			if _, gained := findEvent(events, model.EventEquipmentGained); !gained {
+				t.Fatalf("card was neither resolved nor gained: %v", eventTypes(events))
+			}
 		}
 		if drawn.Data.Card == nil {
 			t.Fatal("card_drawn carries no card reference")

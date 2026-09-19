@@ -14,6 +14,15 @@ const (
 	undergroundRoseDmg  = 3  // 地底蔷薇：对应场所的所有玩家受到【3】点伤害
 	shavedIceLimitMain  = 10 // 刨冰：自机 / BOSS 阵营在【HP:10】及以下
 	shavedIceLimitYajiu = 9  // 刨冰：野次马阵营在【HP:9】及以下
+
+	eienteiHealDice      = 6 // 永远亭的治疗：回复 1d6 的伤害值
+	malpracticeDamage    = 7 // 永远亭的医疗事故：把伤害值调到 7
+	servantFlierDamage   = 2 // サーヴァントフライ：造成 2 点伤害
+	servantFlierHeal     = 1 // サーヴァントフライ：随后自己回复 1 点
+	littleDevilDamage    = 1 // 出现失误的小恶魔：没有装备时受到 1 点伤害
+	patchouliMagicDamage = 2 // 帕秋莉的大魔法：自己与目标各受到 2 点伤害
+	cursedDollDamage     = 3 // 诅咒的毒人偶：命中者受到 3 点伤害
+	cursedDollThreshold  = 4 // 诅咒的毒人偶：六面骰 1~4 命中对方，5~6 命中自己
 )
 
 // Handlers 返回一次性卡的效果注册表：handler id → 处理函数。
@@ -29,6 +38,13 @@ func Handlers() map[string]CardHandler {
 		HandlerMoriyaUndergroundRose: handleUndergroundRose,
 		HandlerMoriyaIncidentOccurs:  handleIncidentOccurs,
 		HandlerKleinjiDamageOne:      handleKleinjiDamageOne,
+		HandlerHakureiEienteiHeal:    handleEienteiHeal,
+		HandlerHakureiEienteiBad:     handleEienteiMalpractice,
+		HandlerMoriyaServantFlier:    handleServantFlier,
+		HandlerMoriyaLittleDevil:     handleLittleDevil,
+		HandlerMoriyaPatchouliMagic:  handlePatchouliMagic,
+		HandlerMoriyaCursedDoll:      handleCursedDoll,
+		HandlerMoriyaKaguyaTreasure:  handleKaguyaTreasure,
 	}
 }
 
@@ -151,4 +167,225 @@ func handleKleinjiDamageOne(effects Effects, card model.Card, owner, target stri
 		target = owner
 	}
 	return effects.Damage(target, card.Klein.Damage, model.CauseCard, owner)
+}
+
+// ---- 需要目标选择的卡（引擎挂起 choose_player / choose_equipment，回应后以 target 再次调用）----
+
+// handleEienteiHeal 实现博丽神社卡「永远亭的治疗」：给一名其他玩家回复 1d6 的伤害值。
+func handleEienteiHeal(effects Effects, card model.Card, owner, target string) error {
+	if target == "" {
+		candidates := otherAliveIDs(effects, owner)
+		if len(candidates) == 0 {
+			return nil
+		}
+		if len(candidates) == 1 {
+			target = candidates[0]
+		} else {
+			return effects.AskCardPlayer(owner, card.ID, "选择一名其他玩家，回复其 1d6 的伤害值", candidates)
+		}
+	}
+	return effects.Heal(target, effects.RollFace(eienteiHealDice), model.CauseCard, owner)
+}
+
+// handleEienteiMalpractice 实现博丽神社卡「永远亭的医疗事故」：将一名玩家的伤害值调至 7。
+func handleEienteiMalpractice(effects Effects, card model.Card, owner, target string) error {
+	if target == "" {
+		candidates := aliveIDs(effects)
+		if len(candidates) == 1 {
+			target = candidates[0]
+		} else {
+			return effects.AskCardPlayer(owner, card.ID, "选择一名玩家，将其伤害值调至 7", candidates)
+		}
+	}
+	return setDamageTo(effects, owner, target, malpracticeDamage)
+}
+
+// handleServantFlier 实现守矢神社卡「Servant flier」：对一名玩家造成 2 点伤害，随后自己回复 1 点。
+//
+// 注意事项：规则 §四・蕾米莉亚的公开限制写明「受到此卡伤害的蕾米莉亚可以向该玩家公开身份」，
+// 因此这里仍然授予公开许可（这是规则条目，不是卡面文字）。
+func handleServantFlier(effects Effects, card model.Card, owner, target string) error {
+	if target == "" {
+		candidates := otherAliveIDs(effects, owner)
+		if len(candidates) == 0 {
+			return nil
+		}
+		if len(candidates) == 1 {
+			target = candidates[0]
+		} else {
+			return effects.AskCardPlayer(owner, card.ID, "选择一名玩家，造成 2 点伤害并回复自己 1 点", candidates)
+		}
+	}
+	effects.GrantRevealPermission(target)
+	if err := effects.Damage(target, servantFlierDamage, model.CauseCard, owner); err != nil {
+		return err
+	}
+	return effects.Heal(owner, servantFlierHeal, model.CauseCard, owner)
+}
+
+// handleLittleDevil 实现守矢神社卡「出现失误的小恶魔」：把一件装备交给一名其他玩家；
+// 若自己没有装备则受到 1 点伤害。
+//
+// 注意事项（简化，已在 cards.go 的 Partial 标注）：卡面未规定由谁挑选交出的装备，这里按
+// 持有顺序交出第一件；选择权在「交给谁」。
+func handleLittleDevil(effects Effects, card model.Card, owner, target string) error {
+	mine := equipmentOf(effects, owner)
+	if len(mine) == 0 {
+		return effects.Damage(owner, littleDevilDamage, model.CauseCard, owner)
+	}
+	if target == "" {
+		candidates := otherAliveIDs(effects, owner)
+		if len(candidates) == 0 {
+			return nil
+		}
+		if len(candidates) == 1 {
+			target = candidates[0]
+		} else {
+			return effects.AskCardPlayer(owner, card.ID, "选择一名其他玩家，把一件装备交给他", candidates)
+		}
+	}
+	handed := mine[0]
+	if err := effects.LoseEquipment(owner, handed); err != nil {
+		return err
+	}
+	if err := effects.GainEquipment(target, handed); err != nil {
+		return err
+	}
+	effects.Emit(model.EventEquipmentGained, model.EventData{Player: target, CardID: handed, By: owner})
+	return nil
+}
+
+// handlePatchouliMagic 实现守矢神社卡「帕秋莉的大魔法」：自己与指定的一名其他玩家同时受到 2 点伤害。
+func handlePatchouliMagic(effects Effects, card model.Card, owner, target string) error {
+	if target == "" {
+		candidates := otherAliveIDs(effects, owner)
+		if len(candidates) == 0 {
+			return nil
+		}
+		if len(candidates) == 1 {
+			target = candidates[0]
+		} else {
+			return effects.AskCardPlayer(owner, card.ID, "指定一名其他玩家，与你同时受到 2 点伤害", candidates)
+		}
+	}
+	if err := effects.Damage(owner, patchouliMagicDamage, model.CauseCard, owner); err != nil {
+		return err
+	}
+	return effects.Damage(target, patchouliMagicDamage, model.CauseCard, owner)
+}
+
+// handleCursedDoll 实现守矢神社卡「诅咒的毒人偶」：指定一名其他玩家并掷六面骰；
+// 1~4 对方受到 3 点伤害，5~6 自己受到 3 点伤害。
+func handleCursedDoll(effects Effects, card model.Card, owner, target string) error {
+	if target == "" {
+		candidates := otherAliveIDs(effects, owner)
+		if len(candidates) == 0 {
+			return nil
+		}
+		if len(candidates) == 1 {
+			target = candidates[0]
+		} else {
+			return effects.AskCardPlayer(owner, card.ID, "指定一名其他玩家，随后掷六面骰决定伤害归属", candidates)
+		}
+	}
+	face := effects.RollFace(6)
+	victim := target
+	if face > cursedDollThreshold {
+		victim = owner
+	}
+	return effects.Damage(victim, cursedDollDamage, model.CauseCard, owner)
+}
+
+// handleKaguyaTreasure 实现守矢神社卡「辉夜的宝物收集」：获得场上（其他玩家装备区）的一件装备。
+func handleKaguyaTreasure(effects Effects, card model.Card, owner, target string) error {
+	candidates := equipmentOfOthers(effects, owner)
+	if len(candidates) == 0 {
+		return nil
+	}
+	if target == "" {
+		if len(candidates) == 1 {
+			target = candidates[0]
+		} else {
+			return effects.AskCardEquipment(owner, card.ID, "选择场上的一件装备据为己有", candidates)
+		}
+	}
+	holder := holderOfEquipment(effects, target)
+	if holder == "" {
+		return nil
+	}
+	if err := effects.LoseEquipment(holder, target); err != nil {
+		return err
+	}
+	return effects.GainEquipment(owner, target)
+}
+
+// ---- 卡牌效果用到的查询与工具 ----
+
+// aliveIDs 返回存活玩家 id（按座位顺序）。
+func aliveIDs(effects Effects) []string {
+	ids := make([]string, 0, len(effects.Game().Players))
+	for _, player := range effects.Game().Players {
+		if player.Alive {
+			ids = append(ids, player.ID)
+		}
+	}
+	return ids
+}
+
+// otherAliveIDs 返回除 owner 以外的存活玩家 id。
+func otherAliveIDs(effects Effects, owner string) []string {
+	ids := make([]string, 0, len(effects.Game().Players))
+	for _, id := range aliveIDs(effects) {
+		if id != owner {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// equipmentOf 返回玩家装备区里的装备 id（按持有顺序）。
+func equipmentOf(effects Effects, playerID string) []string {
+	player := effects.Player(playerID)
+	if player == nil {
+		return nil
+	}
+	return append([]string(nil), player.Equipment...)
+}
+
+// equipmentOfOthers 返回其他玩家装备区里的装备 id（按座位与持有顺序）。
+func equipmentOfOthers(effects Effects, owner string) []string {
+	ids := make([]string, 0, 4)
+	for _, player := range effects.Game().Players {
+		if player.ID == owner {
+			continue
+		}
+		ids = append(ids, player.Equipment...)
+	}
+	return ids
+}
+
+// holderOfEquipment 返回持有某件装备的玩家 id；没有人持有时返回空串。
+func holderOfEquipment(effects Effects, cardID string) string {
+	for _, player := range effects.Game().Players {
+		if player.HasEquipment(cardID) {
+			return player.ID
+		}
+	}
+	return ""
+}
+
+// setDamageTo 把玩家的伤害值调整到指定值（大于时回复、小于时造成伤害）。
+func setDamageTo(effects Effects, by, playerID string, value int) error {
+	player := effects.Player(playerID)
+	if player == nil {
+		return nil
+	}
+	switch {
+	case player.Damage > value:
+		return effects.Heal(playerID, player.Damage-value, model.CauseCard, by)
+	case player.Damage < value:
+		return effects.Damage(playerID, value-player.Damage, model.CauseCard, by)
+	default:
+		return nil
+	}
 }

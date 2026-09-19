@@ -171,8 +171,17 @@ func (r *runner) applyYesNo(pending *model.Pending, option model.Option) error {
 }
 
 // applyChoosePlayer 处理「选择一名玩家」的回应：把选中的玩家作为 params["target"] 交回能力。
+//
+// 注意事项：同一个 prompt kind 也用于卡牌效果的目标询问；此时由 applyCardChoice 交回卡牌
+// handler（判据是 Context.Card 非空）。
 func (r *runner) applyChoosePlayer(pending *model.Pending, option model.Option) error {
-	if option.Value.Str == "" || pending.Context.Ability == "" {
+	if option.Value.Str == "" {
+		return fmt.Errorf("engine: choose_player %q: %w", pending.ID, ErrInvalidOption)
+	}
+	if pending.Context.Card != nil {
+		return r.applyCardChoice(pending, option.Value.Str)
+	}
+	if pending.Context.Ability == "" {
 		return fmt.Errorf("engine: choose_player %q: %w", pending.ID, ErrInvalidOption)
 	}
 	return r.execAbility(Action{

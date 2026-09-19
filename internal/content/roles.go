@@ -51,6 +51,13 @@ const (
 	HandlerMoriyaUndergroundRose = "moriya_underground_rose"  // 地底蔷薇：骰目对应场所的全体玩家受到 3 点伤害
 	HandlerMoriyaIncidentOccurs  = "moriya_incident_occurs"   // 异变发生：BOSS 公开身份并把伤害值置 0
 	HandlerKleinjiDamageOne      = "kleinji_damage_one"       // 迁移期夹具卡：命莲寺文本示例（Core README 5.4）
+	HandlerHakureiEienteiHeal    = "hakurei_eientei_heal"     // 永远亭的治疗：给一名其他玩家回复 1d6
+	HandlerHakureiEienteiBad     = "hakurei_eientei_bad"      // 永远亭的医疗事故：把一名玩家的伤害值调至 7
+	HandlerMoriyaServantFlier    = "moriya_servant_flier"     // Servant flier：对一名玩家 2 点伤害并回复自己 1 点
+	HandlerMoriyaLittleDevil     = "moriya_little_devil"      // 出现失误的小恶魔：交出一件装备或自己受 1 点
+	HandlerMoriyaPatchouliMagic  = "moriya_patchouli_magic"   // 帕秋莉的大魔法：自己与目标各受 2 点
+	HandlerMoriyaCursedDoll      = "moriya_cursed_doll"       // 诅咒的毒人偶：六面骰决定谁受 3 点
+	HandlerMoriyaKaguyaTreasure  = "moriya_kaguya_treasure"   // 辉夜的宝物收集：获得场上的一件装备
 )
 
 // Roles 返回 16 名角色的数据表，按规则 §四 逐项抄录。

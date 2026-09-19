@@ -726,6 +726,50 @@ func (r *runner) AskPlayer(owner, abilityID, text string, candidates []string) e
 	return nil
 }
 
+// AskCardPlayer 挂起卡牌效果的目标询问；回应后由 applyChoosePlayer 交回卡牌 handler。
+func (r *runner) AskCardPlayer(owner, cardID, text string, candidates []string) error {
+	return r.askCard(model.PromptChoosePlayer, owner, cardID, text, candidates)
+}
+
+// AskCardEquipment 挂起卡牌效果的装备询问；回应后由 applyChooseEquipment 交回卡牌 handler。
+func (r *runner) AskCardEquipment(owner, cardID, text string, candidates []string) error {
+	return r.askCard(model.PromptChooseEquipment, owner, cardID, text, candidates)
+}
+
+// askCard 是卡牌询问的公共实现。
+//
+// 注意事项：上下文只记卡牌 id（Context.Card）；效果发起者就是回答者（pending.Player），
+// 因此不占用 PromptContext.Player —— 那个字段在能力询问里表示「目标」。
+func (r *runner) askCard(kind model.PromptKind, owner, cardID, text string, candidates []string) error {
+	if r.game.Pending != nil {
+		return fmt.Errorf("engine: ask card %q: pending exists: %w", cardID, ErrIllegalAction)
+	}
+	if cardID == "" || len(candidates) == 0 {
+		return fmt.Errorf("engine: ask card %q: no candidates: %w", cardID, ErrIllegalAction)
+	}
+	options := make([]model.Option, 0, len(candidates))
+	for _, candidate := range candidates {
+		options = append(options, strOption(candidate, r.choiceLabel(candidate)))
+	}
+	r.pushPrompt(kind, owner, text, options, model.PromptContext{
+		Card:       &model.CardRef{ID: cardID},
+		Candidates: candidates,
+		Reason:     "card_effect",
+	})
+	return nil
+}
+
+// choiceLabel 为候选 id 生成显示文本：玩家优先取名字，卡牌取卡名，都取不到就用 id 本身。
+func (r *runner) choiceLabel(id string) string {
+	if player := playerByID(r.game, id); player != nil && player.Name != "" {
+		return player.Name
+	}
+	if card, ok := r.engine.content.Card(id); ok && card.Name != "" {
+		return card.Name
+	}
+	return id
+}
+
 // AddUse 记一次能力使用（由 handler 在效果真正生效时调用）。
 func (r *runner) AddUse(abilityID string) {
 	p := playerByID(r.game, r.useOwner)
