@@ -234,16 +234,19 @@ func TestEvaluate_CirnoSurvive(t *testing.T) {
 
 func TestEvaluate_KaguyaEquipmentThreshold(t *testing.T) {
 	tests := []struct {
-		name   string
-		count  int
-		adjust bool
-		want   bool
+		name    string
+		count   int
+		adjust  bool
+		players int
+		want    bool
 	}{
 		{name: "four_normal", count: 4, want: true},
 		{name: "three_normal", count: 3, want: false},
 		{name: "three_adjusted", count: 3, adjust: true, want: true},
 		{name: "two_adjusted", count: 2, adjust: true, want: false},
 		{name: "duplicates_count_once", count: 4, want: false},
+		// 规则 §三：该选择规则限定 3~5 人，6 人局不生效。
+		{name: "three_adjusted_six_players", count: 3, adjust: true, players: 6, want: false},
 	}
 
 	for _, tt := range tests {
@@ -256,7 +259,10 @@ func TestEvaluate_KaguyaEquipmentThreshold(t *testing.T) {
 				}
 				kaguya.Equipment = append(kaguya.Equipment, id)
 			}
-			game := newGame(kaguya, newPlayer("p-2", model.RoleRemilia, 1, 1))
+			game := newGame(kaguya, newPlayer("p-2", model.RoleRemilia, 1, 1), newPlayer("p-3", model.RoleReimu, 2, 2))
+			for index := 3; index < tt.players; index++ {
+				game.Players = append(game.Players, newPlayer("p-"+string(rune('0'+index)), model.RoleReimu, index, 2))
+			}
 			game.Ruleset = model.Ruleset{Mode: model.ModeNormal, HimeKomeAdjust: tt.adjust}
 
 			_, ok := rules.Evaluate(game, fixedRoles(), false)
@@ -271,15 +277,18 @@ func TestEvaluate_KomachiKillsThreshold(t *testing.T) {
 	killRecord := model.KillRecord{Player: "p-x", HP: 11}
 
 	tests := []struct {
-		name   string
-		count  int
-		adjust bool
-		want   bool
+		name    string
+		count   int
+		adjust  bool
+		players int
+		want    bool
 	}{
 		{name: "three_normal", count: 3, want: true},
 		{name: "two_normal", count: 2, want: false},
 		{name: "two_adjusted", count: 2, adjust: true, want: true},
 		{name: "one_adjusted", count: 1, adjust: true, want: false},
+		// 规则 §三：该选择规则限定 3~5 人，6 人局不生效。
+		{name: "two_adjusted_six_players", count: 2, adjust: true, players: 6, want: false},
 	}
 
 	for _, tt := range tests {
@@ -288,7 +297,13 @@ func TestEvaluate_KomachiKillsThreshold(t *testing.T) {
 			for i := 0; i < tt.count; i++ {
 				komachi.Kills = append(komachi.Kills, killRecord)
 			}
-			game := newGame(komachi, newPlayer("p-2", model.RoleRemilia, 1, 1))
+			game := newGame(komachi, newPlayer("p-2", model.RoleRemilia, 1, 1), newPlayer("p-3", model.RoleReimu, 2, 2))
+			// Komachi 的用例只关心「击杀数 → 阈值」，这里补足到 6 人以覆盖「6 人局不生效」。
+			if tt.players > 3 {
+				for index := 3; index < tt.players; index++ {
+					game.Players = append(game.Players, newPlayer("p-"+string(rune('0'+index)), model.RoleReimu, index, 2))
+				}
+			}
 			game.Ruleset = model.Ruleset{Mode: model.ModeNormal, HimeKomeAdjust: tt.adjust}
 
 			_, ok := rules.Evaluate(game, fixedRoles(), false)

@@ -206,16 +206,26 @@ func TestRuleset_Normalize(t *testing.T) {
 	tests := []struct {
 		name string
 		in   model.Ruleset
-		want model.Mode
+		want model.Ruleset
 	}{
-		{name: "empty_mode", in: model.Ruleset{}, want: model.ModeBasic},
-		{name: "keeps_normal", in: model.Ruleset{Mode: model.ModeNormal}, want: model.ModeNormal},
+		{name: "empty_mode", in: model.Ruleset{}, want: model.Ruleset{Mode: model.ModeBasic}},
+		{name: "keeps_normal", in: model.Ruleset{Mode: model.ModeNormal}, want: model.Ruleset{Mode: model.ModeNormal}},
+		{
+			name: "basic 关闭能力（README 4.3：基础规则无特殊能力）",
+			in:   model.Ruleset{Mode: model.ModeBasic, Abilities: true},
+			want: model.Ruleset{Mode: model.ModeBasic, Abilities: false},
+		},
+		{
+			name: "normal 保留能力与其它选择规则",
+			in:   model.Ruleset{Mode: model.ModeNormal, Abilities: true, ShortTime: true, HimeKomeAdjust: true},
+			want: model.Ruleset{Mode: model.ModeNormal, Abilities: true, ShortTime: true, HimeKomeAdjust: true},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.in.Normalize().Mode; got != tt.want {
-				t.Errorf("Normalize().Mode = %q, want %q", got, tt.want)
+			if got := tt.in.Normalize(); got != tt.want {
+				t.Errorf("Normalize() = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

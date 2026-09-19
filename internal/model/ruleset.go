@@ -23,10 +23,29 @@ type Ruleset struct {
 	HimeKomeAdjust  bool `json:"hime_kome_adjust"` // 选择规则「辉夜 4→3 / 小町 3→2」
 }
 
-// Normalize 补齐零值：mode 为空时按 basic 处理（Core README 4.3 的默认值）。
+// Normalize 补齐零值，并消除自相矛盾的组合（Core README 4.3）。
+//
+// 规则：
+//   - mode 为空按 basic 处理；
+//   - basic 是「基础规则，无特殊能力」，因此 basic 下强制关闭能力开关 —— 否则会出现
+//     「声明基础规则、却按能力结算」的局面；
+//   - 其余开关按客户端给出的取值保留（人数相关的适用条件见 HimeKomeApplies）。
 func (rs Ruleset) Normalize() Ruleset {
 	if rs.Mode == "" {
 		rs.Mode = ModeBasic
 	}
+	if rs.Mode == ModeBasic {
+		rs.Abilities = false
+	}
 	return rs
+}
+
+// HimeKomeApplies 报告「辉夜 4→3 / 小町 3→2」这条选择规则在本局是否生效。
+//
+// 参数：
+//   - playerCount int：本局人数。
+//
+// 返回值：开关打开且人数为 3~5 时返回 true（规则 §三：该选择规则限定 3~5 人）。
+func (rs Ruleset) HimeKomeApplies(playerCount int) bool {
+	return rs.HimeKomeAdjust && playerCount >= 3 && playerCount <= 5
 }

@@ -183,7 +183,7 @@ func (cp *checkpoint) personalWin(p *model.Player) bool {
 
 // kaguyaThreshold 返回辉夜需要的装备件数（受 hime_kome_adjust 影响）。
 func (cp *checkpoint) kaguyaThreshold() int {
-	if cp.game.Ruleset.HimeKomeAdjust {
+	if cp.game.Ruleset.HimeKomeApplies(len(cp.game.Players)) {
 		return KaguyaEquipmentAdjust
 	}
 	return KaguyaEquipmentNormal
@@ -191,7 +191,7 @@ func (cp *checkpoint) kaguyaThreshold() int {
 
 // komachiThreshold 返回小町需要的击杀人数（受 hime_kome_adjust 影响）。
 func (cp *checkpoint) komachiThreshold() int {
-	if cp.game.Ruleset.HimeKomeAdjust {
+	if cp.game.Ruleset.HimeKomeApplies(len(cp.game.Players)) {
 		return KomachiKillsAdjust
 	}
 	return KomachiKillsNormal

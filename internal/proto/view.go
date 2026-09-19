@@ -127,7 +127,7 @@ func buildPrivate(g *model.Game, set *content.Set, p *model.Player) Private {
 			Name:         role.Name,
 			Camp:         string(role.Camp),
 			HP:           role.HP,
-			WinCondition: content.WinConditionText(role.ID, g.Ruleset),
+			WinCondition: content.WinConditionText(role.ID, g.Ruleset, len(g.Players)),
 			Revealed:     p.Revealed,
 		}
 	}

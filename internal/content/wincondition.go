@@ -29,16 +29,17 @@ var winConditionTexts = map[string]string{
 // 参数：
 //   - roleID string：角色 id。
 //   - rs model.Ruleset：本局规则开关——选择规则「辉夜道具数改 3 / 小町杀害数改 2」会改写对应角色的文本（G-1）。
+//   - playerCount int：本局人数（该选择规则限定 3~5 人生效）。
 //
 // 返回值：玩家可见的胜利条件文本；角色未登记时返回空串。
-func WinConditionText(roleID string, rs model.Ruleset) string {
+func WinConditionText(roleID string, rs model.Ruleset, playerCount int) string {
 	switch roleID {
 	case model.RoleKaguya:
-		if rs.HimeKomeAdjust {
+		if rs.HimeKomeApplies(playerCount) {
 			return "持有 3 种以上的装备品"
 		}
 	case model.RoleKomachi:
-		if rs.HimeKomeAdjust {
+		if rs.HimeKomeApplies(playerCount) {
 			return "以自己的攻击使 2 名以上角色死亡"
 		}
 	}
