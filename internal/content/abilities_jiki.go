@@ -86,7 +86,7 @@ func handleSakuyaEternalMeek(effects Effects, owner string, params map[string]st
 	if err := effects.LoseEquipment(target, cardID); err != nil {
 		return err
 	}
-	return effects.GainEquipment(owner, cardID)
+	return effects.GainEquipment(owner, cardID, "")
 }
 
 // handleYoumuSatelliteSlash 实现妖梦「待宵反射卫星斩」。

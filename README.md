@@ -275,7 +275,8 @@ Server 只做三件事：
   "phase": "running",
   "mode": "normal",
   "round": 3,
-  "turn": { "player": "p-1", "step": "attack", "extra_turns": 0 },
+  "turn": { "player": "p-1", "step": "attack", "extra_turns": 0,
+            "legal_attack_targets": ["p-2"] },
   "board": {
     "places": [
       { "slot": 0, "place": "human_village", "name": "人类村落", "numbers": [3, 9], "players": ["p-2"] }

@@ -38,17 +38,13 @@ func (r *runner) kleinGive(giver, target string) error {
 		return err
 	}
 
+	// 抽卡只发生一次：记录与私有事件都在这里发，交付路径不再重复（见 kleinDeliver）。
+	r.announceKleinDraw(giver, card)
+
 	// 装备型命莲寺卡（法力经典）：卡面写明「当你获得这张牌的时候，你可以将其置于你的装备区内」，
 	// 因此先由抽卡者选择留下还是照常交付（交给他人时没有效果）。
 	if card.Kind == model.CardEquipment {
 		ref := model.CardRef{ID: card.ID, Text: card.Text}
-		r.emitPrivate(model.EventKleinDrawn, []string{giver}, model.EventData{
-			Player:    giver,
-			Deck:      model.DeckKleinji,
-			Card:      &ref,
-			Direction: model.KleinDirectionDrawn,
-		})
-		r.rememberKlein(giver, model.KleinDirectionDrawn, card)
 		r.pushPrompt(model.PromptYesNo, giver, "把「"+card.Name+"」置于你的装备区？",
 			[]model.Option{boolOption(true, "置于装备区"), boolOption(false, "交给其他玩家")},
 			model.PromptContext{Card: &ref, Player: giver, Candidates: []string{target}, Reason: "klein_keep"})
@@ -58,8 +54,11 @@ func (r *runner) kleinGive(giver, target string) error {
 	return r.kleinDeliver(giver, target, card)
 }
 
-// kleinDeliver 把已抽到的命莲寺卡交给 target：随机事件 + 私有卡面 + 遵从宣言询问。
-func (r *runner) kleinDeliver(giver, target string, card model.Card) error {
+// announceKleinDraw 记录「某人抽到了某张命莲寺卡」：私有 klein_drawn 事件 + 私有记忆。
+//
+// 注意事项：抽卡只发生一次，因此这一段只能由 kleinGive 调用；交付路径（kleinDeliver）
+// 与「法力经典留下装备」路径都不再重复发。
+func (r *runner) announceKleinDraw(giver string, card model.Card) {
 	ref := model.CardRef{ID: card.ID, Text: card.Text}
 	r.emitPrivate(model.EventKleinDrawn, []string{giver}, model.EventData{
 		Player:    giver,
@@ -68,7 +67,13 @@ func (r *runner) kleinDeliver(giver, target string, card model.Card) error {
 		Direction: model.KleinDirectionDrawn,
 	})
 	r.rememberKlein(giver, model.KleinDirectionDrawn, card)
+}
 
+// kleinDeliver 把**已抽到**的命莲寺卡交给 target：私有卡面 + 遵从宣言询问。
+//
+// 注意事项：klein_drawn 由 kleinGive 的 announceKleinDraw 发过，这里不重复。
+func (r *runner) kleinDeliver(giver, target string, card model.Card) error {
+	ref := model.CardRef{ID: card.ID, Text: card.Text}
 	r.emitPrivate(model.EventKleinGiven, []string{giver, target}, model.EventData{
 		Player: giver,
 		Target: target,

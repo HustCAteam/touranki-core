@@ -138,10 +138,17 @@ func TestKleinji_EquipmentTransfer(t *testing.T) {
 		playerByID(g, target).Equipment = []string{"moriya_reaper_scythe"}
 
 		drawKleinji(t, e, g, "kleinji_e1", target)
-		respondKlein(t, e, g, "obey")
+		events := respondKlein(t, e, g, "obey")
 
 		if got := playerByID(g, target).Equipment; len(got) != 0 {
 			t.Errorf("收卡者装备 = %v, want 空（已交出）", got)
+		}
+		// 事件流必须与状态一一对应：一次转移 = 一条失去 + 一条获得（曾多发一条同名获得事件，
+		// 按增量重建状态的客户端会把同一件装备挂两次）。
+		assertEventCount(t, events, model.EventEquipmentLost, 1)
+		assertEventCount(t, events, model.EventEquipmentGained, 1)
+		if gained := lastEventOf(events, model.EventEquipmentGained); gained != nil && gained.Data.By != target {
+			t.Errorf("equipment_gained 的 by = %q, want %q（来源是收卡者）", gained.Data.By, target)
 		}
 		if got := playerByID(g, giver).Equipment; len(got) != 1 || got[0] != "moriya_reaper_scythe" {
 			t.Errorf("递卡者装备 = %v, want [moriya_reaper_scythe]", got)
@@ -276,6 +283,82 @@ func TestKleinji_HourinScripture(t *testing.T) {
 	if g.Pending == nil || g.Pending.Kind != model.PromptKleinResolve || g.Pending.Player != chosen {
 		t.Errorf("pending = %+v, want the chosen player %q to resolve a kleinji card", g.Pending, chosen)
 	}
+}
+
+// TestKleinji_HourinScriptureHandOver 验收法力经典的「交给其他玩家」分支：抽卡记录只出现一次。
+//
+// 背景：装备型命莲寺卡先要问「留下还是交付」，抽卡本身只发生一次，因此 klein_drawn 事件与
+// 私有 klein_memory 都只能有一条（曾因为交付路径重复记录而出现两条）。
+func TestKleinji_HourinScriptureHandOver(t *testing.T) {
+	e := newEngine()
+	g, giver, target := kleinSetup(t, e, 107, model.RoleRemilia)
+
+	drawn := drawKleinji(t, e, g, "kleinji_hourin_scripture", target)
+	if g.Pending == nil || g.Pending.Kind != model.PromptYesNo {
+		t.Fatalf("pending = %+v, want the keep prompt", g.Pending)
+	}
+
+	// 选择「交给其他玩家」：走正常的命莲寺交付流程。
+	var handOver model.OptionValue
+	for _, option := range g.Pending.Options {
+		if option.Value.Bool != nil && !*option.Value.Bool {
+			handOver = option.Value
+		}
+	}
+	events := doOK(t, e, g, engine.Action{
+		Type: engine.ActionRespond, From: giver, PromptID: g.Pending.ID, Value: handOver,
+	})
+
+	// 抽卡事件在「场所抽牌」那一步发出，回应的这一步只应出现交付事件；两步合起来只有一条 drawn。
+	assertEventCount(t, append(drawn, events...), model.EventKleinDrawn, 1)
+	assertEventCount(t, events, model.EventKleinGiven, 1)
+	if drawn := drawnRecords(playerByID(g, giver)); drawn != 1 {
+		t.Errorf("递卡者的 klein_memory 抽到记录 = %d 条, want 1 条", drawn)
+	}
+	if g.Pending == nil || g.Pending.Kind != model.PromptKleinResolve || g.Pending.Player != target {
+		t.Errorf("pending = %+v, want the receiver %q to resolve", g.Pending, target)
+	}
+	if got := playerByID(g, giver).Equipment; len(got) != 0 {
+		t.Errorf("选择交付后装备区 = %v, want 空", got)
+	}
+}
+
+// drawnRecords 统计某玩家私有记忆里「抽到」的记录条数。
+func drawnRecords(p *model.Player) int {
+	if p == nil {
+		return 0
+	}
+	count := 0
+	for _, record := range p.KleinMemory {
+		if record.Direction == model.KleinDirectionDrawn {
+			count++
+		}
+	}
+	return count
+}
+
+// assertEventCount 断言事件列表里某类型事件的条数。
+func assertEventCount(t *testing.T, events []model.Event, want model.EventType, count int) {
+	t.Helper()
+	got := 0
+	for _, event := range events {
+		if event.Type == want {
+			got++
+		}
+	}
+	if got != count {
+		t.Errorf("%s 事件 = %d 条, want %d 条（events=%v）", want, got, count, eventTypes(events))
+	}
+}
+
+// lastEventOf 返回某类型事件的最后一条（没有时返回 nil）。
+func lastEventOf(events []model.Event, want model.EventType) *model.Event {
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Type == want {
+			return &events[i]
+		}
+	}
+	return nil
 }
 
 // TestKleinji_DeckIsFullyImplemented 检查发牌用的命莲寺卡都有 handler（没有留在 Pending 的卡）。

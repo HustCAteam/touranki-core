@@ -253,11 +253,7 @@ func handleLittleDevil(effects Effects, card model.Card, owner, target string) e
 	if err := effects.LoseEquipment(owner, handed); err != nil {
 		return err
 	}
-	if err := effects.GainEquipment(target, handed); err != nil {
-		return err
-	}
-	effects.Emit(model.EventEquipmentGained, model.EventData{Player: target, CardID: handed, By: owner})
-	return nil
+	return effects.GainEquipment(target, handed, owner)
 }
 
 // handlePatchouliMagic 实现守矢神社卡「帕秋莉的大魔法」：自己与指定的一名其他玩家同时受到 2 点伤害。
@@ -321,7 +317,7 @@ func handleKaguyaTreasure(effects Effects, card model.Card, owner, target string
 	if err := effects.LoseEquipment(holder, target); err != nil {
 		return err
 	}
-	return effects.GainEquipment(owner, target)
+	return effects.GainEquipment(owner, target, "")
 }
 
 // ---- 卡牌效果用到的查询与工具 ----

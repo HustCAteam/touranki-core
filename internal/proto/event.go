@@ -24,30 +24,32 @@ type Event struct {
 // 注意事项：与 model.EventData 字段一一对应，但作为协议契约独立定义（J-2）：
 // 模型内部字段调整不应直接改变对外协议。
 type EventData struct {
-	Player    string        `json:"player,omitempty"`
-	Target    string        `json:"target,omitempty"`
-	By        string        `json:"by,omitempty"`
-	Cause     string        `json:"cause,omitempty"`
-	Place     string        `json:"place,omitempty"`
-	Deck      string        `json:"deck,omitempty"`
-	Ability   string        `json:"ability,omitempty"`
-	D4        int           `json:"d4,omitempty"`
-	D6        int           `json:"d6,omitempty"`
-	Sum       int           `json:"sum,omitempty"`
-	FromSlot  *int          `json:"from_slot,omitempty"`
-	ToSlot    *int          `json:"to_slot,omitempty"`
-	Slot      *int          `json:"slot,omitempty"`
-	Amount    *int          `json:"amount,omitempty"`
-	After     *int          `json:"after,omitempty"`
-	Card      *CardBrief    `json:"card,omitempty"`
-	CardID    string        `json:"card_id,omitempty"`
-	Cards     []string      `json:"cards,omitempty"`
-	Direction string        `json:"direction,omitempty"`
-	Reason    string        `json:"reason,omitempty"`
-	Winners   []WinnerState `json:"winners,omitempty"`
-	Judge     string        `json:"judge,omitempty"`
-	Round     int           `json:"round,omitempty"`
-	Seed      *int64        `json:"seed,omitempty"`
+	Player    string     `json:"player,omitempty"`
+	Target    string     `json:"target,omitempty"`
+	By        string     `json:"by,omitempty"`
+	Cause     string     `json:"cause,omitempty"`
+	Place     string     `json:"place,omitempty"`
+	Deck      string     `json:"deck,omitempty"`
+	Ability   string     `json:"ability,omitempty"`
+	D4        int        `json:"d4,omitempty"`
+	D6        int        `json:"d6,omitempty"`
+	Sum       int        `json:"sum,omitempty"`
+	FromSlot  *int       `json:"from_slot,omitempty"`
+	ToSlot    *int       `json:"to_slot,omitempty"`
+	Slot      *int       `json:"slot,omitempty"`
+	Amount    *int       `json:"amount,omitempty"`
+	After     *int       `json:"after,omitempty"`
+	Card      *CardBrief `json:"card,omitempty"`
+	CardID    string     `json:"card_id,omitempty"`
+	Cards     []string   `json:"cards,omitempty"`
+	Direction string     `json:"direction,omitempty"`
+	// Role 是角色 id：私有 revealed 事件（南无三把角色卡交给递卡者）靠它传达身份。
+	Role    string        `json:"role,omitempty"`
+	Reason  string        `json:"reason,omitempty"`
+	Winners []WinnerState `json:"winners,omitempty"`
+	Judge   string        `json:"judge,omitempty"`
+	Round   int           `json:"round,omitempty"`
+	Seed    *int64        `json:"seed,omitempty"`
 }
 
 // CardBrief 是卡牌引用 DTO：id + 卡面文本。
@@ -147,6 +149,7 @@ func buildEventData(data model.EventData) EventData {
 		After:     data.After,
 		CardID:    data.CardID,
 		Direction: data.Direction,
+		Role:      data.Role,
 		Reason:    data.Reason,
 		Judge:     data.Judge,
 		Round:     data.Round,
@@ -164,4 +167,6 @@ func buildEventData(data model.EventData) EventData {
 	return built
 }
 
-// revealedRole/findPlayer/roleName 已移除：事件只带玩家 id，角色信息从 state 读取（避免事件泄露私有信息）。
+// 关于角色信息：公开的 revealed 事件不带角色 id（角色信息从 state 读取，避免投影层两处漂移）；
+// 只有**私有** revealed 事件（南无三，发给递卡者与收卡者本人）才带 Role —— 它是这张卡的唯一
+// 交付途径，收卡者不会因此变成公开状态（见 engine.ShowRoleTo）。

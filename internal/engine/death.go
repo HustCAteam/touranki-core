@@ -143,7 +143,7 @@ func (r *runner) takeAllLoot(killer, victim *model.Player) error {
 		if err := r.LoseEquipment(victim.ID, cardID); err != nil {
 			return err
 		}
-		if err := r.GainEquipment(killer.ID, cardID); err != nil {
+		if err := r.GainEquipment(killer.ID, cardID, ""); err != nil {
 			return err
 		}
 	}

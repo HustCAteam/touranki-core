@@ -548,7 +548,7 @@ func (r *runner) Discard(deck model.DeckID, cardID string) {
 // 注意事项：装备所有权的转移可能即时达成辉夜「持有 4 种装备」的胜利条件（规则 §二・胜负：
 // 达成条件的瞬间游戏结束；DESIGN 4.5 的检查点也覆盖装备转移），因此这里置位胜负检查标记，
 // 由调度循环在帧边界消费；这里不直接压帧，以免打乱调用方（场所帧 / 死亡帧）的弹栈顺序。
-func (r *runner) GainEquipment(player string, cardID string) error {
+func (r *runner) GainEquipment(player string, cardID string, by string) error {
 	p := playerByID(r.game, player)
 	if p == nil {
 		return fmt.Errorf("engine: gain equipment %q: %w", player, ErrIllegalAction)
@@ -558,6 +558,7 @@ func (r *runner) GainEquipment(player string, cardID string) error {
 	r.emit(model.EventEquipmentGained, model.VisibilityPublic, nil, model.EventData{
 		Player: player,
 		CardID: cardID,
+		By:     by,
 	})
 	r.game.WinCheckNeeded = true
 	return nil

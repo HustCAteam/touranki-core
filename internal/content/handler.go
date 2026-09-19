@@ -34,8 +34,9 @@ type Effects interface {
 	Reveal(player string) error
 	// Draw 从卡组抽一张牌交给玩家，返回抽到的卡牌引用；卡组耗尽时按规则决定是否补充。
 	Draw(deck model.DeckID, player string) (model.CardRef, error)
-	// GainEquipment 让玩家获得一件装备。
-	GainEquipment(player string, cardID string) error
+	// GainEquipment 让玩家获得一件装备；by 是装备的来源玩家 id（转移类效果填发起者，
+	// 抽卡 / 战利品等没有来源时填空）。实现只发一条 equipment_gained 事件。
+	GainEquipment(player string, cardID string, by string) error
 	// LoseEquipment 让玩家失去一件装备。
 	LoseEquipment(player string, cardID string) error
 	// PushPrompt 挂起一个待处理选择；同一时刻最多一个。

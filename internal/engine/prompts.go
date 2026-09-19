@@ -55,7 +55,7 @@ func (r *runner) applyKleinKeep(pending *model.Pending, option model.Option) err
 		return fmt.Errorf("engine: klein keep %q: unknown card %q: %w", pending.ID, pending.Context.Card.ID, ErrIllegalAction)
 	}
 	if *option.Value.Bool {
-		return r.GainEquipment(pending.Player, card.ID)
+		return r.GainEquipment(pending.Player, card.ID, "")
 	}
 	target := pending.Player
 	if len(pending.Context.Candidates) > 0 {
@@ -156,7 +156,7 @@ func (r *runner) applyLootChoice(pending *model.Pending, option model.Option) er
 	if err := r.LoseEquipment(victim.ID, cardID); err != nil {
 		return err
 	}
-	if err := r.GainEquipment(pending.Player, cardID); err != nil {
+	if err := r.GainEquipment(pending.Player, cardID, ""); err != nil {
 		return err
 	}
 	r.emit(model.EventLoot, model.VisibilityPublic, nil, model.EventData{

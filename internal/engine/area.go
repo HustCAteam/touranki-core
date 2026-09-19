@@ -160,7 +160,7 @@ func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 
 	switch card.Kind {
 	case model.CardEquipment:
-		if err := r.GainEquipment(frame.Player, card.ID); err != nil {
+		if err := r.GainEquipment(frame.Player, card.ID, ""); err != nil {
 			return frameWaiting, err
 		}
 	default:
@@ -256,7 +256,7 @@ func (r *runner) areaMagicForest(frame model.Frame) (frameStatus, error) {
 	if err := r.LoseEquipment(owner, cardID); err != nil {
 		return frameWaiting, err
 	}
-	if err := r.GainEquipment(frame.Player, cardID); err != nil {
+	if err := r.GainEquipment(frame.Player, cardID, ""); err != nil {
 		return frameWaiting, err
 	}
 	r.finishArea()

@@ -173,9 +173,5 @@ func transferEquipment(effects Effects, from, to, cardID string) error {
 	if err := effects.LoseEquipment(from, cardID); err != nil {
 		return err
 	}
-	if err := effects.GainEquipment(to, cardID); err != nil {
-		return err
-	}
-	effects.Emit(model.EventEquipmentGained, model.EventData{Player: to, CardID: cardID, By: from})
-	return nil
+	return effects.GainEquipment(to, cardID, from)
 }

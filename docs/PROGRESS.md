@@ -194,6 +194,25 @@ JSON 请求
 | 代价 | 两副卡组张数变化（16→8、16→15）→ 洗牌消耗的随机数再次变化 → 14 组剧本**再次重选种子**（同一套「语义重驱动」流程，见 §4.5.3），README §6 示例与两个示例回归用例同步更新 |
 | 结果 | 三副卡组都不再有占位卡：博丽 8 / 守矢 15 / 命莲寺 20；日志里不再出现 `card handler not implemented` |
 
+### 4.7 独立 review 后的三处修复（2026-09-19）
+
+用两个只读 reviewer 分别审 core 与 server 的近期改动，core 侧报了 3 条，全部核对为真并修掉：
+
+| 问题 | 现象 | 修法 |
+| :--- | :--- | :--- |
+| **南无三在协议层丢身份**（P1） | 引擎发的私有 `revealed` 事件带 `Data.Role`，但 `proto.EventData` 没有 `role` 字段 → 投影静默丢弃，递卡者的客户端永远拿不到身份，整张卡对协议消费方等于无效果 | `proto.EventData` 增加 `Role` 并映射；`internal/proto/event_role_test.go` 守住（变异验证：删掉映射即失败） |
+| 装备转移重复发事件 | `transferEquipment` 先 `GainEquipment`（已发一条 `equipment_gained`）再补发一条同名事件 → 一次转移出现两条 `equipment_gained`（旧的「出现失误的小恶魔」也有同样写法） | `Effects.GainEquipment(player, cardID, by)` 带上来源，实现只发一条事件；两个 handler 去掉补发的 Emit |
+| 法力经典交付重复记抽卡 | 抽卡事件与 `klein_memory` 在「留下/交付」之前发过一次，交付路径又发一次 → 递卡者看到两条 `klein_drawn` | 抽出 `announceKleinDraw`（只在 `kleinGive` 调用一次），`kleinDeliver` 只发交付事件 |
+
+顺带新增 `state.turn.legal_attack_targets`（公开信息：当前回合玩家能打的人）—— 见 §4.8 的 server 侧问题。
+
+### 4.8 超时代打的两个连锁问题（server 侧，core 配合）
+
+| 问题 | 现象 | 修法 |
+| :--- | :--- | :--- |
+| 候选循环把「被拒」当「成功」 | `applyAction` 在 Core 拒绝动作时返回 nil（它只把 response 回给玩家），server 的候选循环拿返回值当失败信号 → 第一个候选（`pass`）被拒后即判定成功，攻击回退**从不执行**，房间按 1 Hz 反复重试同一个被拒的 pass | `applyAction` 改为返回 `(applied bool, apiErr *Error)`；候选循环按 `applied` 判断 |
+| 修复上一条后会永久卡死 | 攻击不是「任选一个目标」：持有「歌仙与动物」时必须**正好**命中射程内全体，单目标会被 Core 拒绝，而「火の鳥」又不允许 pass → 所有候选都失败，房间无限顺延时限 | core 在 `state.turn` 暴露 `legal_attack_targets`；server 的候选变成 `pass` → 逐个合法目标 → 「射程内全体」，两端各有测试（含变异验证） |
+
 ---
 
 ## 5. 验证方式

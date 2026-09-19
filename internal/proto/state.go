@@ -3,6 +3,7 @@ package proto
 import (
 	"touranki-core/internal/content"
 	"touranki-core/internal/model"
+	"touranki-core/internal/rules"
 )
 
 // State 是公开状态（Core README 5.2）。
@@ -30,6 +31,12 @@ type TurnState struct {
 	Player     string `json:"player"`
 	Step       string `json:"step"`
 	ExtraTurns int    `json:"extra_turns"`
+	// LegalAttackTargets 是当前回合玩家此刻可以攻击的玩家 id（射程内的存活玩家）。
+	//
+	// 用途：攻击规则不是「任选一个」—— 持有「歌仙与动物」时必须正好命中射程内全体，
+	// 因此调用方（前端提示、Server 的超时代打）需要知道这一组人是谁。全部是公开信息
+	// （位置与射程对着所有人的状态都是可见的），不涉及隐藏信息。
+	LegalAttackTargets []string `json:"legal_attack_targets,omitempty"`
 }
 
 // BoardState 是棋盘公开信息。
@@ -110,10 +117,15 @@ func BuildState(g *model.Game, set *content.Set, debug bool) State {
 	}
 
 	state := State{
-		Phase:   string(g.Phase),
-		Mode:    string(g.Ruleset.Mode),
-		Round:   g.Round,
-		Turn:    TurnState{Player: g.Turn.Player, Step: string(g.Turn.Step), ExtraTurns: g.Turn.ExtraTurns},
+		Phase: string(g.Phase),
+		Mode:  string(g.Ruleset.Mode),
+		Round: g.Round,
+		Turn: TurnState{
+			Player:             g.Turn.Player,
+			Step:               string(g.Turn.Step),
+			ExtraTurns:         g.Turn.ExtraTurns,
+			LegalAttackTargets: rules.LegalAttackTargets(g, g.Turn.Player),
+		},
 		Board:   buildBoard(g),
 		Players: buildPlayers(g, set, debug),
 		Decks:   buildDecks(g),
