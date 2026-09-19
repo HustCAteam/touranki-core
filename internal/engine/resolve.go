@@ -24,18 +24,19 @@ const (
 
 // 帧 Stage 取值。空串表示「尚未处理本帧的入口逻辑」。
 const (
-	stageAwaiting   = "awaiting" // 已进入步骤，等待玩家动作
-	stagePrompt     = "prompt"   // 已挂起 Pending，等待玩家回应
-	stageQueue      = "queue"    // 正在逐个询问回合开始能力
-	stageApplied    = "applied"  // 本帧的主体效果已施加，等后续帧结算完再弹出
-	stageCounter    = "counter"  // 伤害帧：反击询问已答复，接下来处理死亡
-	stageSanae      = "sanae"    // 攻击帧：待考虑早苗的重掷
-	stageSanaeAsk   = "sanae_ask"
-	stageKomachi    = "komachi" // 攻击帧：待考虑小町的再攻击
-	stageKomachiAsk = "komachi_ask"
-	stageReimu      = "reimu" // 攻击帧：待考虑灵梦改骰
-	stageReimuAsk   = "reimu_ask"
-	stageDeal       = "deal" // 攻击帧：把伤害落到目标
+	stageAwaiting       = "awaiting"         // 已进入步骤，等待玩家动作
+	stagePrompt         = "prompt"           // 已挂起 Pending，等待玩家回应
+	stageQueue          = "queue"            // 正在逐个询问回合开始能力
+	stageTurnStartCards = "turn_start_cards" // 回合开始：正在触发装备型卡（如法力经典）
+	stageApplied        = "applied"          // 本帧的主体效果已施加，等后续帧结算完再弹出
+	stageCounter        = "counter"          // 伤害帧：反击询问已答复，接下来处理死亡
+	stageSanae          = "sanae"            // 攻击帧：待考虑早苗的重掷
+	stageSanaeAsk       = "sanae_ask"
+	stageKomachi        = "komachi" // 攻击帧：待考虑小町的再攻击
+	stageKomachiAsk     = "komachi_ask"
+	stageReimu          = "reimu" // 攻击帧：待考虑灵梦改骰
+	stageReimuAsk       = "reimu_ask"
+	stageDeal           = "deal" // 攻击帧：把伤害落到目标
 )
 
 // 能力效果引用的数值与标记。
@@ -59,6 +60,13 @@ type runner struct {
 
 	// useOwner 是当前正在执行的能力拥有者：handler 调用 AddUse 时用记次。
 	useOwner string
+
+	// handlerID 是当前正在执行的卡牌 handler id：卡牌 handler 挂起询问（AskCardPlayer /
+	// AskCardEquipment）时记进 prompt 上下文，回应后据此回到同一个 handler。
+	//
+	// 注意事项：装备卡的「回合开始」效果（EquipEffect.TurnStart）与卡牌主效果是不同的
+	// handler，因此不能靠 Context.Card 里的 id 反查卡牌主 handler。
+	handlerID string
 }
 
 // newRunner 构造一次操作的执行上下文。
@@ -753,6 +761,7 @@ func (r *runner) askCard(kind model.PromptKind, owner, cardID, text string, cand
 	}
 	r.pushPrompt(kind, owner, text, options, model.PromptContext{
 		Card:       &model.CardRef{ID: cardID},
+		Handler:    r.handlerID,
 		Candidates: candidates,
 		Reason:     "card_effect",
 	})
@@ -768,6 +777,27 @@ func (r *runner) choiceLabel(id string) string {
 		return card.Name
 	}
 	return id
+}
+
+// ShowRoleTo 把 player 的角色卡展示给 viewer（南无三）。
+//
+// 注意事项：只发一条私有事件（含真实角色 id），不改变公开身份状态。
+func (r *runner) ShowRoleTo(player, viewer string) error {
+	target := playerByID(r.game, player)
+	if target == nil {
+		return fmt.Errorf("engine: show role: unknown player %q: %w", player, ErrIllegalAction)
+	}
+	recipients := []string{viewer}
+	if viewer != player {
+		recipients = append(recipients, player)
+	}
+	r.emitPrivate(model.EventRevealed, recipients, model.EventData{Player: player, Role: target.Role, By: viewer})
+	return nil
+}
+
+// GiveKleinjiCard 抽一张命莲寺卡交给 target（法力经典等效果使用）。
+func (r *runner) GiveKleinjiCard(giver, target string) error {
+	return r.kleinGive(giver, target)
 }
 
 // AddUse 记一次能力使用（由 handler 在效果真正生效时调用）。

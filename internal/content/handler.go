@@ -61,6 +61,12 @@ type Effects interface {
 	ModifyAttackDice(die string, face int) error
 	// GrantRevealPermission 授予「可无视公开限制公开身份」的许可（蕾米莉亚受『サーヴァントフライ』）。
 	GrantRevealPermission(player string)
+	// ShowRoleTo 把 player 的角色卡展示给 viewer（南无三：交给递卡者）。
+	//
+	// 注意事项：这是一次性的私有告知，不改变公开身份状态（Player.Revealed 不变）。
+	ShowRoleTo(player, viewer string) error
+	// GiveKleinjiCard 抽一张命莲寺卡交给 target（命莲寺卡流程：抽卡者看到卡面，收卡者宣言）。
+	GiveKleinjiCard(giver, target string) error
 	// AddUse 记一次能力使用（handler 在真正生效时调用；次数限制由引擎预先校验）。
 	AddUse(abilityID string)
 	// RerollAttack 用给定的骰目重算当前攻击的伤害并结算（早苗「ミラクルフルーツ」）。

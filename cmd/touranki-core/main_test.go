@@ -10,8 +10,10 @@ import (
 
 // session 是覆盖建局 → 开始 → 查询 → 移动的最小会话（seed 固定，便于断言）。
 //
+// 注意事项：seed 9 下先手为 p-2，且其第一次移动掷出合计 7（需要选择目的地）；换种子会换先手。
+//
 // 注意事项：CLI 是逐行处理的，因此每条请求必须写在同一行里。
-const session = `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create","players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],"ruleset":{"mode":"normal","abilities":true},"seed":1}}
+const session = `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create","players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],"ruleset":{"mode":"normal","abilities":true},"seed":9}}
 {"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}
 {"protocol":1,"request_id":"r-3","game_id":"g-1","action":{"type":"state","viewer":"p-2"}}
 {"protocol":1,"request_id":"r-4","game_id":"g-1","from":"p-2","action":{"type":"move","mode":"dice"}}
@@ -93,7 +95,7 @@ func TestRun_Session(t *testing.T) {
 	if lines[2].Seq != lines[1].Seq {
 		t.Errorf("state query changed seq: %d → %d", lines[1].Seq, lines[2].Seq)
 	}
-	// seed 1 的第一次移动掷出合计 7 → 需要选择目的地。
+	// seed 9 的第一次移动掷出合计 7 → 需要选择目的地。
 	if lines[3].Pending == nil || lines[3].Pending.Kind != "choose_place" {
 		t.Errorf("move: pending = %+v, want choose_place", lines[3].Pending)
 	}

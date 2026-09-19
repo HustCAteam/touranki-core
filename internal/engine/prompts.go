@@ -31,12 +31,40 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 		}
 		return r.applyLootChoice(pending, option)
 	case model.PromptYesNo:
+		if pending.Context.Reason == "klein_keep" {
+			return r.applyKleinKeep(pending, option)
+		}
 		return r.applyYesNo(pending, option)
 	case model.PromptChooseDeck:
 		// 人类村落的选择由动作参数（deck）携带，不走 prompt。
 		return fmt.Errorf("engine: prompt %q: %w", pending.Kind, ErrIllegalAction)
 	}
 	return fmt.Errorf("engine: unknown prompt %q: %w", pending.Kind, ErrIllegalAction)
+}
+
+// applyKleinKeep 处理装备型命莲寺卡（法力经典）的「留下还是交付」询问。
+//
+// 规则依据：卡面写明「当你获得这张牌的时候，你可以将其置于你的装备区内」；
+// 选择交付时照常走命莲寺流程（收卡者宣言，交给他人时没有效果）。
+func (r *runner) applyKleinKeep(pending *model.Pending, option model.Option) error {
+	if option.Value.Bool == nil || pending.Context.Card == nil {
+		return fmt.Errorf("engine: klein keep %q: %w", pending.ID, ErrInvalidOption)
+	}
+	card, ok := r.engine.content.Card(pending.Context.Card.ID)
+	if !ok {
+		return fmt.Errorf("engine: klein keep %q: unknown card %q: %w", pending.ID, pending.Context.Card.ID, ErrIllegalAction)
+	}
+	if *option.Value.Bool {
+		return r.GainEquipment(pending.Player, card.ID)
+	}
+	target := pending.Player
+	if len(pending.Context.Candidates) > 0 {
+		target = pending.Context.Candidates[0]
+	}
+	if target == pending.Player {
+		return nil
+	}
+	return r.kleinDeliver(pending.Player, target, card)
 }
 
 // applyCardChoice 处理卡牌效果的目标 / 装备询问：把选择作为 target 交回同一张卡的 handler。
@@ -51,7 +79,11 @@ func (r *runner) applyCardChoice(pending *model.Pending, chosen string) error {
 	if !ok {
 		return fmt.Errorf("engine: card choice %q: unknown card %q: %w", pending.ID, pending.Context.Card.ID, ErrIllegalAction)
 	}
-	return r.applyCardEffect(card, pending.Player, chosen)
+	handlerID := pending.Context.Handler
+	if handlerID == "" {
+		handlerID = card.Handler
+	}
+	return r.applyCardHandler(card, handlerID, pending.Player, chosen)
 }
 
 // applyChooseOption 处理能力自己的选项询问（如笑夜的伤害 / 夺装备、鳺的伤害 / 回复）。

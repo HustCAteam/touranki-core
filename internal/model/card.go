@@ -55,21 +55,43 @@ type EquipEffect struct {
 	ForceAttack bool `json:"force_attack,omitempty"` // 强制：只要有可能就必须宣言攻击
 	AttackAll   bool `json:"attack_all,omitempty"`   // 攻击射程内的全体玩家（歌仙与动物）
 	Optional    bool `json:"optional,omitempty"`     // 由持有人决定是否发动（仅怀表，Q5）
+	// TurnStart 是「自己的回合开始时触发」的卡牌 handler id（如法力经典：抽一张命莲寺卡并使用）。
+	TurnStart string `json:"turn_start,omitempty"`
 }
 
-// KleinEffect 描述命莲寺卡的判定条件与收到卡者遵从指示后的效果。
+// KleinBranch 是命莲寺卡按当前 HP 分段的效果（卡面写法「当前 HP 在 N 以下：回复 X」）。
+type KleinBranch struct {
+	// MaxHP 是命中的当前 HP 上限（含）；0 表示兜底分支（不限上限）。
+	MaxHP int `json:"max_hp,omitempty"`
+	// Heal / Damage 是该分支的回复量与伤害量。
+	Heal   int `json:"heal,omitempty"`
+	Damage int `json:"damage,omitempty"`
+}
+
+// KleinEffect 描述命莲寺卡的判定条件与收到卡者「遵从指示」后的效果。
 //
-// 判定：卡面写着的角色属性（Camp）与 HP 条件（MinHP / MaxHP，闭区间）同时成立时视为「一致」，
-// 收到卡者遵从指示；否则宣言「什么都不会发生」（封兽鵺可以任意颠倒，规则 §四）。
+// 判定（卡面文字）：阵营命中任一项且当前 HP 落在 [MinHP, MaxHP] 内时条件成立；
+// Camps 为空表示适用于所有角色（南无三）。**是否遵从由收到卡者自己宣言**——引擎不校验
+// 宣言与真值是否一致（否则会泄露其阵营，封兽鵺也就无法撒谎，规则 §四）。
 //
-// 注意事项：TODO(OPEN-3)：实物卡面数据未收录，字段按规则书正文的「属性 / HP 条件 + 指示效果」抽象，
-// 补齐卡表时如出现新句式需要同步扩展本结构。
+// 效果：Branches 非空时按当前 HP 选一个分支（顺序命中，兜底分支 MaxHP 为 0）；否则用
+// Damage / Heal 固定值。ZeroDamageDamage 是「当前伤害值为 0 时不回复、改为受到该点数伤害」
+// 的例外条款（D 系列）。GiveEquipment / TakeEquipment 是装备转移（E 系列）。
 type KleinEffect struct {
-	Camp   Camp `json:"camp,omitempty"`   // 卡面写着的角色属性；空表示不按属性判定
-	MinHP  int  `json:"min_hp,omitempty"` // 卡面写着的 HP 下限（含）
-	MaxHP  int  `json:"max_hp,omitempty"` // 卡面写着的 HP 上限（含）
-	Damage int  `json:"damage,omitempty"` // 遵从指示受到的伤害
-	Heal   int  `json:"heal,omitempty"`   // 遵从指示回复的伤害
+	Camps    []Camp        `json:"camps,omitempty"`    // 卡面写着的角色属性；空表示不限阵营
+	MinHP    int           `json:"min_hp,omitempty"`   // 卡面写着的 HP 下限（含）
+	MaxHP    int           `json:"max_hp,omitempty"`   // 卡面写着的 HP 上限（含）
+	Damage   int           `json:"damage,omitempty"`   // 遵从指示受到的伤害（固定值）
+	Heal     int           `json:"heal,omitempty"`     // 遵从指示回复的伤害（固定值）
+	Branches []KleinBranch `json:"branches,omitempty"` // 按当前 HP 分段的效果
+	// ZeroDamageDamage：当前伤害值为 0 时不进行回复，改为受到该点数伤害。
+	ZeroDamageDamage int `json:"zero_damage_damage,omitempty"`
+	// GiveEquipment：命中判定时交给递卡者一件装备；自己没有装备则受到该点数伤害。
+	GiveEquipment int `json:"give_equipment,omitempty"`
+	// TakeEquipment：未命中判定时从递卡者处取走一件装备（递卡者没有装备则无事发生）。
+	TakeEquipment int `json:"take_equipment,omitempty"`
+	// RevealToGiver：把角色卡交给递卡者（南无三）——只对递卡者显示真实身份。
+	RevealToGiver bool `json:"reveal_to_giver,omitempty"`
 }
 
 // Deck 是一副卡组的真值：剩余牌序与弃牌堆。

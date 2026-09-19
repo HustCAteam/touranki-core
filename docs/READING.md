@@ -148,11 +148,14 @@ go test -run TestScenarios/s25_privacy_views -v .
 
 ## 8. 已知的坑（读代码时别被误导）
 
-- `internal/content/deck.go` 的 `migrationDeckSize`：卡面效果尚未全部落地，卡组用占位卡补足到
-  16 张，以保证洗牌消耗的随机数不变、既有剧本不集体漂移。**全部卡面落地后要删掉。**
+- `internal/content/deck.go` 的 `migrationDeckSize`：**博丽 / 守矢**两副卡组的效果尚未全部落地，
+  仍用占位卡补足到 16 张（命莲寺已经改用真实卡面的 20 张）。**两副卡面落地后要删掉**，
+  届时剧本种子会再漂移一次，处理办法见 `docs/PROGRESS.md` §4.5.3。
 - 卡表里的 `Pending`（不可发牌）与 `Partial`（部分实现）是**刻意保留的状态标记**，
   不是遗留垃圾：`Pending` 的卡绝不会被发出，避免"抽到但无效果"。
-- `moriya_pocket_watch`（夹具）与 `kleinji-07`（文档示例）不参与发牌，只服务测试与
-  README 示例。
+- `moriya_pocket_watch`（夹具）与 `kleinji-07`（历史协议示例）不参与发牌，只服务单元测试；
+  README 的示例会话已经改用真卡 `kleinji_a2`。
+- 命莲寺卡的 handler 只在收卡者宣言「遵从指示」时被调用：**引擎不校验宣言与真值是否一致**
+  （否则会泄露阵营，封兽鵺的撒谎就无法表达）。
 - 命名：`kleinji` = 命莲寺卡组；`hakurei` / `moriya` = 博丽神社 / 守矢神社卡组；
   `jiki` / `boss` / `yajiuma` = 自机 / BOSS / 野次马阵营。

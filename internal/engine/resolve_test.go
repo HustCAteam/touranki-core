@@ -249,6 +249,7 @@ func TestTurn_RoundAdvancesAfterLastSeat(t *testing.T) {
 
 	// 依次走完 3 名玩家的回合（每回合：移动 → pass → pass）。
 	for i := 0; i < 3; i++ {
+		clearPending(t, e, g) // 下一位是角色能力在回合开始询问的话，先拒绝掉
 		if g.Turn.Step != model.StepMove {
 			t.Fatalf("round %d: step = %q, want move", i, g.Turn.Step)
 		}

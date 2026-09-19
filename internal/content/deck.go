@@ -13,9 +13,6 @@ import (
 var placeholderDeck = map[model.DeckID]string{
 	model.DeckHakurei: "placeholder_hakurei",
 	model.DeckMoriya:  "placeholder_moriya",
-	// 命莲寺：真实卡面（kleinji_a1 …）需要多阵营 / HP 分段 / 装备转移的判定模型，
-	// 迁移期用协议示例卡兜底，命莲寺流程与既有剧本保持可用。
-	model.DeckKleinji: "kleinji-07",
 }
 
 // migrationDeckSize 是迁移期的卡组张数：真实卡面效果尚未全部落地时，用占位卡补足到该张数。

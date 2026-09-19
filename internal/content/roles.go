@@ -51,6 +51,11 @@ const (
 	HandlerMoriyaUndergroundRose = "moriya_underground_rose"  // 地底蔷薇：骰目对应场所的全体玩家受到 3 点伤害
 	HandlerMoriyaIncidentOccurs  = "moriya_incident_occurs"   // 异变发生：BOSS 公开身份并把伤害值置 0
 	HandlerKleinjiDamageOne      = "kleinji_damage_one"       // 迁移期夹具卡：命莲寺文本示例（Core README 5.4）
+	HandlerKleinjiInstruction    = "kleinji_instruction"      // 命莲寺卡：按卡面判定给出伤害 / 回复（A/B/C/D 系列）
+	HandlerKleinjiEquipment      = "kleinji_equipment"        // 命莲寺卡：装备转移（E 系列）
+	HandlerKleinjiReveal         = "kleinji_reveal"           // 命莲寺卡：把角色卡交给递卡者（南无三）
+	HandlerKleinjiNoEffect       = "kleinji_no_effect"        // 命莲寺卡：交给他人时无效果（法力经典）
+	HandlerKleinjiHourin         = "kleinji_hourin"           // 法力经典：回合开始抽一张命莲寺卡并使用
 	HandlerHakureiEienteiHeal    = "hakurei_eientei_heal"     // 永远亭的治疗：给一名其他玩家回复 1d6
 	HandlerHakureiEienteiBad     = "hakurei_eientei_bad"      // 永远亭的医疗事故：把一名玩家的伤害值调至 7
 	HandlerMoriyaServantFlier    = "moriya_servant_flier"     // Servant flier：对一名玩家 2 点伤害并回复自己 1 点

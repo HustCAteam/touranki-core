@@ -1,0 +1,306 @@
+package engine_test
+
+import (
+	"testing"
+
+	"touranki-core/internal/content"
+	"touranki-core/internal/engine"
+	"touranki-core/internal/model"
+)
+
+// 本文件验收真实命莲寺卡的判定与指示效果（卡面数据见 internal/content/cards.go，
+// handler 见 internal/content/kleinhandlers.go）。
+//
+// 规则要点（规则 §二・命莲寺卡）：收卡者按卡面自行判断条件，然后宣言「遵从指示」或
+// 「什么都不会发生」；**引擎不校验宣言与真值是否一致** —— 否则会泄露收卡者的阵营，
+// 封兽鵺也就无法撒谎（§四）。因此只有「遵从」时才会结算卡面效果。
+
+// drawKleinji 把命莲寺卡组钉成一张已知卡，并由当前回合玩家在该场所把它交给 target。
+//
+// 注意事项：卡组里额外留一张备用卡（drawCard 从头取牌），这样「回合开始再抽一张命莲寺卡」
+// 这类效果也有牌可抽。
+func drawKleinji(t *testing.T, e *engine.Engine, g *model.Game, cardID, target string) []model.Event {
+	t.Helper()
+	for i := range g.Decks {
+		if g.Decks[i].ID == model.DeckKleinji {
+			g.Decks[i].Cards = []string{cardID, "kleinji_a1"}
+		}
+	}
+	return doOK(t, e, g, engine.Action{
+		Type: engine.ActionArea, From: g.Turn.Player, Place: model.PlaceKleinji, Target: target,
+	})
+}
+
+// respondKlein 对当前命莲寺宣言询问作答，并返回结算产生的事件。
+func respondKlein(t *testing.T, e *engine.Engine, g *model.Game, declared string) []model.Event {
+	t.Helper()
+	if g.Pending == nil || g.Pending.Kind != model.PromptKleinResolve {
+		t.Fatalf("pending = %+v, want klein_resolve", g.Pending)
+	}
+	return doOK(t, e, g, engine.Action{
+		Type: engine.ActionRespond, From: g.Pending.Player,
+		PromptID: g.Pending.ID, Value: model.OptionValue{Str: declared},
+	})
+}
+
+// kleinSetup 摆好「当前回合玩家站在命莲寺、准备交卡」的局面，并返回收卡者 id。
+//
+// 参数：role 是收卡者的角色（决定卡面里的 HP 分段判定）。
+func kleinSetup(t *testing.T, e *engine.Engine, seed int64, role string) (*model.Game, string, string) {
+	t.Helper()
+	g := prepareTurn(t, e, seed, 3, model.PlaceKleinji, model.Ruleset{Mode: model.ModeNormal})
+	target := otherPlayer(g)
+	playerByID(g, target).Role = role
+	return g, g.Turn.Player, target
+}
+
+// TestKleinji_InstructionCards 逐张验收「判定后受到伤害 / 回复」的命莲寺卡。
+func TestKleinji_InstructionCards(t *testing.T) {
+	tests := []struct {
+		name     string
+		card     string
+		role     string
+		damage   int
+		declared string
+		want     int
+		note     string
+	}{
+		{
+			name: "a2 阵营不匹配也照宣言吃伤害", card: "kleinji_a2", role: model.RoleRemilia,
+			declared: "obey", want: 1,
+			note: "a2 判定的是自机/野次马；收卡者是 BOSS，宣言遵从仍按卡面结算（宣言与真值不校验）",
+		},
+		{
+			name: "nothing 不结算任何效果", card: "kleinji_a1", role: model.RoleSakuya,
+			declared: "nothing", want: 0,
+		},
+		{
+			name: "b1 当前 HP 未超过 12 时无伤", card: "kleinji_b1", role: model.RoleKanako,
+			declared: "obey", want: 0,
+		},
+		{
+			name: "b1 当前 HP 超过 12 时受 1 点", card: "kleinji_b1", role: model.RoleYuyuko,
+			declared: "obey", want: 1,
+		},
+		{
+			name: "c1 当前 HP 为 11 时受 1 点", card: "kleinji_c1", role: model.RoleNue,
+			declared: "obey", want: 1,
+		},
+		{
+			name: "c1 当前 HP 超过 11 时受 2 点", card: "kleinji_c1", role: model.RoleYoumu,
+			declared: "obey", want: 2,
+		},
+		{
+			name: "d1 已有伤害时回复 2 点", card: "kleinji_d1", role: model.RoleCirno,
+			damage: 3, declared: "obey", want: 1,
+			note: "cirno HP 9、已有 3 点伤害（当前 HP 6 ≤ 10）→ 回复 2 点 → 伤害剩 1",
+		},
+		{
+			name: "d1 伤害为 0 时不回复而是受 1 点", card: "kleinji_d1", role: model.RoleCirno,
+			damage: 0, declared: "obey", want: 1,
+			note: "卡面例外：当前伤害值为 0 时改为受到固定伤害（ZeroDamageDamage）",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEngine()
+			g, giver, target := kleinSetup(t, e, 101, tt.role)
+			playerByID(g, target).Damage = tt.damage
+			if tt.note != "" {
+				t.Log(tt.note)
+			}
+
+			events := drawKleinji(t, e, g, tt.card, target)
+			if g.Pending == nil || g.Pending.Player != target {
+				t.Fatalf("pending = %+v, want the receiver %q to decide", g.Pending, target)
+			}
+			events = append(events, respondKlein(t, e, g, tt.declared)...)
+
+			if got := playerByID(g, target).Damage; got != tt.want {
+				t.Errorf("damage = %d, want %d (events=%v)", got, tt.want, eventTypes(events))
+			}
+			if _, ok := findEvent(events, model.EventKleinResolved); !ok {
+				t.Errorf("missing klein_resolved in %v", eventTypes(events))
+			}
+			if !hasKleinMemory(g, giver) || !hasKleinMemory(g, target) {
+				t.Error("both the drawer and the receiver must remember the card")
+			}
+		})
+	}
+}
+
+// TestKleinji_EquipmentTransfer 验收 E 系列：按判定结果在两个方向转移装备。
+func TestKleinji_EquipmentTransfer(t *testing.T) {
+	t.Run("判定成立：交给递卡者一件装备", func(t *testing.T) {
+		e := newEngine()
+		g, giver, target := kleinSetup(t, e, 102, model.RoleSakuya) // 自机阵营，e1 判定成立
+		playerByID(g, target).Equipment = []string{"moriya_reaper_scythe"}
+
+		drawKleinji(t, e, g, "kleinji_e1", target)
+		respondKlein(t, e, g, "obey")
+
+		if got := playerByID(g, target).Equipment; len(got) != 0 {
+			t.Errorf("收卡者装备 = %v, want 空（已交出）", got)
+		}
+		if got := playerByID(g, giver).Equipment; len(got) != 1 || got[0] != "moriya_reaper_scythe" {
+			t.Errorf("递卡者装备 = %v, want [moriya_reaper_scythe]", got)
+		}
+	})
+
+	t.Run("判定不成立：从递卡者处取走一件装备", func(t *testing.T) {
+		e := newEngine()
+		g, giver, target := kleinSetup(t, e, 103, model.RoleRemilia) // BOSS，e1 判定不成立
+		playerByID(g, giver).Equipment = []string{"moriya_chainsaw"}
+
+		drawKleinji(t, e, g, "kleinji_e1", target)
+		respondKlein(t, e, g, "obey")
+
+		if got := playerByID(g, giver).Equipment; len(got) != 0 {
+			t.Errorf("递卡者装备 = %v, want 空（被拿走）", got)
+		}
+		if got := playerByID(g, target).Equipment; len(got) != 1 || got[0] != "moriya_chainsaw" {
+			t.Errorf("收卡者装备 = %v, want [moriya_chainsaw]", got)
+		}
+	})
+
+	t.Run("判定成立但自己没有装备：受固定伤害", func(t *testing.T) {
+		e := newEngine()
+		g, _, target := kleinSetup(t, e, 104, model.RoleSakuya)
+
+		drawKleinji(t, e, g, "kleinji_e1", target)
+		respondKlein(t, e, g, "obey")
+
+		if got := playerByID(g, target).Damage; got != 1 {
+			t.Errorf("damage = %d, want 1（GiveEquipment 的伤害分支）", got)
+		}
+	})
+}
+
+// TestKleinji_RevealToGiver 验收南无三：只把角色卡交给递卡者，不公开。
+func TestKleinji_RevealToGiver(t *testing.T) {
+	e := newEngine()
+	g, giver, target := kleinSetup(t, e, 105, model.RoleRemilia)
+
+	event, ok := findEvent(drawKleinji(t, e, g, "kleinji_namusam", target), model.EventKleinDrawn)
+	if !ok {
+		t.Fatalf("missing klein_drawn")
+	}
+	if event.Data.Card == nil || event.Data.Card.ID != "kleinji_namusam" {
+		t.Fatalf("drawn card = %+v, want kleinji_namusam", event.Data.Card)
+	}
+
+	events := respondKlein(t, e, g, "obey")
+	revealed, ok := findEvent(events, model.EventRevealed)
+	if !ok {
+		t.Fatalf("missing revealed in %v", eventTypes(events))
+	}
+	if revealed.Visibility != model.VisibilityPrivate {
+		t.Errorf("revealed visibility = %q, want private（只有递卡者能看到）", revealed.Visibility)
+	}
+	if len(revealed.To) != 2 || !containsPlayerID(revealed.To, target) || !containsPlayerID(revealed.To, giver) {
+		t.Errorf("revealed to = %v, want {%s, %s}（只看给递卡者与收卡者，其他玩家看不到）", revealed.To, target, giver)
+	}
+	if revealed.Data.Player != target || revealed.Data.Role != model.RoleRemilia {
+		t.Errorf("revealed data = %+v, want player=%s role=%s", revealed.Data, target, model.RoleRemilia)
+	}
+	if playerByID(g, target).Revealed {
+		t.Error("南无三不应把角色卡变成公开状态")
+	}
+}
+
+// TestKleinji_HourinScripture 验收法力经典：抽到时可以留在装备区，并在自己回合开始抽卡交付。
+func TestKleinji_HourinScripture(t *testing.T) {
+	e := newEngine()
+	g, giver, target := kleinSetup(t, e, 106, model.RoleRemilia)
+
+	drawKleinji(t, e, g, "kleinji_hourin_scripture", target)
+	if g.Pending == nil || g.Pending.Kind != model.PromptYesNo || g.Pending.Player != giver {
+		t.Fatalf("pending = %+v, want the drawer's keep prompt", g.Pending)
+	}
+
+	// 选择「置于装备区」：卡留在自己身上，不进装备区以外的任何地方。
+	var keep model.OptionValue
+	for _, option := range g.Pending.Options {
+		if option.Value.Bool != nil && *option.Value.Bool {
+			keep = option.Value
+		}
+	}
+	doOK(t, e, g, engine.Action{
+		Type: engine.ActionRespond, From: giver, PromptID: g.Pending.ID, Value: keep,
+	})
+	if g.Pending != nil {
+		t.Fatalf("pending = %+v, want nil after keeping", g.Pending)
+	}
+	if got := playerByID(g, giver).Equipment; len(got) != 1 || got[0] != "kleinji_hourin_scripture" {
+		t.Fatalf("装备区 = %v, want [kleinji_hourin_scripture]", got)
+	}
+
+	// 走完当前回合，再绕一圈回到自己：回合开始时应挂起「选择一名玩家交付命莲寺卡」的询问。
+	endTurn := func(player string) {
+		for guard := 0; guard < 12; guard++ {
+			if g.Turn.Player != player {
+				// 回合已经交给下一位：不要动他的回合开始询问（法力经典的效果就在那里挂起）。
+				return
+			}
+			clearPending(t, e, g) // 先处理掉能力窗 / 骰目 7 的目的地询问
+			if g.Turn.Step == model.StepMove {
+				playMove(t, e, g)
+				continue
+			}
+			doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: player})
+		}
+		t.Fatalf("无法结束 %s 的回合", player)
+	}
+	endTurn(giver)
+	for g.Turn.Player != giver {
+		endTurn(g.Turn.Player)
+	}
+	if g.Turn.Step != model.StepTurnStart {
+		t.Fatalf("step = %q, want turn_start（回合开始触发装备卡的 TurnStart 效果）", g.Turn.Step)
+	}
+	if g.Pending == nil || g.Pending.Kind != model.PromptChoosePlayer {
+		t.Fatalf("pending = %+v, want choose_player", g.Pending)
+	}
+	if g.Pending.Context.Card == nil || g.Pending.Context.Card.ID != "kleinji_hourin_scripture" {
+		t.Errorf("pending card = %+v, want kleinji_hourin_scripture", g.Pending.Context.Card)
+	}
+
+	chosen := g.Pending.Options[0].Value.Str
+	events := doOK(t, e, g, engine.Action{
+		Type: engine.ActionRespond, From: giver, PromptID: g.Pending.ID, Value: model.OptionValue{Str: chosen},
+	})
+	if _, ok := findEvent(events, model.EventKleinGiven); !ok {
+		t.Errorf("missing klein_given in %v", eventTypes(events))
+	}
+	if g.Pending == nil || g.Pending.Kind != model.PromptKleinResolve || g.Pending.Player != chosen {
+		t.Errorf("pending = %+v, want the chosen player %q to resolve a kleinji card", g.Pending, chosen)
+	}
+}
+
+// TestKleinji_DeckIsFullyImplemented 检查发牌用的命莲寺卡都有 handler（没有留在 Pending 的卡）。
+func TestKleinji_DeckIsFullyImplemented(t *testing.T) {
+	cards := content.Cards()
+	for _, id := range content.DeckCards(cards, model.DeckKleinji) {
+		card, ok := cards[id]
+		if !ok {
+			t.Fatalf("card %q 不在卡表里", id)
+		}
+		if card.Handler == "" {
+			t.Errorf("card %q 没有 handler", id)
+		}
+		if _, ok := content.Handlers()[card.Handler]; !ok {
+			t.Errorf("card %q 的 handler %q 未注册", id, card.Handler)
+		}
+	}
+}
+
+// containsPlayerID 报告 ids 里是否含 id。
+func containsPlayerID(ids []string, id string) bool {
+	for _, candidate := range ids {
+		if candidate == id {
+			return true
+		}
+	}
+	return false
+}

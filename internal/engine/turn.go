@@ -47,8 +47,38 @@ func (r *runner) stepTurn() (frameStatus, error) {
 //
 // 能力强问队列存在回合帧的 Queue 里：每问完一个能力就弹一个 yes_no，
 // 玩家 respond 之后继续问下一个（Phase 7 提供队列内容）。
+// turnStartCards 返回该玩家回合开始时要触发的装备卡（EquipEffect.TurnStart 非空，按装备顺序）。
+//
+// 注意事项：卡牌数据来自 content，引擎只认 handler id，不写死具体卡面（G-1）。
+func (r *runner) turnStartCards(player string) []string {
+	p := playerByID(r.game, player)
+	if p == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(p.Equipment))
+	for _, cardID := range p.Equipment {
+		card, ok := r.engine.content.Card(cardID)
+		if ok && card.Equip != nil && card.Equip.TurnStart != "" {
+			ids = append(ids, cardID)
+		}
+	}
+	return ids
+}
+
+// runTurnStartCard 触发一张「回合开始」型装备卡的效果。
+func (r *runner) runTurnStartCard(player, cardID string) error {
+	card, ok := r.engine.content.Card(cardID)
+	if !ok || card.Equip == nil || card.Equip.TurnStart == "" {
+		return nil
+	}
+	return r.applyCardHandler(card, card.Equip.TurnStart, player, "")
+}
+
 func (r *runner) stepTurnStart(idx int, frame model.Frame) (frameStatus, error) {
-	if frame.Stage != stageQueue {
+	switch frame.Stage {
+	case stageQueue, stageTurnStartCards:
+		// 已进入回合开始：继续逐个询问能力 / 触发装备卡。
+	default:
 		r.emit(model.EventTurnStarted, model.VisibilityPublic, nil, model.EventData{
 			Player: frame.Player,
 			Round:  r.game.Round,
@@ -57,13 +87,8 @@ func (r *runner) stepTurnStart(idx int, frame model.Frame) (frameStatus, error) 
 		if p := playerByID(r.game, frame.Player); p != nil {
 			r.resetTurnUses(p)
 		}
-		queue := r.turnStartAbilities(frame.Player)
-		if len(queue) == 0 {
-			r.finishStep()
-			return frameBusy, nil
-		}
 		r.setStage(idx, stageQueue)
-		r.setQueue(idx, queue)
+		r.setQueue(idx, r.turnStartAbilities(frame.Player))
 		return frameBusy, nil
 	}
 
@@ -71,12 +96,22 @@ func (r *runner) stepTurnStart(idx int, frame model.Frame) (frameStatus, error) 
 		return frameWaiting, nil
 	}
 	queue := r.game.Stack[idx].Queue
-	if len(queue) == 0 {
-		r.finishStep()
+	if len(queue) > 0 {
+		r.setQueue(idx, queue[1:])
+		if frame.Stage == stageTurnStartCards {
+			return frameBusy, r.runTurnStartCard(frame.Player, queue[0])
+		}
+		r.askAbility(frame.Player, queue[0])
 		return frameBusy, nil
 	}
-	r.setQueue(idx, queue[1:])
-	r.askAbility(frame.Player, queue[0])
+
+	// 能力问完 → 触发「回合开始」型装备卡（如法力经典），再结束本步骤。
+	if frame.Stage == stageQueue {
+		r.setStage(idx, stageTurnStartCards)
+		r.setQueue(idx, r.turnStartCards(frame.Player))
+		return frameBusy, nil
+	}
+	r.finishStep()
 	return frameBusy, nil
 }
 

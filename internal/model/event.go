@@ -69,6 +69,7 @@ type EventData struct {
 	Amount    *int     `json:"amount,omitempty"`    // 数值：伤害 / 回复量、额外回合数
 	After     *int     `json:"after,omitempty"`     // 变化后的伤害计数
 	Card      *CardRef `json:"card,omitempty"`      // 卡牌引用（含卡面文本）
+	Role      string   `json:"role,omitempty"`      // 角色 id（南无三：角色卡交给递卡者）
 	CardID    string   `json:"card_id,omitempty"`   // 单张卡牌 id（弃置、拾取）
 	Cards     []string `json:"cards,omitempty"`     // 多张卡牌 id（装备列表、弃牌）
 	Direction string   `json:"direction,omitempty"` // 命莲寺卡记忆方向，取值见 KleinDirectionDrawn 等常量

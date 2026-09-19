@@ -45,6 +45,11 @@ func Handlers() map[string]CardHandler {
 		HandlerMoriyaPatchouliMagic:  handlePatchouliMagic,
 		HandlerMoriyaCursedDoll:      handleCursedDoll,
 		HandlerMoriyaKaguyaTreasure:  handleKaguyaTreasure,
+		HandlerKleinjiInstruction:    handleKleinInstruction,
+		HandlerKleinjiEquipment:      handleKleinEquipment,
+		HandlerKleinjiReveal:         handleKleinReveal,
+		HandlerKleinjiNoEffect:       handleKleinNoEffect,
+		HandlerKleinjiHourin:         handleHourinScripture,
 	}
 }
 

@@ -45,6 +45,19 @@ func newGame(t *testing.T, e *engine.Engine, seed int64) *model.Game {
 	return g
 }
 
+// startQuiet 建立并开始一局 3 人普通对局，并把开局时的能力窗（若有）拒绝掉，
+// 使对局停在「回合开始步骤完成、无等待中的选择」的可预期状态。
+//
+// 注意事项：能力窗是否出现取决于随机种子发出的角色（回合开始时会询问是否使用能力），
+// 因此依赖「无 prompt」前提的用例都应使用本 helper，而不是自己 doOK(start)。
+func startQuiet(t *testing.T, e *engine.Engine, seed int64) *model.Game {
+	t.Helper()
+	g := newGame(t, e, seed)
+	doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+	clearPending(t, e, g)
+	return g
+}
+
 // doOK 执行一次操作并要求成功。
 func doOK(t *testing.T, e *engine.Engine, g *model.Game, action engine.Action) []model.Event {
 	t.Helper()
@@ -162,14 +175,23 @@ func TestStart_EntersFirstTurn(t *testing.T) {
 	if !containsPlayer(g, g.Turn.Player) {
 		t.Errorf("turn player = %q, want one of the players", g.Turn.Player)
 	}
-	if g.Turn.Step != model.StepMove {
-		t.Errorf("step = %q, want %q (回合开始无能力询问时直接进入移动)", g.Turn.Step, model.StepMove)
-	}
 	if len(g.Stack) != 1 || g.Stack[0].Kind != model.FrameTurn {
 		t.Errorf("stack = %+v, want a single turn frame", g.Stack)
 	}
 	if g.Stack[0].Player != g.Turn.Player {
 		t.Errorf("turn frame player = %q, want %q", g.Stack[0].Player, g.Turn.Player)
+	}
+
+	// 回合开始可能先询问「是否使用特殊能力？」（先手角色的回合开始能力），也可能直接进入移动；
+	// 两种情况下都要保证：能力窗属于回合玩家，拒绝之后停在移动步骤、没有等待中的选择。
+	if g.Pending != nil {
+		if g.Pending.Kind != model.PromptYesNo || g.Pending.Player != g.Turn.Player {
+			t.Fatalf("pending = %+v, want the turn player's ability window", g.Pending)
+		}
+		doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player, PromptID: g.Pending.ID})
+	}
+	if g.Turn.Step != model.StepMove {
+		t.Errorf("step = %q, want %q (能力窗处理完后进入移动)", g.Turn.Step, model.StepMove)
 	}
 	if g.Pending != nil {
 		t.Errorf("pending = %+v, want nil", g.Pending)
@@ -184,9 +206,9 @@ func TestStart_EntersFirstTurn(t *testing.T) {
 		if events[i].Type != want {
 			t.Errorf("event[%d] = %q, want %q", i, events[i].Type, want)
 		}
-		if events[i].Seq != 1 {
-			t.Errorf("event[%d] seq = %d, want 1", i, events[i].Seq)
-		}
+	}
+	if len(events) > 0 && events[0].Seq != 1 {
+		t.Errorf("event seq = %d, want 1", events[0].Seq)
 	}
 }
 
@@ -234,8 +256,7 @@ func TestDo_Errors(t *testing.T) {
 	})
 
 	t.Run("pass_in_move_step", func(t *testing.T) {
-		g := newGame(t, e, 1)
-		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+		g := startQuiet(t, e, 1)
 
 		if _, err := e.Do(g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player}); !errors.Is(err, engine.ErrIllegalAction) {
 			t.Errorf("error = %v, want ErrIllegalAction", err)
@@ -243,8 +264,7 @@ func TestDo_Errors(t *testing.T) {
 	})
 
 	t.Run("respond_without_pending", func(t *testing.T) {
-		g := newGame(t, e, 1)
-		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+		g := startQuiet(t, e, 1)
 
 		_, err := e.Do(g, engine.Action{Type: engine.ActionRespond, From: g.Turn.Player, PromptID: "pr-1", Value: model.OptionValue{Str: "obey"}})
 		if !errors.Is(err, engine.ErrNoPending) {
@@ -264,8 +284,7 @@ func TestDo_Errors(t *testing.T) {
 	})
 
 	t.Run("unknown_action", func(t *testing.T) {
-		g := newGame(t, e, 1)
-		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+		g := startQuiet(t, e, 1)
 
 		_, err := e.Do(g, engine.Action{Type: "teleport", From: g.Turn.Player})
 		if !errors.Is(err, engine.ErrIllegalAction) {
@@ -288,8 +307,7 @@ func TestDo_Errors(t *testing.T) {
 	})
 
 	t.Run("ability_not_owned", func(t *testing.T) {
-		g := newGame(t, e, 1)
-		doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+		g := startQuiet(t, e, 1)
 
 		turn := playerByID(g, g.Turn.Player)
 		_ = turn

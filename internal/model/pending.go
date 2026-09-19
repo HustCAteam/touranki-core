@@ -57,6 +57,7 @@ type PromptContext struct {
 	D4         int      `json:"d4,omitempty"`         // choose_dice：改骰前已掷出的四面骰
 	D6         int      `json:"d6,omitempty"`         // choose_dice：改骰前已掷出的六面骰
 	Reason     string   `json:"reason,omitempty"`     // 提问原因的简短标识（供前端本地化）
+	Handler    string   `json:"handler,omitempty"`    // card_effect：回应后要回到的卡牌 handler id
 }
 
 // Pending 是当前阻塞等待的玩家选择；同一时刻最多 1 个（DESIGN 4.3）。

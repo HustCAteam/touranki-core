@@ -1,6 +1,6 @@
-{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create","players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],"ruleset":{"mode":"normal","abilities":true},"seed":1}}
-{"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}
-{"protocol":1,"request_id":"r-3","game_id":"g-1","from":"p-2","action":{"type":"move","mode":"dice"}}
-{"protocol":1,"request_id":"r-4","game_id":"g-1","from":"p-2","action":{"type":"respond","prompt_id":"pr-1","value":0}}
-{"protocol":1,"request_id":"r-5","game_id":"g-1","from":"p-2","action":{"type":"area","place":"human_village","deck":"moriya"}}
-{"protocol":1,"request_id":"r-6","game_id":"g-1","action":{"type":"state","viewer":"p-2"}}
+{"protocol": 1, "request_id": "r-1", "game_id": "g-1", "action": {"type": "create", "players": [{"id": "p-1", "name": "A"}, {"id": "p-2", "name": "B"}, {"id": "p-3", "name": "C"}], "ruleset": {"mode": "normal", "abilities": true}, "seed": 14}}
+{"protocol": 1, "request_id": "r-2", "game_id": "g-1", "action": {"type": "start"}}
+{"protocol": 1, "request_id": "r-3", "game_id": "g-1", "from": "p-3", "action": {"type": "move", "mode": "dice"}}
+{"protocol": 1, "request_id": "r-4", "game_id": "g-1", "from": "p-3", "action": {"type": "respond", "prompt_id": "pr-1", "value": 0}}
+{"protocol": 1, "request_id": "r-5", "game_id": "g-1", "from": "p-3", "action": {"type": "area", "place": "human_village", "deck": "moriya"}}
+{"protocol": 1, "request_id": "r-6", "game_id": "g-1", "action": {"type": "state", "viewer": "p-2"}}

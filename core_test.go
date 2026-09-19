@@ -89,10 +89,19 @@ func TestHandle_CreateStartMove(t *testing.T) {
 		if response.State == nil || response.State.Phase != "running" {
 			t.Fatalf("state = %+v, want running", response.State)
 		}
+		turnPlayer = response.State.Turn.Player
+		// 先手角色的能力在回合开始时询问（是否使用特殊能力？）；协议测试只关心「进入移动步骤」，
+		// 因此先把能力窗关掉，再看步骤。
+		if response.Pending != nil {
+			decline := handle(t, core, `{"protocol":1,"request_id":"r-2b","game_id":"g-1","from":"`+turnPlayer+`","action":{"type":"pass","prompt_id":"`+response.Pending.PromptID+`"}}`)
+			if !decline.OK {
+				t.Fatalf("decline ability: %+v", decline.Error)
+			}
+			response = decline
+		}
 		if response.State.Turn.Step != "move" {
 			t.Errorf("step = %q, want move", response.State.Turn.Step)
 		}
-		turnPlayer = response.State.Turn.Player
 		if len(response.Events) == 0 || response.Events[0].Type != "game_started" {
 			t.Errorf("events = %+v, want game_started first", response.Events)
 		}
@@ -145,16 +154,16 @@ func TestHandle_CreateStartMove(t *testing.T) {
 	})
 }
 
-// createRequestSeed1 是与 README 6 同形、但先用 seed 1 的建局请求：
+// createRequestSeed9 与 README 6 同形（同一种子）：
 // 该种子下先手为 p-2，且其第一次移动会掷出合计 7（回归用：需覆盖 JSON 往返后的 respond）。
-const createRequestSeed1 = `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create",
+const createRequestSeed9 = `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create",
  "players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],
- "ruleset":{"mode":"normal","abilities":true},"seed":1}}`
+ "ruleset":{"mode":"normal","abilities":true},"seed":9}}`
 
 func TestHandle_ChoosePlaceRoundTrip(t *testing.T) {
 	core := newCore(t)
 
-	if response := handle(t, core, createRequestSeed1); !response.OK {
+	if response := handle(t, core, createRequestSeed9); !response.OK {
 		t.Fatalf("create: %+v", response.Error)
 	}
 	start := handle(t, core, `{"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}`)
@@ -168,7 +177,7 @@ func TestHandle_ChoosePlaceRoundTrip(t *testing.T) {
 		t.Fatalf("move: %+v", moved.Error)
 	}
 	if moved.Pending == nil || moved.Pending.Kind != proto.PromptChoosePlace {
-		t.Fatalf("pending = %+v, want choose_place (seed 1 的第一次移动掷出 7)", moved.Pending)
+		t.Fatalf("pending = %+v, want choose_place (seed 9 的第一次移动掷出 7)", moved.Pending)
 	}
 
 	// 回应的取值经过 JSON 编解码（与 Server / 前端一致），不得被误判为 INVALID_OPTION。
@@ -215,6 +224,13 @@ func TestHandle_Errors(t *testing.T) {
 	handle(t, core, createRequest)
 	start := handle(t, core, `{"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}`)
 	turn := start.State.Turn.Player
+	// 先手角色可能带回合开始能力窗；关掉它，后续用例的「移动步骤」前提才成立。
+	if start.Pending != nil {
+		declined := handle(t, core, `{"protocol":1,"request_id":"r-2b","game_id":"g-1","from":"`+turn+`","action":{"type":"pass","prompt_id":"`+start.Pending.PromptID+`"}}`)
+		if !declined.OK {
+			t.Fatalf("decline ability: %+v", declined.Error)
+		}
+	}
 
 	t.Run("not_your_turn", func(t *testing.T) {
 		other := "p-1"

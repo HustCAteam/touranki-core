@@ -84,28 +84,55 @@ func TestAbilityUtsuhoNuclearRampage(t *testing.T) {
 	}
 	events := respondOK(t, e, g, 0)
 
-	if diceSumOf(events) == 7 {
-		for _, p := range g.Players {
-			if p.Damage != 0 {
-				t.Errorf("player %q damage = %d, want 0（合计 7 无伤）", p.ID, p.Damage)
-			}
-		}
-		return
-	}
-
-	hits := 0
+	// 效果：骰目对应的场所上全体各受 3 点伤害；没有场所匹配该骰目（例如合计 7）时无伤。
+	//
+	// 注意事项：命中哪些人取决于盘面落位与骰目，两者都由 seed 决定；因此这里按「骰目 →
+	// 场所 → 该场所上的玩家」推导期望值，而不是假定一定有或一定没有受害者。
+	sum := diceSumOf(events)
+	target := placeForSum(g, sum)
+	damaged := map[string]int{}
 	for _, event := range events {
 		if event.Type != model.EventDamage {
 			continue
 		}
-		hits++
 		if event.Data.Amount == nil || *event.Data.Amount != 3 {
 			t.Errorf("damage = %v, want 3", event.Data.Amount)
 		}
+		damaged[event.Data.Player]++
 	}
-	if hits == 0 {
-		t.Fatalf("no damage events in %v", eventTypes(events))
+
+	want := 0
+	for _, p := range g.Players {
+		hit := target >= 0 && p.Slot == target
+		if hit {
+			want++
+		}
+		if got := damaged[p.ID]; got > 0 != hit {
+			t.Errorf("player %q 在场所 %d（骰目合计 %d，目标场所 %d）：伤害事件 %d 次，期望命中=%v",
+				p.ID, p.Slot, sum, target, got, hit)
+		}
+		if hit && p.Damage != 3 {
+			t.Errorf("player %q damage = %d, want 3", p.ID, p.Damage)
+		}
+		if !hit && p.Damage != 0 {
+			t.Errorf("player %q damage = %d, want 0", p.ID, p.Damage)
+		}
 	}
+	if len(damaged) != want {
+		t.Errorf("受到伤害的玩家数 = %d, want %d（骰目合计 %d，目标场所 %d）", len(damaged), want, sum, target)
+	}
+}
+
+// placeForSum 返回骰目合计对应场所的槽位号；没有场所匹配时返回 -1。
+func placeForSum(g *model.Game, sum int) int {
+	for slot, place := range g.Board.Places {
+		for _, number := range place.Numbers {
+			if number == sum {
+				return slot
+			}
+		}
+	}
+	return -1
 }
 
 // TestAbilityNueRyuujiBow 验证鵺「源三位赖政之弓」：造成 1 点伤害；未公开也可使用。

@@ -186,105 +186,123 @@ func Cards() map[string]model.Card {
 		},
 		// 命莲寺：你是自机阵营或BOSS阵营吗？
 		"kleinji_a1": {
-			ID: "kleinji_a1", Name: "你是自机阵营或BOSS阵营吗？", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 2,
-			Text:    "若是的话，受到【1】点伤害哦",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiInstruction,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampJiki, model.CampBoss}, Damage: 1},
+			ID:      "kleinji_a1", Name: "你是自机阵营或BOSS阵营吗？", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 2,
+			Text: "若是的话，受到【1】点伤害哦",
 		},
 		// 命莲寺：你是自机阵营或野次马阵营吗？
 		"kleinji_a2": {
-			ID: "kleinji_a2", Name: "你是自机阵营或野次马阵营吗？", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 2,
-			Text:    "若是的话，受到【1】点伤害哦",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiInstruction,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampJiki, model.CampYajiuma}, Damage: 1},
+			ID:      "kleinji_a2", Name: "你是自机阵营或野次马阵营吗？", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 2,
+			Text: "若是的话，受到【1】点伤害哦",
 		},
 		// 命莲寺：你是BOSS阵营或野次马阵营吗？
 		"kleinji_a3": {
-			ID: "kleinji_a3", Name: "你是BOSS阵营或野次马阵营吗？", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 2,
-			Text:    "若是的话，受到【1】点伤害哦",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiInstruction,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampBoss, model.CampYajiuma}, Damage: 1},
+			ID:      "kleinji_a3", Name: "你是BOSS阵营或野次马阵营吗？", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 2,
+			Text: "若是的话，受到【1】点伤害哦",
 		},
 		// 命莲寺：你的现有HP在13及以上吗?
 		"kleinji_b1": {
-			ID: "kleinji_b1", Name: "你的现有HP在13及以上吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "若是的话，受到【1】点伤害哦",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiInstruction,
+			Klein:   &model.KleinEffect{Branches: []model.KleinBranch{{MaxHP: 12, Damage: 0}, {Damage: 1}}},
+			ID:      "kleinji_b1", Name: "你的现有HP在13及以上吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "若是的话，受到【1】点伤害哦",
 		},
 		// 命莲寺：你的现有HP在10及以下吗?
 		"kleinji_b2": {
-			ID: "kleinji_b2", Name: "你的现有HP在10及以下吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "如果是的话，回复【1】点体力哦~ ·····不是吗？ 那就受到【1】 点伤害喵~",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiInstruction,
+			Klein:   &model.KleinEffect{Branches: []model.KleinBranch{{MaxHP: 10, Heal: 1}, {Damage: 1}}},
+			ID:      "kleinji_b2", Name: "你的现有HP在10及以下吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "如果是的话，回复【1】点体力哦~ ·····不是吗？ 那就受到【1】 点伤害喵~",
 		},
 		// 命莲寺：你是自机阵营吗?
 		"kleinji_c1": {
-			ID: "kleinji_c1", Name: "你是自机阵营吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "若是的话，给我受到【1】点伤害！ 如果你的当前HP在12以上 那就再受到【1】点伤害！",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiInstruction,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampJiki}, Branches: []model.KleinBranch{{MaxHP: 11, Damage: 1}, {Damage: 2}}},
+			ID:      "kleinji_c1", Name: "你是自机阵营吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "若是的话，给我受到【1】点伤害！ 如果你的当前HP在12以上 那就再受到【1】点伤害！",
 		},
 		// 命莲寺：你是BOSS阵营吗?
 		"kleinji_c2": {
-			ID: "kleinji_c2", Name: "你是BOSS阵营吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "若是的话，给我受到【1】点伤害！ 如果你的当前HP在12以上 那就再受到【1】点伤害！",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiInstruction,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampBoss}, Branches: []model.KleinBranch{{MaxHP: 11, Damage: 1}, {Damage: 2}}},
+			ID:      "kleinji_c2", Name: "你是BOSS阵营吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "若是的话，给我受到【1】点伤害！ 如果你的当前HP在12以上 那就再受到【1】点伤害！",
 		},
 		// 命莲寺：你是野次马阵营吗?
 		"kleinji_c3": {
-			ID: "kleinji_c3", Name: "你是野次马阵营吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "若是的话，给我受到【1】点伤害！ 如果你的当前HP在12以上 那就再受到【1】点伤害！",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiInstruction,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampYajiuma}, Branches: []model.KleinBranch{{MaxHP: 11, Damage: 1}, {Damage: 2}}},
+			ID:      "kleinji_c3", Name: "你是野次马阵营吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "若是的话，给我受到【1】点伤害！ 如果你的当前HP在12以上 那就再受到【1】点伤害！",
 		},
 		// 命莲寺：你是野次马阵营的话请遵循以下指示：
 		"kleinji_d1": {
-			ID: "kleinji_d1", Name: "你是野次马阵营的话请遵循以下指示：", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "当前HP在10以下：回复 8 点伤害值 当前HP在11以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiInstruction,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampYajiuma}, Branches: []model.KleinBranch{{MaxHP: 10, Heal: 2}, {Heal: 1}}, ZeroDamageDamage: 1},
+			ID:      "kleinji_d1", Name: "你是野次马阵营的话请遵循以下指示：", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "当前HP在10以下：回复 8 点伤害值 当前HP在11以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。",
 		},
 		// 命莲寺：你是自机阵营或野次马阵营的话请遵循以下指示：
 		"kleinji_d2": {
-			ID: "kleinji_d2", Name: "你是自机阵营或野次马阵营的话请遵循以下指示：", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "当前HP在11以下：回复 8 点伤害值。 当前HP在12以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiInstruction,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampJiki, model.CampYajiuma}, Branches: []model.KleinBranch{{MaxHP: 11, Heal: 2}, {Heal: 1}}, ZeroDamageDamage: 1},
+			ID:      "kleinji_d2", Name: "你是自机阵营或野次马阵营的话请遵循以下指示：", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "当前HP在11以下：回复 8 点伤害值。 当前HP在12以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。",
 		},
 		// 命莲寺：你是BOSS阵营或野次马阵营的话请遵循以下指示：
 		"kleinji_d3": {
-			ID: "kleinji_d3", Name: "你是BOSS阵营或野次马阵营的话请遵循以下指示：", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "当前HP在11以下：回复 8 点伤害值。 当前HP在12以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiInstruction,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampBoss, model.CampYajiuma}, Branches: []model.KleinBranch{{MaxHP: 11, Heal: 2}, {Heal: 1}}, ZeroDamageDamage: 1},
+			ID:      "kleinji_d3", Name: "你是BOSS阵营或野次马阵营的话请遵循以下指示：", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "当前HP在11以下：回复 8 点伤害值。 当前HP在12以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。",
 		},
 		// 命莲寺：你是BOSS阵营或自机阵营的话请遵循以下指示
 		"kleinji_d4": {
-			ID: "kleinji_d4", Name: "你是BOSS阵营或自机阵营的话请遵循以下指示", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "当前HP在11以下：回复 8 点伤害值。 当前HP在12以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiInstruction,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampBoss, model.CampJiki}, Branches: []model.KleinBranch{{MaxHP: 11, Heal: 2}, {Heal: 1}}, ZeroDamageDamage: 1},
+			ID:      "kleinji_d4", Name: "你是BOSS阵营或自机阵营的话请遵循以下指示", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "当前HP在11以下：回复 8 点伤害值。 当前HP在12以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。",
 		},
 		// 命莲寺：你是自机阵营吗?
 		"kleinji_e1": {
-			ID: "kleinji_e1", Name: "你是自机阵营吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "若是的话，你要交给我一件装备， （若没有装备则受到【1】点伤害） …·什么？不是吗？ 那就拿走我的一件装备吧。",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiEquipment,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampJiki}, GiveEquipment: 1, TakeEquipment: 1},
+			ID:      "kleinji_e1", Name: "你是自机阵营吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "若是的话，你要交给我一件装备， （若没有装备则受到【1】点伤害） …·什么？不是吗？ 那就拿走我的一件装备吧。",
 		},
 		// 命莲寺：你是BOSS阵营吗?
 		"kleinji_e2": {
-			ID: "kleinji_e2", Name: "你是BOSS阵营吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "若是的话，你要交给我一件装备， （若没有装备则受到【1】点伤害） …·什么？不是吗？ 那就拿走我的一件装备吧。",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiEquipment,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampBoss}, GiveEquipment: 1, TakeEquipment: 1},
+			ID:      "kleinji_e2", Name: "你是BOSS阵营吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "若是的话，你要交给我一件装备， （若没有装备则受到【1】点伤害） …·什么？不是吗？ 那就拿走我的一件装备吧。",
 		},
 		// 命莲寺：你是野次马阵营吗?
 		"kleinji_e3": {
-			ID: "kleinji_e3", Name: "你是野次马阵营吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "若是的话，你要交给我一件装备， （若没有装备则受到【1】点伤害） …·什么？不是吗？ 那就拿走我的一件装备吧。",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiEquipment,
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampYajiuma}, GiveEquipment: 1, TakeEquipment: 1},
+			ID:      "kleinji_e3", Name: "你是野次马阵营吗?", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "若是的话，你要交给我一件装备， （若没有装备则受到【1】点伤害） …·什么？不是吗？ 那就拿走我的一件装备吧。",
 		},
 		// 命莲寺：这张卡适用于所有角色
 		"kleinji_namusam": {
-			ID: "kleinji_namusam", Name: "这张卡适用于所有角色", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text:    "包括封兽在内的一切正体不明之物！ 向我展示你的真身吧！南无三 （你必须将你的角色卡交给递给你此卡的人物）",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiReveal,
+			Klein:   &model.KleinEffect{RevealToGiver: true},
+			ID:      "kleinji_namusam", Name: "这张卡适用于所有角色", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
+			Text: "包括封兽在内的一切正体不明之物！ 向我展示你的真身吧！南无三 （你必须将你的角色卡交给递给你此卡的人物）",
 		},
 		// 命莲寺：法力经典
 		"kleinji_hourin_scripture": {
-			ID: "kleinji_hourin_scripture", Name: "法力经典", Deck: model.DeckKleinji, Kind: model.CardEquipment, Set: model.SetBase, Copies: 1,
-			Text:    "1 【装备 这张牌发给其他玩家时没有效果，当你获得这张牌的时 候，你可以将其置于你的装备区内。 若这张牌在你的装备区内，在你的回合开始时，你从牌 山中获得一张命莲寺卡，且必须立即使用。",
-			Pending: "命莲寺卡的阵营/HP 分段判定与指示效果尚未扩展模型",
+			Handler: HandlerKleinjiNoEffect,
+			Equip:   &model.EquipEffect{TurnStart: HandlerKleinjiHourin},
+			Klein:   &model.KleinEffect{},
+			ID:      "kleinji_hourin_scripture", Name: "法力经典", Deck: model.DeckKleinji, Kind: model.CardEquipment, Set: model.SetBase, Copies: 1,
+			Text: "1 【装备 这张牌发给其他玩家时没有效果，当你获得这张牌的时 候，你可以将其置于你的装备区内。 若这张牌在你的装备区内，在你的回合开始时，你从牌 山中获得一张命莲寺卡，且必须立即使用。",
 		},
 		// 迁移期夹具卡：Core README 5.4 的协议示例卡（命莲寺文本示例）。
 		//
@@ -294,7 +312,7 @@ func Cards() map[string]model.Card {
 			ID: "kleinji-07", Name: "命莲寺卡（文档示例）", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
 			Text:    "你其实是『ボス』吧。受到 1 点伤害。",
 			Handler: HandlerKleinjiDamageOne,
-			Klein:   &model.KleinEffect{Camp: model.CampBoss, Damage: 1},
+			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampBoss}, Damage: 1},
 			Pending: "迁移期夹具卡（协议示例用）",
 		},
 

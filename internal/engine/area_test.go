@@ -210,8 +210,17 @@ func TestArea_KleinjiObeyAndNothing(t *testing.T) {
 			}
 			after := playerByID(g, target).Damage
 			if tt.declared == "obey" {
-				if after != before+1 {
-					t.Errorf("damage after obey = %d, want %d", after, before+1)
+				// 遵从指示时按卡面结算：伤害 / 回复 / 装备转移都可能发生（具体卡面效果见
+				// card_test.go 与 kleinhandlers.go），这里只要求「确实产生了某种效果」。
+				affected := after != before
+				for _, event := range events {
+					switch event.Type {
+					case model.EventHeal, model.EventEquipmentGained, model.EventEquipmentLost, model.EventRevealed:
+						affected = true
+					}
+				}
+				if !affected {
+					t.Errorf("obey 没有产生任何卡面效果：damage %d→%d, events=%v", before, after, eventTypes(events))
 				}
 			} else if after != before {
 				t.Errorf("damage after nothing = %d, want %d", after, before)

@@ -106,7 +106,7 @@ JSON 请求
 | `internal/engine/area.go` | 区域抽到的卡**不再预选目标**（原先把抽卡者当 target 传入，导致需要目标的卡直接对自己结算） |
 | `internal/engine/card_test.go`（新） | 7 张卡逐张验收：抽牌 → 出现 `choose_player` / `choose_equipment` 询问 → 回应 → 断言效果；另覆盖「唯一候选不提问」 |
 
-当前卡组组成（迁移期，共 16 张/组）：博丽 **真卡 8 + 占位 8**、守矢 **真卡 15 + 占位 1**、命莲寺 16 张（协议示例卡兜底）。
+当前卡组组成：博丽 **真卡 8 + 占位 8**（16 张，效果未落的卡见 §6）、守矢 **真卡 15 + 占位 1**（16 张）、命莲寺 **真卡 20 张（17 种，无占位）**。
 
 ### 4.2b 规则开关的强制与门控（本轮顺带修的三个真问题）
 
@@ -125,8 +125,65 @@ JSON 请求
 
 ### 4.4 迁移期的两个临时设计（有 TODO 标注，收尾时删除）
 
-1. **占位卡补足 16 张**：卡面效果尚未全部落地时，卡组用占位卡补足到 16 张 —— 目的是**保持洗牌消耗的随机数不变**，使既有 14 组剧本与一批种子测试在数据迁移期间继续有效。全部落地后删除 `migrationDeckSize` 与占位兜底，改用卡面张数。
-2. **夹具卡**：`moriya_pocket_watch`（规则书 Q5 的「可选装备」形态）与 `kleinji-07`（Core README 5.4 的协议示例卡）保留给既有测试与文档示例使用，**不参与发牌**，各自带 `Pending` 原因。命莲寺卡组当前用 `kleinji-07` 兜底，保证命莲寺流程与相关剧本可用。
+1. **占位卡补足 16 张**：命莲寺卡组以外的两副卡组仍用占位卡补足到 16 张 —— 目的是**保持洗牌消耗的随机数不变**，使「真卡已落地」的部分不必重整剧本。**命莲寺已经在 §4.5 去掉占位**（改成卡面张数 20 张），其余两副的占位卡随各自卡面效果落地后删除 `migrationDeckSize` 与占位兜底。
+2. **夹具卡**：`moriya_pocket_watch`（规则书 Q5 的「可选装备」形态）与 `kleinji-07`（第 5.4 节协议示例的历史样例）保留给既有单元测试使用，**不参与发牌**，各自带 `Pending` 原因。README 的示例与真实流程已经改用真卡 `kleinji_a2`。
+
+---
+
+## 4.5 本轮交付（2026-09-19）：命莲寺模型的判定与指示
+
+命莲寺卡组此前只能用协议示例卡 `kleinji-07` 兜底，因为它的模型只有「任意目标受 1 点伤害」。本轮把它换成真实的 17 种 / 20 张卡面。
+
+### 4.5.1 模型扩展（`internal/model/card.go`）
+
+| 字段 | 含义 |
+| :--- | :--- |
+| `Camps []Camp` | 卡面判定命中的阵营（`A` 系列写「自机或 BOSS 吗？」） |
+| `MinHP` / `MaxHP` | 卡面判定的当前 HP 区间（含端点） |
+| `Branches []KleinBranch` | 按当前 HP 分段的效果：`MaxHP` 为 0 的那条是兜底分支 |
+| `Damage` / `Heal` | 无分段时的固定伤害 / 回复 |
+| `ZeroDamageDamage int` | D 系列例外：当前伤害值为 0 时**不回复**，改为受这么多伤害 |
+| `GiveEquipment` / `TakeEquipment` | E 系列：判定成立时交给递卡者装备（没有装备则受这么多伤害）/ 不成立时取走递卡者一件装备 |
+| `RevealToGiver bool` | 南无三：把角色卡只交给递卡者看 |
+
+`EquipEffect` 同时新增 `TurnStart`：装备卡在自己回合开始时触发的 handler id（法力经典）。
+`PromptContext` 新增 `Handler`：卡牌询问的上下文里记下「回应后要回到哪个 handler」。
+`EventData` 新增 `Role`（私有 `revealed` 事件里带上被看到的角色）。
+
+**规则要点（`internal/content/kleinhandlers.go` 的注释与实现一致）**：收卡者自行判断卡面条件，然后宣言「遵从指示」或「什么都不会发生」；**引擎不校验宣言与真值是否一致**——否则会泄露收卡者的阵营，封兽鵺的「撒谎」也就无法表达。因此 handler 只在「遵从」时结算，且按**卡面写的分支**（阵营 / HP 分段）取值。
+
+### 4.5.2 卡面落地与验证
+
+| 卡 | 效果 | 验证 |
+| :--- | :--- | :--- |
+| `kleinji_a1` / `a2` / `a3`（各 2 张） | 命中指定阵营 → 受 1 点 | `TestKleinji_InstructionCards`（含「阵营不匹配也照宣言结算」） |
+| `kleinji_b1` / `b2` | 当前 HP ≤ 12 → 无伤 / ≤ 10 → 回复 1；否则受伤 | 同上（含边界：HP=12 无伤、HP=14 受 1） |
+| `kleinji_c1` / `c2` / `c3` | 指定阵营且 HP ≤ 11 → 受 1；否则受 2 | 同上（边界 HP=11 / HP=13） |
+| `kleinji_d1` ~ `d4` | 指定阵营：HP ≤ 10~11 → 回复 2，否则回复 1；**伤害值为 0 时改为受 1 点** | 同上（两条分支各一例） |
+| `kleinji_e1` / `e2` / `e3` | 判定成立：交给递卡者一件装备（无装备则受 1 点）；不成立：取走递卡者一件装备 | `TestKleinji_EquipmentTransfer`（三个方向） |
+| `kleinji_namusam`（南无三） | 只向递卡者公开自己的角色卡，不改变公开状态 | `TestKleinji_RevealToGiver` |
+| `kleinji_hourin_scripture`（法力经典） | 装备卡：抽到时可以留在装备区（`yes_no` 询问）；在自己的回合开始时抽一张命莲寺卡并立即交付 | `TestKleinji_HourinScripture`（留下 → 回合开始挂起 `choose_player` → 交付） |
+
+- 发牌组合由 `internal/content/deck.go` 按 `Copies` 展开：`a1/a2/a3` 各 2 张 + 其余 14 种各 1 张 = **20 张**。
+- `TestKleinji_DeckIsFullyImplemented` 守住「发出去的每一张都有 handler」。
+- 变异验证：把分段判定改成 `current < MaxHP`（边界错位）→ `b1`/`c1` 用例失败；把 `ZeroDamageDamage` 分支短路 → `d1` 用例失败。
+
+### 4.5.3 连带影响：剧本种子重选
+
+命莲寺卡组从 16 张（占位）变成 20 张真卡后，洗牌消耗的随机数增加，**整条随机流后移**，14 组剧本与一批种子测试同时漂移。因为剧本名字本身就是「骰目 7 选点」「掷出本场所号码原地不动」这类断言，直接覆盖 golden 会把剧本意图悄悄改掉，所以处理方式是：
+
+1. 用「语义重驱动」为每个剧本重找一个种子：逐行保持 `ok` / 错误码 / pending 种类 / **本行新增事件类型**与旧版一致；`choose_place` 的选项按**地点名**重映射（槽位号会变），行动者按「旧局面的对应玩家」重映射（`from` 会换人）；新局面多出来的询问（新卡带来的法力经典留牌询问、先手角色带来的能力窗）按固定政策消化。
+2. `s27_error_cases`（错误用例）不适用上述办法（它依赖「谁不是当前回合玩家」这类细节），改为**按实时局面自适应重建**：同一个剧本里八种错误码仍然逐条触发（`BAD_REQUEST` / `UNKNOWN_GAME` / `NOT_YOUR_TURN` / `WRONG_PROMPT` / `INVALID_OPTION` / `NO_PENDING` / `ILLEGAL_ACTION` / `BAD_REQUEST`）。
+3. 新种子与主要数值：s01=1、s02=9（README §6 同步更新）、s03=3、s04=26、s05=7、s06=14、s07=30、s08=3、s09=7、s10=7、s20=2、s22=2、s25=9、s27=3。
+
+配套的测试适配：协议层用例不再假定「先手一定是 p-2」（先手由 rng 决定，且先手角色的能力会在回合开始弹询问），改为「从 state 读先手 + 关掉能力窗再断言步骤」；`TestSetup_Modes` 的 7 人局阵营下限放宽到「都有人」（阵营配额未实现，见 §6）。
+
+### 4.5.4 顺带修掉的真问题
+
+| 问题 | 现象 | 修法 |
+| :--- | :--- | :--- |
+| 回合开始的状态机自跳 | 首版实现的判断写成 `frame.Stage == stageQueue`，而这个分支本身只在 `stageQueue` 时进入，导致 stage 在 `queue` / `turn_start_cards` 之间来回跳、`turn_started` 反复触发（`start` 直接报 `ILLEGAL_ACTION`） | 改成显式的 `switch frame.Stage`：`""` → 发事件并装队列；`queue` → 问能力；`turn_start_cards` → 触发装备卡；队列空了才 `finishStep` |
+| 卡牌询问回到错的 handler | 法力经典的「回合开始」效果挂在 `EquipEffect.TurnStart`，但回应询问时引擎按**卡牌主 handler**（`kleinji_no_effect`）继续，效果静默丢失 | `PromptContext.Handler` 记录挂起询问的 handler id（`askCard` 从 runner 的当前 handler 取），`applyCardChoice` 据此回到同一个 handler；`applyCardEffect` 拆出 `applyCardHandler` 供两处复用 |
 
 ---
 
@@ -201,6 +258,8 @@ go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl
 - **依赖方向**：`content` 是否仍然不 import `engine`？handler 是否只通过 `Effects` 改世界？
 - **数据出处**：每张卡的 `Text` 应能在卡面上逐字找到；`Copies` 应与卡面张数标注一致；`Deck` 应与卡面页眉一致。
 - **`Pending` / `Partial` 的语义**：`Pending` 非空的卡绝不进入发牌（避免「抽到但无效果」）；`Partial` 表示「已实现的部分可用，仍缺的部分写在注释里」。
+- **命莲寺卡不是「能力」**：它的判定由收卡者自己按卡面判断并宣言，引擎不校验宣言与真值是否一致（否则会泄露阵营）。因此 `kleinhandlers.go` 里的 handler 只在「遵从」时结算，读代码时不要期望它在 handler 里做一致性校验。
+- **阵营配额未实现**：角色按池随机发出，没有按人数/模式规定自机与 BOSS 的数量（7 人局可能出现自机偏少）。角色数据只有 16/40，配额与名单一起做。
 - **卡牌询问的判据**：`PromptContext.Card` 非空 ⇒ 这条 `choose_player` / `choose_equipment` 属于**卡牌效果**（回交 `applyCardChoice`），否则属于能力或战利品；新增询问时不要绕过这条判据。
 - **确定性**：新增的遍历是否都排序？新增的随机消费是否只在 RNG 流上（不得用 `map` 迭代顺序、时间或全局状态）。
 - **私有信息**：新增的 prompt / 事件是否只在应当看到的人视角里出现（`views[player].private`、`events[].to`）。
