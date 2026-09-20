@@ -58,8 +58,11 @@ func TestAbilityCirnoDiamondBlizzard(t *testing.T) {
 		t.Fatalf("pass error = %v, want ErrIllegalAction（公开后必须攻击）", err)
 	}
 
-	// 射程内没有其他玩家时可以 pass（「只要有可能」）。
-	setSlot(t, g, other, 5)
+	// 射程内没有其他玩家时可以 pass（「只要有可能」）—— 把**所有**其他玩家都移出射程
+	// （3 人局里只挪 one 个不够：第三个人的位置同样参与「射程内有没有人」的判断）。
+	for _, id := range otherIDs(g, cirno) {
+		setSlot(t, g, id, 5)
+	}
 	if _, err := e.Do(g, engine.Action{Type: engine.ActionPass, From: cirno}); err != nil {
 		t.Fatalf("pass without targets: %v", err)
 	}
@@ -252,6 +255,41 @@ func enterAttackStep(t *testing.T, e *engine.Engine, g *model.Game) {
 	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
 	if g.Turn.Step != model.StepAttack {
 		t.Fatalf("step = %q, want attack", g.Turn.Step)
+	}
+
+	// 第一轮不能攻击（rules.AttacksAllowed）→ 结束这个回合，走完放置回合，
+	// 回到同一位玩家的第二轮攻击步骤。位置由调用方用 setSlot 指定，沿途移动结果无关紧要。
+	attacker := g.Turn.Player
+	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: attacker})
+	for guard := 0; g.Round < 2 || g.Turn.Player != attacker; guard++ {
+		if guard > 40 {
+			t.Fatalf("无法推进到第二轮（round=%d turn=%q）", g.Round, g.Turn.Player)
+		}
+		for g.Pending != nil {
+			respondOK(t, e, g, len(g.Pending.Options)-1)
+		}
+		if g.Round >= 2 && g.Turn.Player == attacker {
+			break
+		}
+		if g.Turn.Step == model.StepMove {
+			doOK(t, e, g, engine.Action{Type: engine.ActionMove, From: g.Turn.Player, MoveMode: engine.MoveDice})
+			for g.Pending != nil {
+				respondOK(t, e, g, 0)
+			}
+		}
+		doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
+		doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
+	}
+	for g.Pending != nil {
+		respondOK(t, e, g, len(g.Pending.Options)-1)
+	}
+	doOK(t, e, g, engine.Action{Type: engine.ActionMove, From: attacker, MoveMode: engine.MoveDice})
+	for g.Pending != nil {
+		respondOK(t, e, g, 0)
+	}
+	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: attacker})
+	if g.Turn.Step != model.StepAttack {
+		t.Fatalf("step = %q, want attack（第二轮）", g.Turn.Step)
 	}
 }
 

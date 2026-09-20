@@ -213,6 +213,21 @@ JSON 请求
 | 候选循环把「被拒」当「成功」 | `applyAction` 在 Core 拒绝动作时返回 nil（它只把 response 回给玩家），server 的候选循环拿返回值当失败信号 → 第一个候选（`pass`）被拒后即判定成功，攻击回退**从不执行**，房间按 1 Hz 反复重试同一个被拒的 pass | `applyAction` 改为返回 `(applied bool, apiErr *Error)`；候选循环按 `applied` 判断 |
 | 修复上一条后会永久卡死 | 攻击不是「任选一个目标」：持有「歌仙与动物」时必须**正好**命中射程内全体，单目标会被 Core 拒绝，而「火の鳥」又不允许 pass → 所有候选都失败，房间无限顺延时限 | core 在 `state.turn` 暴露 `legal_attack_targets`；server 的候选变成 `pass` → 逐个合法目标 → 「射程内全体」，两端各有测试（含变异验证） |
 
+### 4.9 场地口径确认与「第一轮不能攻击」（2026-09-19）
+
+维护者确认了场地结构：**3 个大场地，每个大场地 2 张场所卡**，同一大场地内两张卡上的玩家可以互殴 ——
+这正是引擎现有的 `Ranges`（3 组、每组两张互为射程内，见 `rules/range.go` 的 `InRange`），
+因此**结构不用改**；仍是占位值的是**配对关系**（哪两张卡属于同一大场地）与**卡面骰目号码**（见 §6 第 6 条）。
+
+同时按维护者口径补上一条缺失的规则：**第一轮不能攻击**（放置与相认的回合）。
+
+| 项 | 内容 |
+| :--- | :--- |
+| 实现 | 新增 `rules.AttacksAllowed(g)`（`g.Round > 1`）作为**唯一判据**：`validateAttack` 拒绝第一轮攻击；`validatePass` 的「必须攻击」判定也带上它；`state.turn.legal_attack_targets` 在第一轮为空 |
+| 为什么要共用判据 | 否则会出现死角：持「火の鳥」的玩家「必须攻击」但第一轮不允许攻击，`attack` 与 `pass` 同时非法 → 只能等超时（而代打同样打不出动作）。现在第一轮一定允许 pass |
+| 测试 | `TestAttack_FirstRoundRejected`（射程内确实有人，拒绝只可能来自轮次）、`TestAttack_ForcedAttackCanPassInFirstRound`（强制攻击 + 第一轮 → pass 合法且回合能结束）；攻击类剧本前置统一改为「先走完放置回合」（`runTruceRound` / `enterAttackStep`） |
+| 剧本 | `s07_attack_basic` 重建（种子 17）：第一轮只放置，攻击发生在第二轮（伤害仍等于骰差） |
+
 ---
 
 ## 5. 验证方式

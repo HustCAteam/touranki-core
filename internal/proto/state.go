@@ -124,7 +124,7 @@ func BuildState(g *model.Game, set *content.Set, debug bool) State {
 			Player:             g.Turn.Player,
 			Step:               string(g.Turn.Step),
 			ExtraTurns:         g.Turn.ExtraTurns,
-			LegalAttackTargets: rules.LegalAttackTargets(g, g.Turn.Player),
+			LegalAttackTargets: legalAttackTargets(g),
 		},
 		Board:   buildBoard(g),
 		Players: buildPlayers(g, set, debug),
@@ -165,6 +165,17 @@ func buildBoard(g *model.Game) BoardState {
 	}
 	board.Ranges = append(board.Ranges, g.Board.Ranges[:]...)
 	return board
+}
+
+// legalAttackTargets 返回此刻可以攻击的玩家；不允许攻击（第一轮）时为空。
+//
+// 注意事项：它是「现在能打谁」而不是「谁在射程内」—— 消费者（前端提示、Server 超时代打）
+// 据此组动作才不会撞上「第一轮不能攻击」。
+func legalAttackTargets(g *model.Game) []string {
+	if !rules.AttacksAllowed(g) {
+		return nil
+	}
+	return rules.LegalAttackTargets(g, g.Turn.Player)
 }
 
 // buildPlayers 组装玩家公开信息。

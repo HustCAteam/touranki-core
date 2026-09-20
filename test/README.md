@@ -73,7 +73,7 @@ Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touran
 | S04 | `s04_move_stay` | 骰目合计 = 当前场所号码 → `stay` 原地（规则 §二·移动；种子 33，由探针扫出） | ✅ |
 | S05 | `s05_area_eientei` | 永远亭 `damage 2`（`heal 1` 分支见 `internal/engine` 的剧本测试；本场景用 `respond` 选场所把玩家送到永远亭） | ✅ |
 | S06 | `s06_area_human_village` | 人类村落选守矢卡组 → 抽到装备并持有（规则 §二·人类村落） | ✅ |
-| S07 | `s07_attack_basic` | 射程内攻击、骰差伤害（种子 246）；同骰失败 0 伤的分支由 `internal/engine` 的骰目分支剧本测试覆盖 | ✅ |
+| S07 | `s07_attack_basic` | 射程内攻击、骰差伤害（种子 17，**发生于第二轮**：第一轮是放置回合、不能攻击）；同骰失败 0 伤的分支与「第一轮攻击被拒」「强制攻击在第一轮仍可 pass」由 `internal/engine` 的剧本测试覆盖 | ✅ |
 | S08 | `s08_attack_out_of_range` | 射程内无合法目标 → `ILLEGAL_ACTION` 且 `seq` 不变（README 5.6） | ✅ |
 
 ### P0/P1：规则深度

@@ -22,6 +22,9 @@ func (r *runner) validateAttack(action Action) error {
 	if attacker == nil {
 		return fmt.Errorf("engine: attack: turn player %q: %w", r.game.Turn.Player, ErrIllegalAction)
 	}
+	if !rules.AttacksAllowed(r.game) {
+		return fmt.Errorf("engine: attack in round %d: %w", r.game.Round, ErrIllegalAction)
+	}
 
 	legal := rules.LegalAttackTargets(r.game, attacker.ID)
 	if len(legal) == 0 {

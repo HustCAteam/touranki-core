@@ -196,6 +196,7 @@ Server 只做三件事：
 ```
 
 - 目标必须是「射程内的两个场所」中的其他玩家，且由 Core 判定合法性。
+- **第一轮不能攻击**（放置与相认的回合）：`attack` 在第一轮一律 `ILLEGAL_ACTION`，`state.turn.legal_attack_targets` 也为空；此时即使角色「只要有可能就必须攻击」（火の鳥 / 公开后的琪露诺）也允许 `pass`。
 - 因装备效果需要攻击多人时，`targets` 可含多个玩家；此时只掷一次骰，结果对全员生效。
 
 ### 4.8 `ability` / `reveal` / `respond` / `pass`
