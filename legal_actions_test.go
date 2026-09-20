@@ -1,0 +1,635 @@
+package tourankicore_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"testing"
+
+	"go.uber.org/zap"
+
+	tourankicore "touranki-core"
+	"touranki-core/internal/content"
+	"touranki-core/internal/model"
+	"touranki-core/internal/proto"
+	"touranki-core/internal/rules"
+	"touranki-core/internal/store"
+)
+
+// 本文件覆盖「合法动作枚举」这条对外契约：legal_actions 是该玩家此刻可以提交的全部 action。
+//
+// 断言方式（与契约一致）：对每个用例，把枚举出的**每一条** action 都用 Handle 提交到
+// 「同一个种子 + 同一份状态」的对局上（提交前把存储恢复成模板状态），必须被接受；
+// 再挑几条已知非法的动作断言它们不在列表里。
+
+// legalGameID 是本文件所有用例的对局 id。
+const legalGameID = "g-legal"
+
+// legalRequest 是建局请求：3 人、普通规则（开启特殊能力）、固定种子（可复现）。
+const legalRequest = `{"protocol":1,"request_id":"r-1","game_id":"g-legal","action":{"type":"create",
+ "players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],
+ "ruleset":{"mode":"normal","abilities":true},"seed":20260920}}`
+
+// legalFixture 是一局「状态可自由摆布」的真实对局：真实 Core + 内存存储。
+//
+// 摆布方式：直接改写存储里的对局（引擎之外不得改对局真值，测试夹具是唯一例外），
+// 并把改写后的那份额外留作模板 —— 每条候选提交前都先恢复模板，
+// 因此「枚举时」与「提交时」看到的是同一份状态。
+type legalFixture struct {
+	core   *tourankicore.Core
+	memory *store.Memory
+
+	template *model.Game
+}
+
+// newLegalFixture 建立一局已开好局（waiting → running）的对局。
+func newLegalFixture(t *testing.T) *legalFixture {
+	t.Helper()
+
+	memory := store.NewMemory()
+	core := tourankicore.New(tourankicore.Options{Logger: zap.NewNop(), Store: memory})
+	fixture := &legalFixture{core: core, memory: memory}
+
+	if response := handle(t, core, legalRequest); !response.OK {
+		t.Fatalf("create: %+v", response.Error)
+	}
+	start := `{"protocol":1,"request_id":"r-2","game_id":"` + legalGameID + `","action":{"type":"start"}}`
+	if response := handle(t, core, start); !response.OK {
+		t.Fatalf("start: %+v", response.Error)
+	}
+
+	fixture.template = fixture.load(t)
+	return fixture
+}
+
+// load 读取存储里的对局副本。
+func (f *legalFixture) load(t *testing.T) *model.Game {
+	t.Helper()
+
+	game, err := f.memory.Load(context.Background(), legalGameID)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	return game
+}
+
+// patch 改写对局状态，并把改写结果记为模板状态。
+func (f *legalFixture) patch(t *testing.T, mutate func(game *model.Game)) *model.Game {
+	t.Helper()
+
+	game := f.load(t)
+	mutate(game)
+	if err := f.memory.Save(context.Background(), game); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	f.template = game
+	return game
+}
+
+// restore 把存储恢复成模板状态。
+func (f *legalFixture) restore(t *testing.T) {
+	t.Helper()
+
+	if err := f.memory.Save(context.Background(), f.template); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+}
+
+// raw 返回当前存储里对局的 JSON（用于断言枚举不改动状态）。
+func (f *legalFixture) raw(t *testing.T) string {
+	t.Helper()
+
+	encoded, err := json.Marshal(f.load(t))
+	if err != nil {
+		t.Fatalf("marshal game: %v", err)
+	}
+	return string(encoded)
+}
+
+// actions 枚举某玩家此刻的合法动作，并断言枚举本身没有改动对局状态（E-6）。
+func (f *legalFixture) actions(t *testing.T, playerID string) []tourankicore.LegalAction {
+	t.Helper()
+
+	f.restore(t)
+	before := f.raw(t)
+
+	actions, err := f.core.LegalActions(legalGameID, playerID)
+	if err != nil {
+		t.Fatalf("LegalActions(%s): %v", playerID, err)
+	}
+	if after := f.raw(t); after != before {
+		t.Errorf("LegalActions 改动了对局状态:\n前 %s\n后 %s", before, after)
+	}
+	return actions
+}
+
+// accept 把每条候选原样提交给 Handle（提交前恢复模板状态），每条都必须被接受。
+func (f *legalFixture) accept(t *testing.T, playerID string, actions []tourankicore.LegalAction) {
+	t.Helper()
+
+	for _, action := range actions {
+		f.restore(t)
+		raw, err := json.Marshal(action)
+		if err != nil {
+			t.Fatalf("marshal action %+v: %v", action, err)
+		}
+		request := fmt.Sprintf(`{"protocol":1,"request_id":"r-legal","game_id":%q,"from":%q,"action":%s}`,
+			legalGameID, playerID, raw)
+		response := handle(t, f.core, request)
+		if !response.OK {
+			t.Fatalf("候选动作被 Handle 拒绝: %s → %+v", raw, response.Error)
+		}
+	}
+}
+
+// enumerate 枚举 + 逐条提交验证。
+func (f *legalFixture) enumerate(t *testing.T, playerID string) []tourankicore.LegalAction {
+	t.Helper()
+
+	actions := f.actions(t, playerID)
+	f.accept(t, playerID, actions)
+	return actions
+}
+
+// settle 把对局摆到「进行中、没有 pending、结算栈为空、按座位落位」的公共起点。
+func settle(game *model.Game) {
+	game.Phase = model.PhaseRunning
+	game.Pending = nil
+	game.Stack = nil
+	game.Result = nil
+	game.WinCheckNeeded = false
+	game.Round = 1
+	game.Turn = model.TurnState{Player: "p-1", Step: model.StepMove}
+
+	for index, player := range game.Players {
+		player.Alive = true
+		player.Slot = index
+		player.Damage = 0
+		player.Revealed = false
+		player.RevealPermission = false
+		player.Equipment = []string{}
+		player.AbilityUses = nil
+	}
+}
+
+// slotOf 返回某场所卡在棋盘上的格号（6 张场所卡各占一格，必定存在）。
+func slotOf(t *testing.T, game *model.Game, place model.PlaceID) int {
+	t.Helper()
+
+	slot, ok := game.Board.SlotOf(place)
+	if !ok {
+		t.Fatalf("棋盘上没有 %q", place)
+	}
+	return slot
+}
+
+// partnerSlot 返回与 slot 互为射程（同區域）的另一格。
+func partnerSlot(t *testing.T, game *model.Game, slot int) int {
+	t.Helper()
+
+	for _, pair := range game.Board.Ranges {
+		if pair[0] == slot {
+			return pair[1]
+		}
+		if pair[1] == slot {
+			return pair[0]
+		}
+	}
+	t.Fatalf("场所格 %d 不在任何射程配对里", slot)
+	return -1
+}
+
+// distantSlot 返回一个与 slot 既不同格、也不互在射程内的场所格。
+func distantSlot(t *testing.T, game *model.Game, slot int) int {
+	t.Helper()
+
+	for candidate := range game.Board.Places {
+		if candidate == slot || rules.InRange(game.Board, slot, candidate) {
+			continue
+		}
+		return candidate
+	}
+	t.Fatalf("找不到与场所格 %d 不互在射程内的场所格", slot)
+	return -1
+}
+
+// equipmentCardID 返回卡表里第一件装备卡 id（按 id 排序，结果稳定）。
+func equipmentCardID(t *testing.T) string {
+	t.Helper()
+
+	set := content.Default()
+	ids := make([]string, 0, len(set.Cards))
+	for id, card := range set.Cards {
+		if card.Kind == model.CardEquipment && card.Equip != nil {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	if len(ids) == 0 {
+		t.Fatal("卡表里没有装备卡")
+	}
+	return ids[0]
+}
+
+// encodeAction 把一条候选编码成规范 JSON（map 字段的键由 encoding/json 排序）。
+func encodeAction(action tourankicore.LegalAction) string {
+	raw, err := json.Marshal(action)
+	if err != nil {
+		panic("legal action must marshal: " + err.Error())
+	}
+	return string(raw)
+}
+
+// actionList 返回候选列表的规范 JSON 形式，用于失败信息。
+func actionList(actions []tourankicore.LegalAction) []string {
+	encoded := make([]string, 0, len(actions))
+	for _, action := range actions {
+		encoded = append(encoded, encodeAction(action))
+	}
+	return encoded
+}
+
+// containsAction 报告候选列表里是否有这条 action（按 JSON 形状比较）。
+func containsAction(actions []tourankicore.LegalAction, want tourankicore.LegalAction) bool {
+	target := encodeAction(want)
+	for _, action := range actions {
+		if encodeAction(action) == target {
+			return true
+		}
+	}
+	return false
+}
+
+// has 断言候选列表里有这条 action。
+func has(t *testing.T, actions []tourankicore.LegalAction, want tourankicore.LegalAction) {
+	t.Helper()
+
+	if !containsAction(actions, want) {
+		t.Errorf("legal_actions 缺少 %s；实际 %v", encodeAction(want), actionList(actions))
+	}
+}
+
+// lacks 断言候选列表里没有这条 action（已知非法动作）。
+func lacks(t *testing.T, actions []tourankicore.LegalAction, unwanted tourankicore.LegalAction) {
+	t.Helper()
+
+	if containsAction(actions, unwanted) {
+		t.Errorf("legal_actions 不该包含 %s；实际 %v", encodeAction(unwanted), actionList(actions))
+	}
+}
+
+// onlyTypes 断言候选列表里只出现给定的 action 类型。
+func onlyTypes(t *testing.T, actions []tourankicore.LegalAction, allowed ...string) {
+	t.Helper()
+
+	permitted := make(map[string]bool, len(allowed))
+	for _, kind := range allowed {
+		permitted[kind] = true
+	}
+	for _, action := range actions {
+		if !permitted[action.Type] {
+			t.Errorf("legal_actions 出现了不该有的类型 %q：%s", action.Type, encodeAction(action))
+		}
+	}
+}
+
+// TestLegalActions_MoveStep 覆盖移动步骤：掷骰必给，相邻移动按角色能力给。
+func TestLegalActions_MoveStep(t *testing.T) {
+	fixture := newLegalFixture(t)
+
+	t.Run("有相邻移动能力时每个相邻场所格一条", func(t *testing.T) {
+		game := fixture.patch(t, func(game *model.Game) {
+			settle(game)
+			// 八云紫「神隐」：公开后可用相邻移动（规则 §四）。
+			game.Players[0].Role = model.RoleYukari
+			game.Players[0].Revealed = true
+			game.Players[0].Slot = 0
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		has(t, actions, tourankicore.LegalAction{Type: "move", Mode: "dice"})
+
+		partner := partnerSlot(t, game, 0)
+		has(t, actions, tourankicore.LegalAction{Type: "move", Mode: "adjacent", Slot: model.Ptr(partner)})
+		lacks(t, actions, tourankicore.LegalAction{Type: "move", Mode: "adjacent", Slot: model.Ptr(0)})
+		for slot := range game.Board.Places {
+			if slot == partner {
+				continue
+			}
+			lacks(t, actions, tourankicore.LegalAction{Type: "move", Mode: "adjacent", Slot: model.Ptr(slot)})
+		}
+
+		// 移动是必须的；也不是场所行动步骤。
+		lacks(t, actions, tourankicore.LegalAction{Type: "pass"})
+		lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "eientei", Mode: "damage", Target: "p-2"})
+		// 已经公开过身份：不能再公开。
+		lacks(t, actions, tourankicore.LegalAction{Type: "reveal"})
+	})
+
+	t.Run("没有相邻移动能力时只给掷骰", func(t *testing.T) {
+		game := fixture.patch(t, func(game *model.Game) {
+			settle(game)
+			game.Players[0].Role = model.RoleMarisa
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		has(t, actions, tourankicore.LegalAction{Type: "move", Mode: "dice"})
+		for slot := range game.Board.Places {
+			lacks(t, actions, tourankicore.LegalAction{Type: "move", Mode: "adjacent", Slot: model.Ptr(slot)})
+		}
+		// 未公开且没有公开限制：可以公开自己的角色卡。
+		has(t, actions, tourankicore.LegalAction{Type: "reveal"})
+	})
+}
+
+// TestLegalActions_AreaStep 覆盖场所行动步骤：当前场所的每个合法参数组合 + pass。
+func TestLegalActions_AreaStep(t *testing.T) {
+	fixture := newLegalFixture(t)
+
+	t.Run("永远亭：效果 × 目标", func(t *testing.T) {
+		fixture.patch(t, func(game *model.Game) {
+			settle(game)
+			game.Turn.Step = model.StepArea
+			game.Players[0].Slot = slotOf(t, game, model.PlaceEientei)
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		for _, mode := range []string{"damage", "heal"} {
+			for _, target := range []string{"p-1", "p-2", "p-3"} {
+				has(t, actions, tourankicore.LegalAction{Type: "area", Place: "eientei", Mode: mode, Target: target})
+			}
+			// 少了目标：永远亭必须指定对象。
+			lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "eientei", Mode: mode})
+		}
+		// 少了效果：永远亭必须指定 damage / heal。
+		lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "eientei", Target: "p-2"})
+		// 不在该场所、不是该步骤。
+		lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "hakurei"})
+		lacks(t, actions, tourankicore.LegalAction{Type: "move", Mode: "dice"})
+		// 场所行动可以放弃。
+		has(t, actions, tourankicore.LegalAction{Type: "pass"})
+	})
+
+	t.Run("人类村落：卡组与命莲寺卡组的目标", func(t *testing.T) {
+		fixture.patch(t, func(game *model.Game) {
+			settle(game)
+			game.Turn.Step = model.StepArea
+			game.Players[0].Slot = slotOf(t, game, model.PlaceHumanVillage)
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		for _, deck := range []string{"hakurei", "moriya"} {
+			has(t, actions, tourankicore.LegalAction{Type: "area", Place: "human_village", Deck: deck})
+		}
+		for _, target := range []string{"p-2", "p-3"} {
+			has(t, actions, tourankicore.LegalAction{Type: "area", Place: "human_village", Deck: "kleinji", Target: target})
+		}
+		// 命莲寺卡组必须指定其他玩家：不能省略目标，也不能交给自己。
+		lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "human_village", Deck: "kleinji"})
+		lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "human_village", Deck: "kleinji", Target: "p-1"})
+		lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "human_village", Deck: "unknown"})
+	})
+
+	t.Run("魔法之森：只列别人真正持有的装备", func(t *testing.T) {
+		held := equipmentCardID(t)
+		fixture.patch(t, func(game *model.Game) {
+			settle(game)
+			game.Turn.Step = model.StepArea
+			game.Players[0].Slot = slotOf(t, game, model.PlaceMagicForest)
+			game.Players[1].Equipment = []string{held}
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		// 不给卡牌：视为已执行效果（规则 §二・魔法之森）。
+		has(t, actions, tourankicore.LegalAction{Type: "area", Place: "magic_forest"})
+		has(t, actions, tourankicore.LegalAction{Type: "area", Place: "magic_forest", Card: held})
+		// 没人持有的卡（含自己持有的卡）不可夺取。
+		lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "magic_forest", Card: "phantom_card"})
+	})
+}
+
+// TestLegalActions_AttackStep 覆盖攻击步骤：合法单目标、射程内全体、强制攻击时没有 pass。
+func TestLegalActions_AttackStep(t *testing.T) {
+	fixture := newLegalFixture(t)
+
+	// secondRound 摆出「第二轮、攻击步骤、p-1 与 p-2 同格、p-3 在射程外」的起点。
+	secondRound := func(game *model.Game) {
+		settle(game)
+		game.Round = 2
+		game.Turn.Step = model.StepAttack
+		game.Players[0].Role = model.RoleMarisa
+		game.Players[0].Slot = 0
+		game.Players[1].Slot = 0
+		game.Players[2].Slot = distantSlot(t, game, 0)
+	}
+
+	t.Run("单目标", func(t *testing.T) {
+		fixture.patch(t, secondRound)
+		actions := fixture.enumerate(t, "p-1")
+
+		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2"}})
+		lacks(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-3"}}) // 射程外
+		lacks(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2", "p-3"}})
+		has(t, actions, tourankicore.LegalAction{Type: "pass"})
+	})
+
+	t.Run("射程内多人：普通攻击仍只接受单目标", func(t *testing.T) {
+		fixture.patch(t, func(game *model.Game) {
+			secondRound(game)
+			game.Players[2].Slot = 0
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2"}})
+		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-3"}})
+		lacks(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2", "p-3"}})
+		has(t, actions, tourankicore.LegalAction{Type: "pass"})
+	})
+
+	t.Run("歌仙与动物：必须正好命中射程内全体", func(t *testing.T) {
+		fixture.patch(t, func(game *model.Game) {
+			secondRound(game)
+			game.Players[2].Slot = 0
+			game.Players[0].Equipment = []string{"moriya_poet_and_animal"}
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2", "p-3"}})
+		lacks(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2"}})
+		// 歌仙与动物只改目标集合，不强制攻击：仍可放弃。
+		has(t, actions, tourankicore.LegalAction{Type: "pass"})
+	})
+
+	t.Run("火の鳥：必须攻击时没有 pass", func(t *testing.T) {
+		fixture.patch(t, func(game *model.Game) {
+			secondRound(game)
+			game.Players[0].Equipment = []string{"moriya_phoenix"}
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2"}})
+		lacks(t, actions, tourankicore.LegalAction{Type: "pass"})
+	})
+
+	t.Run("第一轮不能攻击", func(t *testing.T) {
+		fixture.patch(t, func(game *model.Game) {
+			secondRound(game)
+			game.Round = 1
+			game.Players[2].Slot = 0
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		lacks(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2"}})
+		lacks(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2", "p-3"}})
+		has(t, actions, tourankicore.LegalAction{Type: "pass"})
+	})
+}
+
+// TestLegalActions_Pending 覆盖 pending 询问：属于自己→respond（+ 允许放弃时 pass）；属于别人→空。
+func TestLegalActions_Pending(t *testing.T) {
+	fixture := newLegalFixture(t)
+
+	// pendingForSecond 摆一个属于 p-2 的选择（骰目 7 的目的地询问），此时轮到 p-1。
+	pendingForSecond := func(game *model.Game) {
+		settle(game)
+		game.Players[1].Revealed = true // 公开过身份：询问期间没有别的可选动作
+		game.Pending = &model.Pending{
+			ID:     "pr-99",
+			Player: "p-2",
+			Kind:   model.PromptChoosePlace,
+			Text:   "骰目合计为 7：请选择移动目的地",
+			Options: []model.Option{
+				{Value: model.OptionValue{Int: model.Ptr(3)}, Label: "命莲寺"},
+				{Value: model.OptionValue{Int: model.Ptr(4)}, Label: "守矢神社"},
+			},
+			Context: model.PromptContext{D4: 3, D6: 4},
+		}
+	}
+
+	t.Run("别人有询问时只能等待", func(t *testing.T) {
+		fixture.patch(t, pendingForSecond)
+
+		if actions := fixture.actions(t, "p-1"); len(actions) != 0 {
+			t.Fatalf("等待期间不该有合法动作: %v", actionList(actions))
+		}
+
+		// 空列表的含义：引擎此刻确实拒绝 p-1 的提交。
+		fixture.restore(t)
+		request := `{"protocol":1,"request_id":"r-wait","game_id":"` + legalGameID +
+			`","from":"p-1","action":{"type":"move","mode":"dice"}}`
+		if response := handle(t, fixture.core, request); response.Error == nil || response.Error.Code != proto.CodeNotYourTurn {
+			t.Fatalf("move = %+v, want NOT_YOUR_TURN", response)
+		}
+	})
+
+	t.Run("自己有询问时每个选项一条 respond", func(t *testing.T) {
+		fixture.patch(t, pendingForSecond)
+		actions := fixture.enumerate(t, "p-2")
+
+		onlyTypes(t, actions, "respond")
+		for _, value := range []string{"3", "4"} {
+			has(t, actions, tourankicore.LegalAction{
+				Type:     "respond",
+				PromptID: "pr-99",
+				Value:    json.RawMessage(value),
+			})
+		}
+		// 不在选项里的取值、以及未开放放弃时，都不该出现。
+		lacks(t, actions, tourankicore.LegalAction{Type: "respond", PromptID: "pr-99", Value: json.RawMessage("5")})
+		lacks(t, actions, tourankicore.LegalAction{Type: "pass"})
+	})
+
+	t.Run("允许放弃时多一条 pass", func(t *testing.T) {
+		fixture.patch(t, func(game *model.Game) {
+			pendingForSecond(game)
+			game.Pending.AllowPass = true
+		})
+		actions := fixture.enumerate(t, "p-2")
+
+		onlyTypes(t, actions, "respond", "pass")
+		has(t, actions, tourankicore.LegalAction{Type: "pass", PromptID: "pr-99"})
+	})
+}
+
+// TestLegalActions_AbilityStep 覆盖特殊能力：此刻可用的能力，每个合法参数各一条。
+//
+// 注意事项：回合开始是引擎接受 ability 动作的唯一窗口（其他步骤 validateAbility 一律拒绝），
+// 因此这里把步骤摆到 turn_start；能力参数的形状由 handler 自己在副本上试跑回答。
+func TestLegalActions_AbilityStep(t *testing.T) {
+	fixture := newLegalFixture(t)
+
+	turnStart := func(game *model.Game) {
+		settle(game)
+		game.Turn.Step = model.StepTurnStart
+	}
+
+	t.Run("需要目标的能力：每个存活玩家一条", func(t *testing.T) {
+		fixture.patch(t, func(game *model.Game) {
+			turnStart(game)
+			game.Players[0].Role = model.RoleMarisa
+			game.Players[0].Revealed = true
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		onlyTypes(t, actions, "ability")
+		for _, target := range []string{"p-1", "p-2", "p-3"} {
+			has(t, actions, tourankicore.LegalAction{
+				Type:    "ability",
+				Ability: "marisa_master_spark",
+				Params:  map[string]string{"target": target},
+			})
+		}
+		// 不带参数会被引擎追问目标，因此不是一条「完整」的候选。
+		lacks(t, actions, tourankicore.LegalAction{Type: "ability", Ability: "marisa_master_spark"})
+		// 不是自己的角色能力。
+		lacks(t, actions, tourankicore.LegalAction{
+			Type:    "ability",
+			Ability: "reimu_dream_seal",
+			Params:  map[string]string{"target": "p-2"},
+		})
+	})
+
+	t.Run("未公开不能使用能力", func(t *testing.T) {
+		fixture.patch(t, func(game *model.Game) {
+			turnStart(game)
+			game.Players[0].Role = model.RoleMarisa
+			game.Players[0].Revealed = false
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		onlyTypes(t, actions, "reveal")
+		lacks(t, actions, tourankicore.LegalAction{
+			Type:    "ability",
+			Ability: "marisa_master_spark",
+			Params:  map[string]string{"target": "p-2"},
+		})
+	})
+
+	t.Run("两级参数：目标 + 效果", func(t *testing.T) {
+		fixture.patch(t, func(game *model.Game) {
+			turnStart(game)
+			// 封兽鵺「正体不明之种」：未公开也能使用能力。
+			game.Players[0].Role = model.RoleNue
+			game.Players[0].Revealed = false
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		onlyTypes(t, actions, "ability", "reveal")
+		for _, target := range []string{"p-1", "p-2", "p-3"} {
+			for _, option := range []string{"damage", "heal"} {
+				has(t, actions, tourankicore.LegalAction{
+					Type:    "ability",
+					Ability: "nue_ryuuji_bow",
+					Params:  map[string]string{"target": target, "option": option},
+				})
+			}
+			// 只给了目标：引擎还会追问效果。
+			lacks(t, actions, tourankicore.LegalAction{
+				Type:    "ability",
+				Ability: "nue_ryuuji_bow",
+				Params:  map[string]string{"target": target},
+			})
+		}
+	})
+}

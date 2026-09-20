@@ -3,7 +3,6 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -30,21 +29,23 @@ type Store interface {
 
 // Clone 深拷贝对局，用于隔离存储与调用方之间的可变状态。
 //
-// 实现用 JSON 编解码：Game 的存档路径字段全部强类型且可无损 roundtrip（model 包有对应测试），
-// 因此不需要手写易与 model 脱节的深拷贝；单局规模很小（≤8 人），开销可接受。
+// 参数：
+//   - g *model.Game：要拷贝的对局。
+//
+// 返回值：
+//   - *model.Game：与原对局完全独立的副本。
+//   - error：g 为空或深拷贝失败时非空。
+//
+// 注意事项：深拷贝本身在 model.Clone（engine 的合法动作枚举也在用它），本函数只保留
+// 存储层的空值检查与错误前缀。
 func Clone(g *model.Game) (*model.Game, error) {
 	if g == nil {
 		return nil, errors.New("store: clone: nil game")
 	}
 
-	encoded, err := json.Marshal(g)
+	cloned, err := g.Clone()
 	if err != nil {
 		return nil, fmt.Errorf("store: clone: %w", err)
 	}
-
-	var cloned model.Game
-	if err := json.Unmarshal(encoded, &cloned); err != nil {
-		return nil, fmt.Errorf("store: clone: %w", err)
-	}
-	return &cloned, nil
+	return cloned, nil
 }

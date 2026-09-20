@@ -17,12 +17,9 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 		return r.applyChoosePlace(pending, option)
 	case model.PromptChoosePlayer:
 		return r.applyChoosePlayer(pending, option)
-	case model.PromptChooseMode:
-		return r.applyChooseOption(pending, option)
-	case model.PromptChooseDice:
-		return r.applyChooseDice(pending, option)
-	case model.PromptChoosePlaceCard:
-		return r.applyChoosePlaceCard(pending, option)
+	case model.PromptChooseMode, model.PromptChooseDice, model.PromptChoosePlaceCard:
+		// 能力自己的选择（效果 / 骰子 / 场所卡）：映射规则统一在 abilityParams。
+		return r.execAbilityParams(pending, option)
 	case model.PromptKleinResolve:
 		return r.applyKleinResolve(pending, option)
 	case model.PromptChooseEquipment:
@@ -86,16 +83,11 @@ func (r *runner) applyCardChoice(pending *model.Pending, chosen string) error {
 	return r.applyCardHandler(card, handlerID, pending.Player, chosen)
 }
 
-// applyChooseOption 处理能力自己的选项询问（如笑夜的伤害 / 夺装备、鳺的伤害 / 回复）。
-//
-// 注意事项：把上下文里的目标一并回交 handler，避免「先选目标再选效果」时丢目标。
-func (r *runner) applyChooseOption(pending *model.Pending, option model.Option) error {
-	if option.Value.Str == "" || pending.Context.Ability == "" {
-		return fmt.Errorf("engine: choose_mode %q: %w", pending.ID, ErrInvalidOption)
-	}
-	params := map[string]string{"option": option.Value.Str}
-	if pending.Context.Player != "" {
-		params["target"] = pending.Context.Player
+// execAbilityParams 用共享的参数映射把一次回应交回它所属的能力 handler。
+func (r *runner) execAbilityParams(pending *model.Pending, option model.Option) error {
+	params, ok := abilityParams(pending, option)
+	if !ok {
+		return fmt.Errorf("engine: ability params %q: %w", pending.ID, ErrInvalidOption)
 	}
 	return r.execAbility(Action{
 		Type:    ActionAbility,
@@ -105,31 +97,58 @@ func (r *runner) applyChooseOption(pending *model.Pending, option model.Option) 
 	})
 }
 
-// applyChooseDice 处理「选骰子与点数」：把选择作为 params 交回能力（灵梦「夢想封印」）。
-func (r *runner) applyChooseDice(pending *model.Pending, option model.Option) error {
-	dice := option.Value.Dice
-	if dice == nil || pending.Context.Ability == "" {
-		return fmt.Errorf("engine: choose_dice %q: %w", pending.ID, ErrInvalidOption)
+// abilityParams 把「对能力询问的一个回应」翻译成回交 handler 的 params。
+//
+// 参数：
+//   - pending *model.Pending：待处理选择。
+//   - option model.Option：玩家选中的选项。
+//
+// 返回值：
+//   - map[string]string：回交 handler 的参数；无参数时为 nil。
+//   - bool：false 表示这次回应不构成能力调用（取值缺失，或这不是一次能力询问）。
+//
+// 注意事项：这是「选项 → 能力参数」的唯一映射：提交路径（applyChoosePlayer / execAbilityParams /
+// applyYesNo）与合法动作枚举的参数试跑（engine/legal.go）共用它，因此两边给出的参数形状必然一致。
+func abilityParams(pending *model.Pending, option model.Option) (map[string]string, bool) {
+	if pending.Context.Ability == "" {
+		return nil, false
 	}
-	return r.execAbility(Action{
-		Type:    ActionAbility,
-		From:    pending.Player,
-		Ability: pending.Context.Ability,
-		Params:  map[string]string{"die": dice.Die, "face": strconv.Itoa(dice.Face)},
-	})
-}
 
-// applyChoosePlaceCard 处理「指定一张场所卡」：把 slot 作为 params 交回能力（灵乌路空）。
-func (r *runner) applyChoosePlaceCard(pending *model.Pending, option model.Option) error {
-	if option.Value.Int == nil || pending.Context.Ability == "" {
-		return fmt.Errorf("engine: choose_place_card %q: %w", pending.ID, ErrInvalidOption)
+	switch pending.Kind {
+	case model.PromptChoosePlayer, model.PromptChooseMode:
+		if option.Value.Str == "" {
+			return nil, false
+		}
+		// choose_mode 是「效果选择」，参数名是 option；此前选过的目标一并带上（笑夜 / 鳺）。
+		name := "target"
+		if pending.Kind == model.PromptChooseMode {
+			name = "option"
+		}
+		params := map[string]string{name: option.Value.Str}
+		if pending.Kind == model.PromptChooseMode && pending.Context.Player != "" {
+			params["target"] = pending.Context.Player
+		}
+		return params, true
+	case model.PromptChoosePlaceCard:
+		if option.Value.Int == nil {
+			return nil, false
+		}
+		return map[string]string{"slot": strconv.Itoa(*option.Value.Int)}, true
+	case model.PromptChooseDice:
+		if option.Value.Dice == nil {
+			return nil, false
+		}
+		return map[string]string{
+			"die":  option.Value.Dice.Die,
+			"face": strconv.Itoa(option.Value.Dice.Face),
+		}, true
+	case model.PromptYesNo:
+		if option.Value.Bool == nil || !*option.Value.Bool {
+			return nil, false
+		}
+		return targetParams(pending), true
 	}
-	return r.execAbility(Action{
-		Type:    ActionAbility,
-		From:    pending.Player,
-		Ability: pending.Context.Ability,
-		Params:  map[string]string{"slot": strconv.Itoa(*option.Value.Int)},
-	})
+	return nil, false
 }
 
 // applyChoosePlace 处理骰目 7 的目的地选择：把去处落地并记录 move 事件（骰目取自 prompt 上下文）。

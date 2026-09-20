@@ -4,7 +4,13 @@
 // 进入存档路径的字段一律强类型：禁止 any / map[string]any，保证「存档 = 一份 Game 的 JSON」。
 package model
 
-import "touranki-core/internal/rng"
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"touranki-core/internal/rng"
+)
 
 // Phase 表示对局所处的阶段，取值与 Core README 5.2 的 phase 一致。
 type Phase string
@@ -27,6 +33,34 @@ const (
 	StepAttack    Step = "attack"     // 攻击（可选）
 	StepTurnEnd   Step = "turn_end"   // 回合结束：额外回合结算
 )
+
+// Clone 深拷贝对局，返回一份与原对局完全独立的副本。
+//
+// 参数：无（接收者就是要拷贝的对局）。
+//
+// 返回值：
+//   - *Game：副本；接收者为 nil 时返回 nil。
+//   - error：编码 / 解码失败时非空（正常不可达：存档路径字段全部强类型且可无损 roundtrip）。
+//
+// 注意事项：实现用 JSON 编解码 —— 与「存档 = 一份 Game 的 JSON」是同一份形状，因此不需要
+// 手写易与 model 脱节的逐字段拷贝；store（隔离存储与调用方）与 engine（合法动作枚举的参数
+// 试跑）共用本函数。
+func (g *Game) Clone() (*Game, error) {
+	if g == nil {
+		return nil, errors.New("model: clone: nil game")
+	}
+
+	encoded, err := json.Marshal(g)
+	if err != nil {
+		return nil, fmt.Errorf("model: clone: %w", err)
+	}
+
+	var cloned Game
+	if err := json.Unmarshal(encoded, &cloned); err != nil {
+		return nil, fmt.Errorf("model: clone: %w", err)
+	}
+	return &cloned, nil
+}
 
 // Game 是一局对局的全部真值状态；存档即本结构的一份 JSON。
 //

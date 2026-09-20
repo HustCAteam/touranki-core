@@ -159,14 +159,18 @@ func (r *runner) applyYesNo(pending *model.Pending, option model.Option) error {
 	if option.Value.Bool == nil {
 		return fmt.Errorf("engine: yes_no %q: %w", pending.ID, ErrInvalidOption)
 	}
-	if !*option.Value.Bool || pending.Context.Ability == "" {
-		return nil
+	if !*option.Value.Bool {
+		return nil // 「不使用」：不发动能力，效果为空
+	}
+	params, ok := abilityParams(pending, option)
+	if !ok {
+		return nil // 不是能力询问（例如命莲寺卡的「留下 / 交付」），不走能力路径
 	}
 	return r.execAbility(Action{
 		Type:    ActionAbility,
 		From:    pending.Player,
 		Ability: pending.Context.Ability,
-		Params:  targetParams(pending),
+		Params:  params,
 	})
 }
 
@@ -181,15 +185,7 @@ func (r *runner) applyChoosePlayer(pending *model.Pending, option model.Option) 
 	if pending.Context.Card != nil {
 		return r.applyCardChoice(pending, option.Value.Str)
 	}
-	if pending.Context.Ability == "" {
-		return fmt.Errorf("engine: choose_player %q: %w", pending.ID, ErrInvalidOption)
-	}
-	return r.execAbility(Action{
-		Type:    ActionAbility,
-		From:    pending.Player,
-		Ability: pending.Context.Ability,
-		Params:  map[string]string{"target": option.Value.Str},
-	})
+	return r.execAbilityParams(pending, option)
 }
 
 // targetParams 从待处理选择的上下文里取出目标玩家，作为能力参数交回 handler。

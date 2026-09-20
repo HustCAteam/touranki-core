@@ -35,6 +35,17 @@ core := tourankicore.New(tourankicore.Options{})
 resp, err := core.Handle(ctx, req) // req / resp 都是 JSON 字节
 ```
 
+合法动作枚举（调用方「只提供合法操作」的抓手）：
+
+```go
+// 该玩家此刻可以合法提交的全部 action；空切片表示只能等待。
+// 元素与请求里的 action 形状一致（proto.ActionDTO），原样回发即可被 Handle 接受。
+actions, err := core.LegalActions(gameID, playerID)
+```
+
+注意事项：枚举走引擎自己的校验口径（与 `Handle` 同源），因此「提交时」与「枚举时」不存在第二套规则；
+参数由引擎在副本上试跑得出，调用方不必（也不应）自己拼参数或靠试错。
+
 作为独立进程调试：
 
 ```sh

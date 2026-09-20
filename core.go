@@ -222,6 +222,80 @@ func (c *Core) lockGame(gameID string) func() {
 	return lock.Unlock
 }
 
+// LegalAction 是一条「可以把玩家此刻能提交的 action 原样回发」的 JSON 形状。
+//
+// 注意事项：它是 proto.ActionDTO 的别名 —— legal_actions 的元素与请求里的 action 必须是
+// 同一份形状（前端原样回发即被接受），因此不另立一份字段相同的 DTO，否则两边会漂移。
+type LegalAction = proto.ActionDTO
+
+// LegalActions 返回该玩家此刻可以合法提交的全部 action。
+//
+// 参数：
+//   - gameID string：对局 id。
+//   - playerID string：收件玩家 id。
+//
+// 返回值：
+//   - []LegalAction：可以提交的 action，顺序稳定且无重复；空切片表示此刻只能等待
+//     （例如别人正在处理 pending 询问）。
+//   - error：对局不存在时包装了 store.ErrNotFound（与 Handle 的错误码映射一致）。
+//
+// 注意事项：
+//   - 枚举走引擎自己的校验口径（与 Handle 同源），返回的每一条都能被原样提交；
+//   - 对局状态只读：这里只在副本上做能力参数试跑，不会改变存储中的对局。
+func (c *Core) LegalActions(gameID, playerID string) ([]LegalAction, error) {
+	unlock := c.lockGame(gameID)
+	defer unlock()
+
+	game, err := c.store.Load(context.Background(), gameID)
+	if err != nil {
+		return nil, err
+	}
+
+	actions := c.engine.LegalActions(game, playerID)
+	legal := make([]LegalAction, 0, len(actions))
+	for _, action := range actions {
+		encoded, err := toActionDTO(action)
+		if err != nil {
+			return nil, err
+		}
+		legal = append(legal, encoded)
+	}
+	return legal, nil
+}
+
+// toActionDTO 把引擎内部操作转回协议动作（toEngineAction 的逆过程）。
+//
+// 返回值：协议动作；respond 的取值编码失败时返回错误。
+func toActionDTO(action engine.Action) (proto.ActionDTO, error) {
+	dto := proto.ActionDTO{
+		Type:     string(action.Type),
+		Slot:     action.Slot,
+		Place:    string(action.Place),
+		Target:   action.Target,
+		Targets:  append([]string(nil), action.Targets...),
+		Deck:     string(action.Deck),
+		Card:     action.Card,
+		Ability:  action.Ability,
+		Params:   action.Params,
+		PromptID: action.PromptID,
+	}
+	switch action.Type {
+	case engine.ActionMove:
+		dto.Mode = string(action.MoveMode)
+	case engine.ActionArea:
+		// 永远亭的效果与移动方式共用协议字段 mode（README 4.6）；其他场所不带 mode。
+		dto.Mode = string(action.AreaMode)
+	}
+	if action.Type == engine.ActionRespond {
+		value, err := proto.OptionJSON(action.Value)
+		if err != nil {
+			return proto.ActionDTO{}, err
+		}
+		dto.Value = value
+	}
+	return dto, nil
+}
+
 // toEngineAction 把协议层解析结果转换成引擎内部操作。
 //
 // 注意事项：转换放在 core.go 而不是 proto 包：proto 不得 import engine（D-2）。

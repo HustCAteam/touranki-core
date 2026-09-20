@@ -1,6 +1,11 @@
 package proto
 
-import "touranki-core/internal/model"
+import (
+	"encoding/json"
+	"fmt"
+
+	"touranki-core/internal/model"
+)
 
 // prompt kind 取值（Core README 5.4）。
 const (
@@ -89,4 +94,23 @@ func optionValue(value model.OptionValue) any {
 	default:
 		return value.Str
 	}
+}
+
+// OptionJSON 把强类型取值编码成协议 JSON。
+//
+// 参数：
+//   - value model.OptionValue：选项取值。
+//
+// 返回值：
+//   - json.RawMessage：一条 JSON 取值（数字 / 字符串 / 布尔 / 对象）。
+//   - error：编码失败时非空（正常不可达）。
+//
+// 注意事项：legal_actions 里的 respond.value 与 pending.options[].value 必须逐字一致
+// （前端把前者原样回发、引擎按后者校验），因此两边共用本函数。
+func OptionJSON(value model.OptionValue) (json.RawMessage, error) {
+	encoded, err := json.Marshal(optionValue(value))
+	if err != nil {
+		return nil, fmt.Errorf("proto: encode option value: %w", err)
+	}
+	return encoded, nil
 }
