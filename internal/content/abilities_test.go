@@ -146,6 +146,35 @@ func turnPlayerID(g *model.Game) string {
 }
 
 // setSlot 把玩家放到指定场所格（测试专用）。
+// areaPartner 返回与 slot 同区域（互为射程内）的另一个槽位；夹具不要写死槽位号，
+// 免得场所卡配对一变就牵连一堆用例。
+func areaPartner(t *testing.T, slot int) int {
+	t.Helper()
+	for _, pair := range content.Ranges() {
+		if pair[0] == slot {
+			return pair[1]
+		}
+		if pair[1] == slot {
+			return pair[0]
+		}
+	}
+	t.Fatalf("槽位 %d 不在任何区域里（ranges=%v）", slot, content.Ranges())
+	return -1
+}
+
+// outsideArea 返回一个与 slot 不同区域的槽位（用于「射程内没有其他玩家」的夹具）。
+func outsideArea(t *testing.T, slot int) int {
+	t.Helper()
+	partner := areaPartner(t, slot)
+	for candidate := 0; candidate < len(content.Places()); candidate++ {
+		if candidate != slot && candidate != partner {
+			return candidate
+		}
+	}
+	t.Fatalf("找不到与槽位 %d 不同区域的槽位", slot)
+	return -1
+}
+
 func setSlot(t *testing.T, g *model.Game, id string, slot int) {
 	t.Helper()
 	playerIn(g, id).Slot = slot

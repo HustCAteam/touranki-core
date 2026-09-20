@@ -127,7 +127,7 @@ func TestAbilityYoumuSatelliteSlash(t *testing.T) {
 
 	enterAttackStep(t, e, g)
 	setSlot(t, g, attacker, 0)
-	setSlot(t, g, youmu, 1) // 射程内（反击本身不校验射程）
+	setSlot(t, g, youmu, areaPartner(t, 0)) // 同区域（反击本身不校验射程，但攻击宣言要求同区域）
 
 	doOK(t, e, g, engine.Action{Type: engine.ActionAttack, From: attacker, Targets: []string{youmu}})
 

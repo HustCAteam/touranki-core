@@ -207,7 +207,62 @@ func TestSet_DeckContainsOnlyKnownCards(t *testing.T) {
 	}
 }
 
-// TestPlaces_BoardNumbers 校验场所卡的骰目号码与射程配对（OPEN-2：卡面未到位，仍是占位默认值）。
+// TestKnownPlaces 把「已核对的场所数据」写成回归断言：号码与三大区域来自 2012 年的中文测评
+// （逐卡列出骰子数、并明确三大區域的配对），改动这张表必须同时改这里。
+func TestKnownPlaces(t *testing.T) {
+	wantNumbers := map[model.PlaceID][]int{
+		model.PlaceHumanVillage: {4, 5},
+		model.PlaceHakurei:      {6},
+		model.PlaceKleinji:      {2, 3},
+		model.PlaceMoriya:       {8},
+		model.PlaceEientei:      {9},
+		model.PlaceMagicForest:  {10},
+	}
+	for _, place := range content.Places() {
+		want, ok := wantNumbers[place.ID]
+		if !ok {
+			t.Errorf("场所 %q 不在已核对的数据里", place.ID)
+			continue
+		}
+		if len(place.Numbers) != len(want) {
+			t.Errorf("%s 号码 = %v, want %v", place.ID, place.Numbers, want)
+			continue
+		}
+		for i := range want {
+			if place.Numbers[i] != want[i] {
+				t.Errorf("%s 号码 = %v, want %v", place.ID, place.Numbers, want)
+			}
+		}
+	}
+
+	slotOf := map[model.PlaceID]int{}
+	for slot, place := range content.Places() {
+		slotOf[place.ID] = slot
+	}
+	wantPairs := [][2]model.PlaceID{
+		{model.PlaceKleinji, model.PlaceMoriya},           // 命莲寺 - 守矢神社
+		{model.PlaceHakurei, model.PlaceEientei},          // 博丽神社 - 永远亭
+		{model.PlaceHumanVillage, model.PlaceMagicForest}, // 人类村落 - 魔法之森
+	}
+	ranges := content.Ranges()
+	if len(ranges) != len(wantPairs) {
+		t.Fatalf("ranges = %v, want %d 组", ranges, len(wantPairs))
+	}
+	for _, pair := range wantPairs {
+		wantA, wantB := slotOf[pair[0]], slotOf[pair[1]]
+		found := false
+		for _, got := range ranges {
+			if (got[0] == wantA && got[1] == wantB) || (got[0] == wantB && got[1] == wantA) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("区域 %s-%s（槽位 %d-%d）不在 ranges %v 里", pair[0], pair[1], wantA, wantB, ranges)
+		}
+	}
+}
+
+// TestPlaces_BoardNumbers 校验场所卡号码的结构性约束：6 张卡、不含 7、合计 8 个号码。
 func TestPlaces_BoardNumbers(t *testing.T) {
 	places := content.Places()
 	if len(places) != 6 {

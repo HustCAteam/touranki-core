@@ -1,4 +1,4 @@
-{"protocol": 1, "request_id": "r-1", "game_id": "g-1", "action": {"type": "create", "players": [{"id": "p-1", "name": "p-1"}, {"id": "p-2", "name": "p-2"}, {"id": "p-3", "name": "p-3"}], "ruleset": {"mode": "basic"}, "seed": 33}}
+{"protocol": 1, "request_id": "r-1", "game_id": "g-1", "action": {"type": "create", "players": [{"id": "p-1", "name": "p-1"}, {"id": "p-2", "name": "p-2"}, {"id": "p-3", "name": "p-3"}], "ruleset": {"mode": "basic"}, "seed": 44}}
 {"protocol": 1, "request_id": "r-2", "game_id": "g-1", "action": {"type": "start"}}
 {"protocol": 1, "request_id": "r-3", "game_id": "g-1", "from": "p-1", "action": {"type": "move", "mode": "dice"}}
 {"protocol": 1, "request_id": "r-4", "game_id": "g-1", "from": "p-1", "action": {"type": "pass"}}

@@ -49,9 +49,10 @@ Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touran
 > （法力经典留牌、先手角色的能力窗）按固定政策消化。`s27_error_cases` 改为按实时局面
 > 自适应重建（八种错误码仍然逐条触发）。
 >
-> **又一轮（删除占位补位，`docs/PROGRESS.md` §4.6）**：卡组张数 16→8（博丽）、16→15（守矢），
-> 同一套流程再重选一次。**当前种子以各 `.in.jsonl` 的 `create.seed` 为准**，例如 s01=2、s02=1、
-> s03=12、s04=33、s05=5、s06=5、s07=246、s08=1、s09=257、s10=114、s20=1、s22=1、s25=1、s27=1。
+> **又一轮（场所卡真实号码与三大区域，`docs/PROGRESS.md` §4.10）**：六张卡的骰子数与区域配对
+> 换成核对后的真值（骰目 → 场所的映射变了），同一套流程再重选一次。
+> **当前种子以各 `.in.jsonl` 的 `create.seed` 为准**：s01=5、s02=76、s03=20、s04=44、s05=48、
+> s06=5、s07=8、s08=5、s09=257、s10=114、s20=2、s22=2、s25=76、s27=10。
 6. **回归**：`go test ./...` 全绿后提交（`test: add scenario sXX ...`）。
 
 > **剧本意图由测试兜住**：`scenario_intents_test.go` 按剧本名逐条断言「这个剧本还在演它名字
@@ -71,9 +72,9 @@ Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touran
 | S02 | `s02_readme_walkthrough` | README §6 示例会话原样复刻：骰目 7 → `choose_place` → 应招 → 命莲寺交付链（`pending.player` 变为接收者） | ✅ |
 | S03 | `s03_move_sum7_choose` | 骰目合计 7 → 弹 `choose_place`；respond 后落位并推进到 `area`；`pass`/`pass` 结束回合；`state` 不改 `seq`（规则 §二·移动） | ✅ |
 | S04 | `s04_move_stay` | 骰目合计 = 当前场所号码 → `stay` 原地（规则 §二·移动；种子 33，由探针扫出） | ✅ |
-| S05 | `s05_area_eientei` | 永远亭 `damage 2`（`heal 1` 分支见 `internal/engine` 的剧本测试；本场景用 `respond` 选场所把玩家送到永远亭） | ✅ |
+| S05 | `s05_area_eientei` | 永远亭 `damage 2`（`heal 1` 分支见 `internal/engine` 的剧本测试；本场景用 `respond` 选场所把玩家送到永远亭 —— 永远亭的骰子是 9） | ✅ |
 | S06 | `s06_area_human_village` | 人类村落选守矢卡组 → 抽到装备并持有（规则 §二·人类村落） | ✅ |
-| S07 | `s07_attack_basic` | 射程内攻击、骰差伤害（种子 17，**发生于第二轮**：第一轮是放置回合、不能攻击）；同骰失败 0 伤的分支与「第一轮攻击被拒」「强制攻击在第一轮仍可 pass」由 `internal/engine` 的剧本测试覆盖 | ✅ |
+| S07 | `s07_attack_basic` | 同区域攻击、骰差伤害（种子 8，**发生于第二轮**：第一轮是放置回合、不能攻击）；同骰失败 0 伤的分支与「第一轮攻击被拒」「强制攻击在第一轮仍可 pass」由 `internal/engine` 的剧本测试覆盖 | ✅ |
 | S08 | `s08_attack_out_of_range` | 射程内无合法目标 → `ILLEGAL_ACTION` 且 `seq` 不变（README 5.6） | ✅ |
 
 ### P0/P1：规则深度

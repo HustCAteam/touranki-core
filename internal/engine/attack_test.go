@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"touranki-core/internal/content"
 	"touranki-core/internal/engine"
 	"touranki-core/internal/model"
 	"touranki-core/internal/rules"
@@ -32,6 +33,34 @@ func prepareAttack(t *testing.T, e *engine.Engine, seed int64, players int, slot
 		t.Fatalf("step = %q, want attack（第二轮）", g.Turn.Step)
 	}
 	return g
+}
+
+// areaPartner 返回与 slot 同区域（互为射程内）的另一个槽位；夹具不要写死槽位号。
+func areaPartner(t *testing.T, slot int) int {
+	t.Helper()
+	for _, pair := range content.Ranges() {
+		if pair[0] == slot {
+			return pair[1]
+		}
+		if pair[1] == slot {
+			return pair[0]
+		}
+	}
+	t.Fatalf("槽位 %d 不在任何区域里（ranges=%v）", slot, content.Ranges())
+	return -1
+}
+
+// outsideArea 返回一个与 slot 不同区域的槽位（用于「射程内没有其他玩家」的夹具）。
+func outsideArea(t *testing.T, slot int) int {
+	t.Helper()
+	partner := areaPartner(t, slot)
+	for candidate := range len(content.Places()) {
+		if candidate != slot && candidate != partner {
+			return candidate
+		}
+	}
+	t.Fatalf("找不到与槽位 %d 不同区域的槽位", slot)
+	return -1
 }
 
 // runTruceRound 走完第一轮（放置回合：不能攻击），让对局进入第二轮并停在先手的移动步骤。
@@ -140,9 +169,9 @@ func TestAttack_MultiTargetWithEquipment(t *testing.T) {
 
 	// 歌仙与动物：必须攻击射程内全体；火鸟 + 死神之镰：伤害 = d4 + 1（Q1）。
 	playerByID(g, turn).Equipment = []string{"moriya_phoenix", "moriya_reaper_scythe", "moriya_poet_and_animal"}
-	setSlot(t, g, others[0], 1) // 射程内（配对 0-1）
-	setSlot(t, g, others[1], 0) // 射程内（同场所）
-	setSlot(t, g, others[2], 4) // 射程外（配对 4-5）
+	setSlot(t, g, others[0], areaPartner(t, 0)) // 同区域
+	setSlot(t, g, others[1], 0)                 // 同场所
+	setSlot(t, g, others[2], outsideArea(t, 0)) // 不同区域
 
 	// 只指定部分目标时被拒。
 	if _, err := e.Do(g, engine.Action{Type: engine.ActionAttack, From: turn, Targets: []string{others[0]}}); !errors.Is(err, engine.ErrIllegalAction) {
@@ -455,7 +484,7 @@ func TestAttack_FirstRoundRejected(t *testing.T) {
 	turn := g.Turn.Player
 	target := otherPlayer(g)
 	setSlot(t, g, turn, 0)
-	setSlot(t, g, target, 1) // 同一大场地（配对 0-1）
+	setSlot(t, g, target, areaPartner(t, 0)) // 同一区域（否则「射程内没人」也会拒绝）
 	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: turn})
 	if g.Turn.Step != model.StepAttack || g.Round != 1 {
 		t.Fatalf("round=%d step=%q, want round 1 / attack", g.Round, g.Turn.Step)
@@ -490,7 +519,7 @@ func TestAttack_ForcedAttackCanPassInFirstRound(t *testing.T) {
 	target := otherPlayer(g)
 	playerByID(g, turn).Equipment = []string{"moriya_phoenix"} // 火の鳥：强制攻击
 	setSlot(t, g, turn, 0)
-	setSlot(t, g, target, 1) // 射程内有人，因此「必须攻击」的条件本身成立
+	setSlot(t, g, target, areaPartner(t, 0)) // 同区域有人，因此「必须攻击」的条件本身成立
 	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: turn})
 	if g.Turn.Step != model.StepAttack {
 		t.Fatalf("step = %q, want attack", g.Turn.Step)

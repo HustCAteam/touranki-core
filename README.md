@@ -280,9 +280,9 @@ Server 只做三件事：
             "legal_attack_targets": ["p-2"] },
   "board": {
     "places": [
-      { "slot": 0, "place": "human_village", "name": "人类村落", "numbers": [3, 9], "players": ["p-2"] }
+      { "slot": 0, "place": "human_village", "name": "人类村落", "numbers": [4, 5], "players": ["p-2"] }
     ],
-    "ranges": [[0, 1], [2, 3], [4, 5]]
+    "ranges": [[2, 3], [1, 4], [0, 5]]
   },
   "players": [
     {
@@ -306,7 +306,9 @@ Server 只做三件事：
 - `turn.step`：`turn_start` / `move` / `area` / `attack` / `turn_end`。
 - `players[].role`：未公开时为 `null`；公开或死亡后为 `{"id":"reimu","name":"博丽灵梦","camp":"jiki"}`。
 - `players[].hp`：属于角色卡信息，**公开后才出现**（见 ../DESIGN.md 第 9 节）；`damage` 始终公开。
-- `numbers`：该场所卡上写有的骰目号码；号码分布与 `ranges` 由棋盘摆放决定。
+- `numbers`：该场所卡面印有的骰目号码（6 张卡合计覆盖 2..10 去掉 7 的 8 个号码，7 为自由选择）。
+- `ranges`：**三大区域**的配对 —— 每组的两个场所卡互为「同一区域」，只有同区域的玩家之间才能攻击。
+  号码与配对的当前取值见 `internal/content/places.go`（附数据来源），结构性约束由 `TestKnownPlaces` 守。
 - `result`：`phase:"finished"` 时给出，例如
   `{"reason":"boss_all_dead","winners":[{"player":"p-2","camp":"jiki"}]}`。
 

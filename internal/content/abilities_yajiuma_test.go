@@ -61,7 +61,7 @@ func TestAbilityCirnoDiamondBlizzard(t *testing.T) {
 	// 射程内没有其他玩家时可以 pass（「只要有可能」）—— 把**所有**其他玩家都移出射程
 	// （3 人局里只挪 one 个不够：第三个人的位置同样参与「射程内有没有人」的判断）。
 	for _, id := range otherIDs(g, cirno) {
-		setSlot(t, g, id, 5)
+		setSlot(t, g, id, outsideArea(t, 0))
 	}
 	if _, err := e.Do(g, engine.Action{Type: engine.ActionPass, From: cirno}); err != nil {
 		t.Fatalf("pass without targets: %v", err)

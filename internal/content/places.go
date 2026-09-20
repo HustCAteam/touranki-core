@@ -7,24 +7,35 @@ const placeSlotCount = 6
 
 // Places 返回 6 张场所卡，顺序即默认棋盘上的摆放顺序。
 //
-// TODO(OPEN-2): 卡面印有的骰目号码为占位默认值（2..10 去掉 7 的 8 个号码分布在 6 张卡上），
-// 实物核对后替换；测试不得依赖这些取值，应注入固定棋盘（G-7）。
+// 数据来源：《幻想郷闘乱記》中文测评（巴哈姆特 2012，逐卡列出「到達場所骰子數」与三大區域）：
+// 博麗神社 6 / 守矢神社 8 / 命蓮寺 2、3 / 人間之里（人类村落）4、5 / 魔法森林 10 / 永遠亭 9。
+// 号码合计仍是 2..10 去掉 7（7 为自由选择），与引擎既有假设一致。
+//
+// 注意事项：OPEN-2 只完成了「号码」这一半 —— 卡面实物仍未入库，若日后拿到实物请复核号码；
+// 测试把这份号码写成了回归断言（TestKnownPlaces），改数据必须同时改测试。
 func Places() []model.Place {
 	return []model.Place{
-		{ID: model.PlaceHumanVillage, Name: "人类村落", Numbers: []int{3, 9}},
-		{ID: model.PlaceHakurei, Name: "博丽神社", Numbers: []int{2, 8}},
-		{ID: model.PlaceKleinji, Name: "命莲寺", Numbers: []int{4}},
-		{ID: model.PlaceMoriya, Name: "守矢神社", Numbers: []int{5}},
-		{ID: model.PlaceEientei, Name: "永远亭", Numbers: []int{6}},
+		{ID: model.PlaceHumanVillage, Name: "人类村落", Numbers: []int{4, 5}},
+		{ID: model.PlaceHakurei, Name: "博丽神社", Numbers: []int{6}},
+		{ID: model.PlaceKleinji, Name: "命莲寺", Numbers: []int{2, 3}},
+		{ID: model.PlaceMoriya, Name: "守矢神社", Numbers: []int{8}},
+		{ID: model.PlaceEientei, Name: "永远亭", Numbers: []int{9}},
 		{ID: model.PlaceMagicForest, Name: "魔法之森", Numbers: []int{10}},
 	}
 }
 
-// Ranges 返回射程配对：每组的两个场所格互为射程内。
+// Ranges 返回射程配对：每组的两个场所格互为射程内（规则里叫「同一個區域」）。
 //
-// TODO(OPEN-2): 配对为占位默认值（相邻两格成对），实物核对后替换。
+// 数据来源：同上测评的设置段「三大區域解說：守矢神社與命蓮寺院、永遠亭與博麗神社、人間之里與魔法之森」。
+// 槽位对应 Places 的顺序（0 人类村落 / 1 博丽神社 / 2 命莲寺 / 3 守矢神社 / 4 永远亭 / 5 魔法之森）。
+//
+// 注意事项：攻擊只能宣告「同區域」的玩家（規則），因此这份配对既决定射程也决定前端的分区画法。
 func Ranges() [3][2]int {
-	return [3][2]int{{0, 1}, {2, 3}, {4, 5}}
+	return [3][2]int{
+		{2, 3}, // 命莲寺 - 守矢神社
+		{1, 4}, // 博丽神社 - 永远亭
+		{0, 5}, // 人类村落 - 魔法之森
+	}
 }
 
 // DefaultBoard 返回默认棋盘：场所卡按 Places 的顺序摆放，
