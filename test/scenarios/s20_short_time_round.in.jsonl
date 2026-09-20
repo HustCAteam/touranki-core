@@ -1,10 +1,13 @@
-{"protocol": 1, "request_id": "r-1", "game_id": "g-1", "action": {"type": "create", "players": [{"id": "p-1", "name": "A"}, {"id": "p-2", "name": "B"}, {"id": "p-3", "name": "C"}, {"id": "p-4", "name": "D"}, {"id": "p-5", "name": "E"}, {"id": "p-6", "name": "F"}], "ruleset": {"mode": "normal", "abilities": true, "short_time": true}, "seed": 2}}
+{"protocol": 1, "request_id": "r-1", "game_id": "g-1", "action": {"type": "create", "players": [{"id": "p-1", "name": "A"}, {"id": "p-2", "name": "B"}, {"id": "p-3", "name": "C"}, {"id": "p-4", "name": "D"}, {"id": "p-5", "name": "E"}, {"id": "p-6", "name": "F"}], "ruleset": {"mode": "normal", "abilities": true, "short_time": true}, "seed": 30}}
 {"protocol": 1, "request_id": "r-2", "game_id": "g-1", "action": {"type": "start"}}
-{"protocol": 1, "request_id": "r-3", "game_id": "g-1", "from": "p-1", "action": {"type": "respond", "prompt_id": "pr-1", "value": "nothing"}}
-{"protocol": 1, "request_id": "r-4", "game_id": "g-1", "from": "p-2", "action": {"type": "respond", "prompt_id": "pr-2", "value": "nothing"}}
-{"protocol": 1, "request_id": "rd-3", "game_id": "g-1", "from": "p-2", "action": {"type": "respond", "prompt_id": "pr-3", "value": false}}
-{"protocol": 1, "request_id": "r-5", "game_id": "g-1", "from": "p-3", "action": {"type": "respond", "prompt_id": "pr-4", "value": "nothing"}}
-{"protocol": 1, "request_id": "r-6", "game_id": "g-1", "from": "p-4", "action": {"type": "respond", "prompt_id": "pr-5", "value": "nothing"}}
-{"protocol": 1, "request_id": "r-7", "game_id": "g-1", "from": "p-5", "action": {"type": "respond", "prompt_id": "pr-6", "value": "nothing"}}
-{"protocol": 1, "request_id": "r-8", "game_id": "g-1", "from": "p-6", "action": {"type": "respond", "prompt_id": "pr-7", "value": "nothing"}}
+{"protocol": 1, "request_id": "rd-1", "game_id": "g-1", "from": "p-3", "action": {"type": "respond", "prompt_id": "pr-1", "value": 0}}
+{"protocol": 1, "request_id": "rd-1", "game_id": "g-1", "from": "p-4", "action": {"type": "respond", "prompt_id": "pr-2", "value": 0}}
+{"protocol": 1, "request_id": "rd-1", "game_id": "g-1", "from": "p-5", "action": {"type": "respond", "prompt_id": "pr-3", "value": 0}}
+{"protocol": 1, "request_id": "r-3", "game_id": "g-1", "from": "p-5", "action": {"type": "respond", "prompt_id": "pr-4", "value": "nothing"}}
+{"protocol": 1, "request_id": "r-4", "game_id": "g-1", "from": "p-6", "action": {"type": "respond", "prompt_id": "pr-5", "value": "nothing"}}
+{"protocol": 1, "request_id": "rd-3", "game_id": "g-1", "from": "p-6", "action": {"type": "respond", "prompt_id": "pr-6", "value": false}}
+{"protocol": 1, "request_id": "r-5", "game_id": "g-1", "from": "p-1", "action": {"type": "respond", "prompt_id": "pr-7", "value": "nothing"}}
+{"protocol": 1, "request_id": "r-6", "game_id": "g-1", "from": "p-2", "action": {"type": "respond", "prompt_id": "pr-8", "value": "nothing"}}
+{"protocol": 1, "request_id": "r-7", "game_id": "g-1", "from": "p-3", "action": {"type": "respond", "prompt_id": "pr-9", "value": "nothing"}}
+{"protocol": 1, "request_id": "r-8", "game_id": "g-1", "from": "p-4", "action": {"type": "respond", "prompt_id": "pr-10", "value": "nothing"}}
 {"protocol": 1, "request_id": "r-9", "game_id": "g-1", "action": {"type": "state"}}

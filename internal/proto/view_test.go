@@ -39,6 +39,15 @@ func buildGame(t *testing.T, seed int64) (*model.Game, *content.Set) {
 	if _, err := e.Do(g, engine.Action{Type: engine.ActionStart}); err != nil {
 		t.Fatalf("start: %v", err)
 	}
+	// 开局落位帧：掷出 7 的玩家需要自己选起始场所，测试里一律选第一个选项。
+	for guard := 0; guard < 32 && g.Pending != nil && g.Pending.Kind == model.PromptChoosePlace; guard++ {
+		if _, err := e.Do(g, engine.Action{
+			Type: engine.ActionRespond, From: g.Pending.Player,
+			PromptID: g.Pending.ID, Value: g.Pending.Options[0].Value,
+		}); err != nil {
+			t.Fatalf("settle placement: %v", err)
+		}
+	}
 	return g, set
 }
 

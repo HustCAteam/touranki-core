@@ -197,14 +197,18 @@ func TestStart_EntersFirstTurn(t *testing.T) {
 		t.Errorf("pending = %+v, want nil", g.Pending)
 	}
 
-	// 同一次操作产生的事件共享同一个状态版本号。
-	wantTypes := []model.EventType{model.EventGameStarted, model.EventTurnStarted}
-	if len(events) != len(wantTypes) {
-		t.Fatalf("events = %v, want %v", eventTypes(events), wantTypes)
+	// 同一次操作产生的事件共享同一个状态版本号：game_started → 开局落位（每人一条 move）→ turn_started。
+	want := []model.EventType{model.EventGameStarted}
+	for range len(g.Players) {
+		want = append(want, model.EventMove)
 	}
-	for i, want := range wantTypes {
-		if events[i].Type != want {
-			t.Errorf("event[%d] = %q, want %q", i, events[i].Type, want)
+	want = append(want, model.EventTurnStarted)
+	if len(events) != len(want) {
+		t.Fatalf("events = %v, want %v", eventTypes(events), want)
+	}
+	for i, expected := range want {
+		if events[i].Type != expected {
+			t.Errorf("event[%d] = %q, want %q", i, events[i].Type, expected)
 		}
 	}
 	if len(events) > 0 && events[0].Seq != 1 {

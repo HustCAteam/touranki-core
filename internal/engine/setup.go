@@ -36,15 +36,69 @@ func (r *runner) execStart() error {
 		zap.Int("players", len(r.game.Players)),
 	)
 
+	// 开局落位（规则：遊戲準備 (5)）：按座位顺序每人掷一次骰子，骰目合计对应的场所即起始位置；
+	// 合计 7 的玩家自行选择。落位完成后再走时间缩短轮或正式回合。
+	r.pushFrame(model.Frame{Kind: model.FramePlacement, Player: first})
+	return nil
+}
+
+// beginTurns 在开局落位结束后开始正式回合（必要时先走时间缩短轮）。
+func (r *runner) beginTurns(first string) error {
 	if r.game.Ruleset.ShortTime && len(r.game.Players) >= shortTimeMinPlayers {
 		// 开局命莲寺轮：回合状态先指向先手，正式回合从同一玩家开始（规则 §三・时间缩短）。
 		r.game.Turn = model.TurnState{Player: first, Step: model.StepTurnStart}
 		r.pushFrame(model.Frame{Kind: model.FrameShortTime, Player: first, Queue: r.shortTimeOrder(first)})
 		return nil
 	}
-
 	r.startTurn(first)
 	return nil
+}
+
+// stepPlacement 推进开局落位帧：队列里是尚未落位的玩家（按座位顺序）。
+//
+// 规则依据：每位玩家掷一次骰子（六面 + 四面），合计对应的场所就是起始位置；7 则任选。
+func (r *runner) stepPlacement() (frameStatus, error) {
+	idx := len(r.game.Stack) - 1
+	if r.game.Pending != nil {
+		return frameWaiting, nil
+	}
+
+	frame := r.game.Stack[idx]
+	if frame.Stage != stageQueue && frame.Stage != stagePrompt {
+		r.setStage(idx, stageQueue)
+		r.setQueue(idx, r.aliveIDs())
+		return frameBusy, nil
+	}
+	if len(frame.Queue) == 0 {
+		r.popFrame()
+		return frameBusy, r.beginTurns(frame.Player)
+	}
+	r.setQueue(idx, frame.Queue[1:])
+	return r.placeStartingPlayer(idx, frame.Queue[0])
+}
+
+// placeStartingPlayer 让一名玩家落位：掷 d4 + d6，合计 7 时请他自行选择起始场所。
+func (r *runner) placeStartingPlayer(idx int, playerID string) (frameStatus, error) {
+	p := playerByID(r.game, playerID)
+	if p == nil {
+		return frameWaiting, fmt.Errorf("engine: placement: player %q: %w", playerID, ErrIllegalAction)
+	}
+
+	d4, d6 := r.RollDice()
+	sum := d4 + d6
+	if sum == freeChoiceSum {
+		r.pushPrompt(model.PromptChoosePlace, p.ID, "开局落位：骰目合计为 7，请选择起始场所",
+			r.placeOptions(-1), model.PromptContext{D4: d4, D6: d6})
+		r.setStage(idx, stagePrompt)
+		return frameBusy, nil
+	}
+
+	slot, ok := r.game.Board.DiceMap[sum]
+	if !ok {
+		return frameWaiting, fmt.Errorf("engine: placement: dice sum %d is not on the board: %w", sum, ErrIllegalAction)
+	}
+	r.applyMove(p, slot, d4, d6, "setup")
+	return frameBusy, nil
 }
 
 // prepareBoard 洗 6 张场所卡并据此生成骰目分布（号码是唯一事实来源）。

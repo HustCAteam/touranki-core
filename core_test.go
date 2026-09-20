@@ -154,16 +154,16 @@ func TestHandle_CreateStartMove(t *testing.T) {
 	})
 }
 
-// createRequestSeed1 与 README 6 同形（同一种子）：
+// createRequestSeed 与 README 6 同形（同一种子）：
 // 该种子下先手为 p-3，且其第一次移动会掷出合计 7（回归用：需覆盖 JSON 往返后的 respond）。
-const createRequestSeed1 = `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create",
+const createRequestSeed = `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create",
  "players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],
- "ruleset":{"mode":"normal","abilities":true},"seed":1}}`
+ "ruleset":{"mode":"normal","abilities":true},"seed":55}}`
 
 func TestHandle_ChoosePlaceRoundTrip(t *testing.T) {
 	core := newCore(t)
 
-	if response := handle(t, core, createRequestSeed1); !response.OK {
+	if response := handle(t, core, createRequestSeed); !response.OK {
 		t.Fatalf("create: %+v", response.Error)
 	}
 	start := handle(t, core, `{"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}`)
@@ -177,7 +177,7 @@ func TestHandle_ChoosePlaceRoundTrip(t *testing.T) {
 		t.Fatalf("move: %+v", moved.Error)
 	}
 	if moved.Pending == nil || moved.Pending.Kind != proto.PromptChoosePlace {
-		t.Fatalf("pending = %+v, want choose_place (seed 1 的第一次移动掷出 7)", moved.Pending)
+		t.Fatalf("pending = %+v, want choose_place (seed 55 的第一次移动掷出 7)", moved.Pending)
 	}
 
 	// 回应的取值经过 JSON 编解码（与 Server / 前端一致），不得被误判为 INVALID_OPTION。

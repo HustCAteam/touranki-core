@@ -105,6 +105,8 @@ func (r *runner) run() error {
 func (r *runner) stepTop() (frameStatus, error) {
 	kind := r.top().Kind
 	switch kind {
+	case model.FramePlacement:
+		return r.stepPlacement()
 	case model.FrameTurn:
 		return r.stepTurn()
 	case model.FrameMove:

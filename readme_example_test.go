@@ -28,7 +28,7 @@ func TestReadmeExampleSession(t *testing.T) {
 		responses = append(responses, response)
 	}
 
-	// seq 序列：create 0 → start 1 → state 不变 → move 2 → respond 3 → area 4 → respond 5 → state 不变。
+	// seq 序列：create 0 → start 1（开局落位与 turn_started 共享）→ state 不变 → move 2 → respond 3 → area 4 → respond 5 → state 不变。
 	wantSeq := []int64{0, 1, 1, 2, 3, 4, 5, 5}
 	for i, want := range wantSeq {
 		if got := responses[i].Seq; got != want {
@@ -36,11 +36,11 @@ func TestReadmeExampleSession(t *testing.T) {
 		}
 	}
 
-	// 掷出 7 → choose_place（棋子尚未落位，6 个场所都可选）。
+	// 掷出 7 → choose_place；开局落位后玩家一定有位置，所以选项排除自己当前所在的场所（5 个）。
 	if pending := responses[3].Pending; pending == nil || pending.Kind != proto.PromptChoosePlace {
 		t.Fatalf("第 4 行 pending = %+v, want choose_place", pending)
-	} else if len(pending.Options) != 6 {
-		t.Errorf("choose_place 选项数 = %d, want 6", len(pending.Options))
+	} else if len(pending.Options) != 5 {
+		t.Errorf("choose_place 选项数 = %d, want 5（排除当前场所）", len(pending.Options))
 	}
 
 	// 命莲寺交付：pending 归被交付者，卡面只在 private_info 里。
@@ -51,8 +51,8 @@ func TestReadmeExampleSession(t *testing.T) {
 	if pending.Player != "p-1" {
 		t.Errorf("第 6 行 pending.player = %q, want p-1", pending.Player)
 	}
-	if pending.PrivateInfo == nil || pending.PrivateInfo.Card == nil || pending.PrivateInfo.Card.ID != "kleinji_c3" {
-		t.Errorf("第 6 行 private_info = %+v, want card kleinji_c3", pending.PrivateInfo)
+	if pending.PrivateInfo == nil || pending.PrivateInfo.Card == nil || pending.PrivateInfo.Card.ID != "kleinji_d2" {
+		t.Errorf("第 6 行 private_info = %+v, want card kleinji_d2", pending.PrivateInfo)
 	}
 
 	// 增量查询：只返回 seq > 3 的事件。

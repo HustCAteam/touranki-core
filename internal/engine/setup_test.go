@@ -23,7 +23,19 @@ func startGame(t *testing.T, e *engine.Engine, seed int64, players int, rs model
 		t.Fatalf("Create: %v", err)
 	}
 	doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+	settlePlacement(t, e, g)
 	return g
+}
+
+// settlePlacement 把开局落位帧走完：掷骰落位是自动的，掷出 7 的玩家由测试替他选第一个场所。
+func settlePlacement(t *testing.T, e *engine.Engine, g *model.Game) {
+	t.Helper()
+	for guard := 0; guard < 32 && g.Pending != nil && g.Pending.Kind == model.PromptChoosePlace; guard++ {
+		doOK(t, e, g, engine.Action{
+			Type: engine.ActionRespond, From: g.Pending.Player,
+			PromptID: g.Pending.ID, Value: g.Pending.Options[0].Value,
+		})
+	}
 }
 
 func TestSetup_DeterministicAcrossRuns(t *testing.T) {

@@ -17,7 +17,8 @@ func fixedBoard() model.Board {
 			{ID: model.PlaceEientei, Name: "永远亭", Numbers: []int{6, 12}},
 			{ID: model.PlaceMagicForest, Name: "魔法之森", Numbers: []int{1, 13}},
 		},
-		Ranges: [3][2]int{{0, 1}, {2, 3}, {4, 5}},
+		// 三大區域的真实配对（与 content.Ranges 一致）；上面的号码是夹具用的合成值。
+		Ranges: [3][2]int{{2, 3}, {1, 4}, {0, 5}},
 	}
 }
 

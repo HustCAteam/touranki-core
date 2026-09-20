@@ -11,6 +11,14 @@ import (
 // freeChoiceSum 是「自由选择目的地」的骰目合计（规则 §二・移动：合计为 7 时可去任意场所）。
 const freeChoiceSum = 7
 
+// maxMoveRerolls 是「骰目落回自己所在场所」时的最大重掷次数。
+//
+// 规则：移动必须离开当前场所 —— 骰到自己所在场所的号码时重掷（2012 年测评原文「必須重新再擲
+// 一次骰子直到移動為止（不可以待在同一個場所）」；原作 Shadow Hunters 同理）。号码覆盖
+// 2..10 去掉 7 共 8 个，正常几步内必定掷到别处；这个上限只是防御性兜底，真到上限就交给玩家
+// 自由选择（选项已排除当前场所）。
+const maxMoveRerolls = 20
+
 // validateMove 校验移动步骤的参数与时机（E-6：在状态变更前完成全部校验）。
 func (r *runner) validateMove(action Action) error {
 	if r.game.Turn.Step != model.StepMove {
@@ -78,39 +86,68 @@ func (r *runner) rollMove(idx int, frame model.Frame, p *model.Player) (frameSta
 		if frame.Slot == nil || !rules.Adjacent(r.game.Board, p.Slot, *frame.Slot) {
 			return frameWaiting, fmt.Errorf("engine: adjacent move to %v: %w", frame.Slot, ErrIllegalAction)
 		}
-		r.applyMove(p, *frame.Slot, 0, 0)
+		r.applyMove(p, *frame.Slot, 0, 0, "adjacent")
 		r.consumeAdjacentMove(p)
 		r.finishStep()
 		r.popFrame()
 		return frameBusy, nil
 	}
 
-	d4, d6 := r.RollDice()
-	sum := d4 + d6
 	from := p.Slot
 
-	if sum == freeChoiceSum {
-		ctx := model.PromptContext{Slot: model.Ptr(from), D4: d4, D6: d6}
-		r.pushPrompt(model.PromptChoosePlace, p.ID,
-			"骰目合计为 7：请选择移动目的地（不可原地）", r.placeOptions(from), ctx)
-		r.setStage(idx, stagePrompt)
-		return frameBusy, nil
+	// 掷骰直到离开当前场所：落回原场所的那次作废并重掷（事件流里留一条 reroll，前端可显示）。
+	var d4, d6, sum, slot int
+	for attempt := 0; ; attempt++ {
+		d4, d6 = r.RollDice()
+		sum = d4 + d6
+		if sum == freeChoiceSum {
+			ctx := model.PromptContext{Slot: model.Ptr(from), D4: d4, D6: d6}
+			r.pushPrompt(model.PromptChoosePlace, p.ID,
+				"骰目合计为 7：请选择移动目的地（不可原地）", r.placeOptions(from), ctx)
+			r.setStage(idx, stagePrompt)
+			return frameBusy, nil
+		}
+
+		mapped, ok := r.game.Board.DiceMap[sum]
+		if !ok {
+			return frameWaiting, fmt.Errorf("engine: move: dice sum %d is not on the board: %w", sum, ErrIllegalAction)
+		}
+		if mapped != from {
+			slot = mapped
+			break
+		}
+
+		r.emit(model.EventReroll, model.VisibilityPublic, nil, model.EventData{
+			Player:   p.ID,
+			FromSlot: model.Ptr(from),
+			ToSlot:   model.Ptr(mapped),
+			D4:       d4,
+			D6:       d6,
+			Sum:      sum,
+		})
+		if attempt+1 >= maxMoveRerolls {
+			ctx := model.PromptContext{Slot: model.Ptr(from), D4: d4, D6: d6}
+			r.pushPrompt(model.PromptChoosePlace, p.ID,
+				"连续掷回原场所：请选择移动目的地（不可原地）", r.placeOptions(from), ctx)
+			r.setStage(idx, stagePrompt)
+			return frameBusy, nil
+		}
 	}
 
-	slot, ok := r.game.Board.DiceMap[sum]
-	if !ok {
-		return frameWaiting, fmt.Errorf("engine: move: dice sum %d is not on the board: %w", sum, ErrIllegalAction)
-	}
-	r.applyMove(p, slot, d4, d6)
+	r.applyMove(p, slot, d4, d6, "dice")
 	r.finishStep()
 	r.popFrame()
 	return frameBusy, nil
 }
 
-// applyMove 把玩家移动到目标场所格并记录事件；目标与当前格相同时记录 stay（规则 §二・移动）。
+// applyMove 把玩家移动到目标场所格并记录 move 事件。
 //
-// 注意事项：d4 / d6 为 0 表示该移动不是掷骰来的（相邻移动），事件里不带骰目。
-func (r *runner) applyMove(p *model.Player, slot, d4, d6 int) {
+// 参数：
+//   - p：被移动的玩家。
+//   - slot：目标场所格；调用方保证与当前格不同（掷骰路径会重掷到别处，相邻移动走同區域的另一格）。
+//   - d4 / d6：本次掷骰结果；0 表示不是掷骰来的（相邻移动、部分能力），事件里不带骰目。
+//   - cause：移动来源（"dice" / "adjacent" / "setup"），写进事件供前端区分。
+func (r *runner) applyMove(p *model.Player, slot, d4, d6 int, cause string) {
 	from := p.Slot
 	to := slot
 	data := model.EventData{Player: p.ID, ToSlot: model.Ptr(to)}
@@ -125,13 +162,9 @@ func (r *runner) applyMove(p *model.Player, slot, d4, d6 int) {
 		data.Sum = d4 + d6
 	}
 
-	eventType := model.EventMove
-	if slot != from {
-		p.Slot = slot
-	} else {
-		eventType = model.EventStay
-	}
-	r.emit(eventType, model.VisibilityPublic, nil, data)
+	data.Cause = cause
+	p.Slot = slot
+	r.emit(model.EventMove, model.VisibilityPublic, nil, data)
 }
 
 // placeOptions 返回可选目的地，排除当前所在场所格（规则 §二・移动：掷出 7 点时不可原地）。

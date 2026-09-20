@@ -141,7 +141,11 @@ func (r *runner) applyChoosePlace(pending *model.Pending, option model.Option) e
 	if p == nil {
 		return fmt.Errorf("engine: choose_place %q: player %q: %w", pending.ID, pending.Player, ErrIllegalAction)
 	}
-	r.applyMove(p, *option.Value.Int, pending.Context.D4, pending.Context.D6)
+	cause := "dice"
+	if top := r.top(); top.Kind == model.FramePlacement {
+		cause = "setup" // 开局落位的选择也走同一个询问
+	}
+	r.applyMove(p, *option.Value.Int, pending.Context.D4, pending.Context.D6, cause)
 	return nil
 }
 

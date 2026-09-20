@@ -101,6 +101,7 @@ type FrameKind string
 
 // 帧种类取值。
 const (
+	FramePlacement FrameKind = "placement"  // 开局落位帧：按座位顺序每人掷骰决定起始场所
 	FrameTurn      FrameKind = "turn"       // 回合帧：驱动 TurnStart → Move → Area → Attack → TurnEnd
 	FrameMove      FrameKind = "move"       // 移动帧
 	FrameArea      FrameKind = "area"       // 场所行动帧

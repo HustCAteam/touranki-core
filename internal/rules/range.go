@@ -23,21 +23,23 @@ func InRange(board model.Board, fromSlot, toSlot int) bool {
 	return false
 }
 
-// Adjacent 报告两个场所格是否相邻；相邻移动能力（八云紫 / 博丽灵梦）使用本函数。
+// Adjacent 报告两个场所格是否相邻。
 //
-// 注意事项：相邻关系取决于场所卡的摆放位置，与射程无关——按 Q6，相邻移动可以跨射程。
+// 定义（维护者口径 2026-09-19）：「同一块地皮的另一张场所卡」——也就是同一个區域里的另一格，
+// 与射程用同一组配对（`Ranges`）。八云紫「神隐」/ 博丽灵梦「夢想封印 瞬」用它：不掷骰直接换到
+// 本區域的另一张卡；自己不与自己相邻（那不是移动）。
 //
-// TODO(OPEN-2): 相邻关系目前按「6 格成环」占位（格号相差 1 或 5），实物核对棋盘摆放后
-// 应改为棋盘数据；board 参数先保留位置，届时由棋盘数据参与判断。
-func Adjacent(_ model.Board, fromSlot, toSlot int) bool {
+// 注意事项：这是从「6 格成环」的占位改过来的 —— 实物棋盘上只有三大區域的分组，没有环状相邻。
+func Adjacent(board model.Board, fromSlot, toSlot int) bool {
 	if !validSlot(fromSlot) || !validSlot(toSlot) || fromSlot == toSlot {
 		return false
 	}
-	diff := fromSlot - toSlot
-	if diff < 0 {
-		diff = -diff
+	for _, pair := range board.Ranges {
+		if (pair[0] == fromSlot && pair[1] == toSlot) || (pair[1] == fromSlot && pair[0] == toSlot) {
+			return true
+		}
 	}
-	return diff == 1 || diff == SlotCount-1
+	return false
 }
 
 // AttacksAllowed 报告当前是否允许宣言攻击。

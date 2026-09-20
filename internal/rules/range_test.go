@@ -16,13 +16,14 @@ func TestInRange(t *testing.T) {
 		to   int
 		want bool
 	}{
+		// 三大區域：命莲寺-守矢神社（2-3）、博丽神社-永远亭（1-4）、人类村落-魔法之森（0-5）。
 		{name: "same_slot", from: 2, to: 2, want: true},
-		{name: "pair_0_1", from: 0, to: 1, want: true},
-		{name: "pair_0_1_reversed", from: 1, to: 0, want: true},
-		{name: "pair_2_3", from: 2, to: 3, want: true},
-		{name: "pair_4_5", from: 4, to: 5, want: true},
+		{name: "pair_kleinji_moriya", from: 2, to: 3, want: true},
+		{name: "pair_kleinji_moriya_reversed", from: 3, to: 2, want: true},
+		{name: "pair_hakurei_eientei", from: 1, to: 4, want: true},
+		{name: "pair_village_forest", from: 5, to: 0, want: true},
 		{name: "outside_range", from: 0, to: 2, want: false},
-		{name: "outside_range_2", from: 1, to: 4, want: false},
+		{name: "outside_range_2", from: 1, to: 2, want: false},
 		{name: "negative_slot", from: -1, to: 0, want: false},
 		{name: "too_large_slot", from: 0, to: 6, want: false},
 	}
@@ -44,9 +45,10 @@ func TestAdjacent(t *testing.T) {
 		to   int
 		want bool
 	}{
-		{name: "next_slot", from: 0, to: 1, want: true},
-		{name: "ring_wrap", from: 5, to: 0, want: true},
-		{name: "not_adjacent", from: 0, to: 2, want: false},
+		// 相邻 = 同一區域的另一张场所卡（维护者口径）：相邻关系与射程共用同一组配对。
+		{name: "same_area", from: 0, to: 5, want: true},
+		{name: "same_area_reverse", from: 5, to: 0, want: true},
+		{name: "other_area", from: 0, to: 2, want: false},
 		{name: "same_slot", from: 3, to: 3, want: false},
 		{name: "invalid", from: -1, to: 0, want: false},
 	}

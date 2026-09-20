@@ -19,7 +19,7 @@ const (
 	EventTurnStarted     EventType = "turn_started"     // 回合开始
 	EventTurnEnded       EventType = "turn_ended"       // 回合结束
 	EventMove            EventType = "move"             // 移动：骰目与去向
-	EventStay            EventType = "stay"             // 原定不动：骰目合计等于当前场所号码
+	EventReroll          EventType = "reroll"           // 重掷：骰目落回自己所在场所，本次作废
 	EventCardDrawn       EventType = "card_drawn"       // 从博丽 / 守矢 / 人类村落指定的卡组抽卡
 	EventCardResolved    EventType = "card_resolved"    // 一次性卡结算完成
 	EventEquipmentGained EventType = "equipment_gained" // 获得装备

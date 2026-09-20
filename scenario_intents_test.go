@@ -107,12 +107,13 @@ func scenarioIntents() []scenarioIntent {
 			name:    "s03_move_sum7_choose",
 			comment: "骰目 7 弹选点（未落位 6 个选项）、落位推进到 area、两次 pass 结束回合、state 不改 seq",
 			check: func(inputs, outputs []scenarioRow) string {
-				pending := firstPending(outputs, "choose_place")
+				pending := moveStepPlacePrompt(outputs)
 				if pending == nil {
-					return "没有出现 choose_place"
+					return "移动步骤没有弹出 choose_place"
 				}
-				if len(options(pending)) != 6 {
-					return fmt.Sprintf("未落位时目的地选项 = %d 个, want 6", len(options(pending)))
+				// 开局落位之后玩家一定有位置，所以「掷出 7」的目的地选项排除当前场所 → 5 个。
+				if len(options(pending)) != 5 {
+					return fmt.Sprintf("目的地选项 = %d 个, want 5（排除当前场所）", len(options(pending)))
 				}
 				if !hasEvent(outputs, "move") {
 					return "respond 之后没有落位事件（move）"
@@ -133,16 +134,20 @@ func scenarioIntents() []scenarioIntent {
 			},
 		},
 		{
-			name:    "s04_move_stay",
-			comment: "骰目合计＝当前场所号码 → 原地不动（stay）",
+			name:    "s04_move_reroll",
+			comment: "骰目落回自己所在场所 → 那一次作废（reroll）并重掷，最终落到别处",
 			check: func(inputs, outputs []scenarioRow) string {
-				stay := lastEvent(outputs, "stay")
-				if stay == nil {
-					return "没有出现 stay"
+				reroll := lastEvent(outputs, "reroll")
+				if reroll == nil {
+					return "没有出现 reroll（骰回原场所应当重掷）"
 				}
-				data, _ := stay["data"].(map[string]any)
-				if data["from_slot"] != data["to_slot"] {
-					return fmt.Sprintf("stay 的 from_slot/to_slot 不一致：%v", data)
+				after := lastEvent(outputs, "move")
+				if after == nil {
+					return "重掷之后没有出现 move"
+				}
+				data, _ := after["data"].(map[string]any)
+				if data["from_slot"] == data["to_slot"] {
+					return fmt.Sprintf("重掷之后仍停在原地：%v", data)
 				}
 				return ""
 			},
@@ -330,6 +335,22 @@ func scenarioIntents() []scenarioIntent {
 			},
 		},
 	}
+}
+
+// moveStepPlacePrompt 返回「移动步骤」（而不是开局落位）里弹出的 choose_place 询问。
+//
+// 注意事项：开局落位掷出 7 也会弹同一种询问，但那时玩家还没有位置，选项是 6 个。
+func moveStepPlacePrompt(outputs []scenarioRow) map[string]any {
+	for _, output := range outputs {
+		pending, ok := output["pending"].(map[string]any)
+		if !ok || pending["kind"] != "choose_place" {
+			continue
+		}
+		if dig(output, "state", "turn")["step"] == "move" {
+			return pending
+		}
+	}
+	return nil
 }
 
 // kleinDeclared 返回「命莲寺卡宣言 + 是否结算伤害」的检查函数。

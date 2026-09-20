@@ -59,9 +59,9 @@ func TestMove_DiceMove(t *testing.T) {
 		t.Errorf("stack = %+v, want a single turn frame", g.Stack)
 	}
 
-	moveEvent, ok := findEvent(events, model.EventMove, model.EventStay)
+	moveEvent, ok := findEvent(events, model.EventMove)
 	if !ok {
-		t.Fatalf("no move/stay event in %v", eventTypes(events))
+		t.Fatalf("no move event in %v", eventTypes(events))
 	}
 	if moveEvent.Data.D4 == 0 || moveEvent.Data.D6 == 0 {
 		t.Errorf("dice = %d/%d, want both recorded (R-3)", moveEvent.Data.D4, moveEvent.Data.D6)
@@ -71,34 +71,29 @@ func TestMove_DiceMove(t *testing.T) {
 	}
 
 	p := playerByID(g, g.Turn.Player)
-	switch moveEvent.Type {
-	case model.EventMove:
-		slot, ok := g.Board.DiceMap[moveEvent.Data.Sum]
-		if !ok {
-			t.Fatalf("dice sum %d is not mapped on the board", moveEvent.Data.Sum)
-		}
-		if p.Slot != slot {
-			t.Errorf("player slot = %d, want %d", p.Slot, slot)
-		}
-		if moveEvent.Data.ToSlot == nil || *moveEvent.Data.ToSlot != slot {
-			t.Errorf("event to_slot = %v, want %d", moveEvent.Data.ToSlot, slot)
-		}
-	case model.EventStay:
-		if moveEvent.Data.FromSlot == nil || *moveEvent.Data.FromSlot != p.Slot {
-			t.Errorf("stay from_slot = %v, want %d", moveEvent.Data.FromSlot, p.Slot)
-		}
+	slot, ok := g.Board.DiceMap[moveEvent.Data.Sum]
+	if !ok {
+		t.Fatalf("dice sum %d is not mapped on the board", moveEvent.Data.Sum)
+	}
+	if p.Slot != slot {
+		t.Errorf("player slot = %d, want %d", p.Slot, slot)
+	}
+	if moveEvent.Data.ToSlot == nil || *moveEvent.Data.ToSlot != slot {
+		t.Errorf("event to_slot = %v, want %d", moveEvent.Data.ToSlot, slot)
+	}
+	// 移动必须离开当前场所：掷回原场所的那次会被重掷掉，所以 move 事件的 from/to 不能相同。
+	if moveEvent.Data.FromSlot != nil && *moveEvent.Data.FromSlot == slot {
+		t.Errorf("move stayed in place (from=%v to=%d)：应当重掷而不是原地", moveEvent.Data.FromSlot, slot)
 	}
 }
 
 func TestMove_ChoosePlacePrompt(t *testing.T) {
 	e, g := findSeedForChoosePlace(t)
+	seqBeforeRespond := g.Seq
 
 	pending := g.Pending
 	if pending.Kind != model.PromptChoosePlace {
 		t.Fatalf("pending kind = %q, want %q", pending.Kind, model.PromptChoosePlace)
-	}
-	if pending.ID != "pr-1" {
-		t.Errorf("prompt id = %q, want pr-1", pending.ID)
 	}
 	if pending.Player != g.Turn.Player {
 		t.Errorf("pending player = %q, want %q", pending.Player, g.Turn.Player)
@@ -125,24 +120,23 @@ func TestMove_ChoosePlacePrompt(t *testing.T) {
 	if g.Stack[1].Kind != model.FrameMove || g.Stack[1].Stage != "prompt" {
 		t.Errorf("top frame = %+v, want move frame waiting for the prompt", g.Stack[1])
 	}
-	if g.Seq != 2 {
-		t.Errorf("seq = %d, want 2", g.Seq)
-	}
+	// 注意：这里不断言绝对 seq —— 开局落位若掷出 7 会先消耗一次询问与版本号，
+	// 「一次移动只推进一个版本号」由 TestMove_PlainMove 用相对断言覆盖。
 
 	// respond 之后栈继续走空，步骤推进到 area。
 	chosen := *pending.Options[0].Value.Int
 	events := doOK(t, e, g, engine.Action{
 		Type:     engine.ActionRespond,
 		From:     pending.Player,
-		PromptID: "pr-1",
+		PromptID: pending.ID,
 		Value:    pending.Options[0].Value,
 	})
 
 	if g.Pending != nil {
 		t.Errorf("pending = %+v, want nil after respond", g.Pending)
 	}
-	if g.Seq != 3 {
-		t.Errorf("seq = %d, want 3", g.Seq)
+	if g.Seq != seqBeforeRespond+1 {
+		t.Errorf("seq = %d, want %d（回应选点只推进一个版本号）", g.Seq, seqBeforeRespond+1)
 	}
 	if g.Turn.Step != model.StepArea {
 		t.Errorf("step = %q, want %q", g.Turn.Step, model.StepArea)
@@ -160,8 +154,8 @@ func TestMove_ChoosePlacePrompt(t *testing.T) {
 	if moveEvent.Data.ToSlot == nil || *moveEvent.Data.ToSlot != chosen {
 		t.Errorf("move to_slot = %v, want %d", moveEvent.Data.ToSlot, chosen)
 	}
-	if moveEvent.Seq != 3 {
-		t.Errorf("move event seq = %d, want 3", moveEvent.Seq)
+	if moveEvent.Seq != g.Seq {
+		t.Errorf("move event seq = %d, want %d（事件与状态共享版本号）", moveEvent.Seq, g.Seq)
 	}
 }
 
@@ -212,6 +206,7 @@ func TestRespond_Errors(t *testing.T) {
 func TestTurn_PassAdvancesAndNextPlayer(t *testing.T) {
 	e, g, _ := findSeedForPlainMove(t)
 	turn := g.Turn.Player
+	round := g.Round
 
 	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: turn})
 	if g.Turn.Step != model.StepAttack {
@@ -225,8 +220,13 @@ func TestTurn_PassAdvancesAndNextPlayer(t *testing.T) {
 	if g.Turn.Step != model.StepMove {
 		t.Errorf("step = %q, want %q", g.Turn.Step, model.StepMove)
 	}
-	if g.Round != 1 {
-		t.Errorf("round = %d, want 1", g.Round)
+	// 轮次只在「走完一圈」时 +1：下一位座号比当前大 ⇒ 同轮；否则说明刚好跨轮。
+	wantRound := round
+	if seatOf(g, g.Turn.Player) <= seatOf(g, turn) {
+		wantRound = round + 1
+	}
+	if g.Round != wantRound {
+		t.Errorf("round = %d, want %d（turn %q → %q）", g.Round, wantRound, turn, g.Turn.Player)
 	}
 	if len(g.Stack) != 1 || g.Stack[0].Kind != model.FrameTurn {
 		t.Errorf("stack = %+v, want a single turn frame", g.Stack)
@@ -331,4 +331,12 @@ func findEvent(events []model.Event, types ...model.EventType) (model.Event, boo
 		}
 	}
 	return model.Event{}, false
+}
+
+// seatOf 返回玩家座位号；玩家不存在时返回 -1。
+func seatOf(g *model.Game, playerID string) int {
+	if p := playerByID(g, playerID); p != nil {
+		return p.Seat
+	}
+	return -1
 }
