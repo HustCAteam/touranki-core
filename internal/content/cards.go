@@ -245,28 +245,28 @@ func Cards() map[string]model.Card {
 			Handler: HandlerKleinjiInstruction,
 			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampYajiuma}, Branches: []model.KleinBranch{{MaxHP: 10, Heal: 2}, {Heal: 1}}, ZeroDamageDamage: 1},
 			ID:      "kleinji_d1", Name: "你是野次马阵营的话请遵循以下指示：", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text: "当前HP在10以下：回复 8 点伤害值 当前HP在11以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。",
+			Text: "当前HP在10以下：回复【2】点伤害值。当前HP在11以上：回复【1】点伤害值。若你当前的伤害值为0，则不进行回复改为受到【1】点伤害。",
 		},
 		// 命莲寺：你是自机阵营或野次马阵营的话请遵循以下指示：
 		"kleinji_d2": {
 			Handler: HandlerKleinjiInstruction,
 			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampJiki, model.CampYajiuma}, Branches: []model.KleinBranch{{MaxHP: 11, Heal: 2}, {Heal: 1}}, ZeroDamageDamage: 1},
 			ID:      "kleinji_d2", Name: "你是自机阵营或野次马阵营的话请遵循以下指示：", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text: "当前HP在11以下：回复 8 点伤害值。 当前HP在12以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。",
+			Text: "当前HP在11以下：回复【2】点伤害值。当前HP在12以上：回复【1】点伤害值。若你当前的伤害值为0，则不进行回复改为受到【1】点伤害。",
 		},
 		// 命莲寺：你是BOSS阵营或野次马阵营的话请遵循以下指示：
 		"kleinji_d3": {
 			Handler: HandlerKleinjiInstruction,
 			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampBoss, model.CampYajiuma}, Branches: []model.KleinBranch{{MaxHP: 11, Heal: 2}, {Heal: 1}}, ZeroDamageDamage: 1},
 			ID:      "kleinji_d3", Name: "你是BOSS阵营或野次马阵营的话请遵循以下指示：", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text: "当前HP在11以下：回复 8 点伤害值。 当前HP在12以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。",
+			Text: "当前HP在11以下：回复【2】点伤害值。当前HP在12以上：回复【1】点伤害值。若你当前的伤害值为0，则不进行回复改为受到【1】点伤害。",
 		},
 		// 命莲寺：你是BOSS阵营或自机阵营的话请遵循以下指示
 		"kleinji_d4": {
 			Handler: HandlerKleinjiInstruction,
 			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampBoss, model.CampJiki}, Branches: []model.KleinBranch{{MaxHP: 11, Heal: 2}, {Heal: 1}}, ZeroDamageDamage: 1},
 			ID:      "kleinji_d4", Name: "你是BOSS阵营或自机阵营的话请遵循以下指示", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
-			Text: "当前HP在11以下：回复 8 点伤害值。 当前HP在12以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。",
+			Text: "当前HP在11以下：回复【2】点伤害值。当前HP在12以上：回复【1】点伤害值。若你当前的伤害值为0，则不进行回复改为受到【1】点伤害。",
 		},
 		// 命莲寺：你是自机阵营吗?
 		"kleinji_e1": {
