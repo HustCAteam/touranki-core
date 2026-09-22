@@ -282,6 +282,17 @@ OPEN-2 的「骰目号码与配对是占位值」这一半结清了。**来源**
   `TestStart_EntersFirstTurn` 断言 `game_started → 每人一条落位 move → turn_started`；
   `fullgame` 驱动改为第一轮不攻击；s04 从「原地」改写成 `s04_move_reroll`。
 
+### 4.12 第一轮攻击与命莲寺手牌流程（2026-09-19）
+
+维护者进一步确认：第一轮允许攻击；命莲寺必须先让抽卡者看到实体卡，再选择交给谁。
+
+| 项 | 改正后的实现 |
+| :--- | :--- |
+| 第一轮攻击 | 删除 `rules.AttacksAllowed` 轮次门槛；`validateAttack`、强制攻击的 `pass` 判定与 `state.turn.legal_attack_targets` 从第一轮起使用同一套射程规则 |
+| 命莲寺场所行动 | `area` 不再接收 `target`；先抽卡并发私有 `klein_drawn`，再向抽卡者挂起带卡面的 `choose_player`，选定收卡者后才进入 `klein_resolve` |
+| 人类村落选择命莲寺牌组 | 与命莲寺场所使用同一条先抽牌、后选人的流程 |
+| 回归 | 第一轮攻击单元测试、命莲寺抽牌/交付测试、README 可执行会话与相关 JSONL golden 全部按新协议更新 |
+
 ---
 
 ## 5. 验证方式

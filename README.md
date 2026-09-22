@@ -193,14 +193,17 @@ Server 只做三件事：
 
 | `place` | 追加字段 | 说明 |
 | --- | --- | --- |
-| `kleinji` | `target` | 抽命莲寺卡并交给 `target` |
+| `kleinji` | — | 抽命莲寺卡进入当前玩家的私有手牌，再通过 `choose_player` 选择收卡者 |
 | `hakurei` | — | 抽博丽神社卡并遵从 |
 | `moriya` | — | 抽守矢神社卡并遵从 |
-| `human_village` | `deck`（`"hakurei"`/`"moriya"`/`"kleinji"`）；若为 `kleinji` 另加 `target` | 自选一种卡组，后续同对应场所 |
+| `human_village` | `deck`（`"hakurei"`/`"moriya"`/`"kleinji"`） | 自选一种卡组，后续同对应场所 |
 | `eientei` | `target`、`mode`（`"damage"`/`"heal"`） | 对一名玩家（可为自身）造成 2 点伤害或回复 1 点 |
 | `magic_forest` | `card` | 夺取其他玩家持有的一件装备 |
 
 `place` 必须是自己当前所在的场所；不执行时发送 `{"type":"pass"}`。
+
+命莲寺卡的收卡者不再随 `area` 一起提交：抽牌后 Core 返回仅抽卡者可见卡面的
+`choose_player`，抽卡者再以 `respond` 选择其他存活玩家。
 
 ### 4.7 `attack`
 
@@ -210,7 +213,7 @@ Server 只做三件事：
 ```
 
 - 目标必须是「射程内的两个场所」中的其他玩家，且由 Core 判定合法性。
-- **第一轮不能攻击**（放置与相认的回合）：`attack` 在第一轮一律 `ILLEGAL_ACTION`，`state.turn.legal_attack_targets` 也为空；此时即使角色「只要有可能就必须攻击」（火の鳥 / 公开后的琪露诺）也允许 `pass`。
+- 第一轮与后续轮次使用相同的攻击规则；只要存在射程内目标，`state.turn.legal_attack_targets` 就会列出。
 - 因装备效果需要攻击多人时，`targets` 可含多个玩家；此时只掷一次骰，结果对全员生效。
 
 ### 4.8 `ability` / `reveal` / `respond` / `pass`
@@ -461,9 +464,10 @@ go run ./cmd/touranki-core < session.jsonl
 {"protocol":1,"request_id":"r-3","game_id":"g-1","action":{"type":"state","viewer":"p-2"}}
 {"protocol":1,"request_id":"r-4","game_id":"g-1","from":"p-3","action":{"type":"move","mode":"dice"}}
 {"protocol":1,"request_id":"r-5","game_id":"g-1","from":"p-3","action":{"type":"respond","prompt_id":"pr-1","value":3}}
-{"protocol":1,"request_id":"r-6","game_id":"g-1","from":"p-3","action":{"type":"area","place":"kleinji","target":"p-1"}}
-{"protocol":1,"request_id":"r-7","game_id":"g-1","from":"p-1","action":{"type":"respond","prompt_id":"pr-2","value":"obey"}}
-{"protocol":1,"request_id":"r-8","game_id":"g-1","action":{"type":"state","since_seq":3}}
+{"protocol":1,"request_id":"r-6","game_id":"g-1","from":"p-3","action":{"type":"area","place":"kleinji"}}
+{"protocol":1,"request_id":"r-7","game_id":"g-1","from":"p-3","action":{"type":"respond","prompt_id":"pr-2","value":"p-1"}}
+{"protocol":1,"request_id":"r-8","game_id":"g-1","from":"p-1","action":{"type":"respond","prompt_id":"pr-3","value":"obey"}}
+{"protocol":1,"request_id":"r-9","game_id":"g-1","action":{"type":"state","since_seq":3}}
 ```
 
 ### 6.2 响应（节选：只保留与本节说明相关的字段，完整字段见第 5 节）
@@ -518,28 +522,34 @@ go run ./cmd/touranki-core < session.jsonl
   "events":[{"seq":3,"type":"move","visibility":"public",
              "data":{"player":"p-3","cause":"dice","d4":2,"d6":5,"sum":7,"from_slot":4,"to_slot":3}}] }
 
-// ← r-6 在命莲寺抽卡交给 p-1：卡面只对当事人可见（私有事件 + pending.private_info）
+// ← r-6 在命莲寺抽卡：卡进入 p-3 的私有手牌，由抽卡者选择收卡者
 { "protocol":1,"request_id":"r-6","game_id":"g-1","seq":4,"ok":true,
-  "pending":{"prompt_id":"pr-2","player":"p-1","kind":"klein_resolve",
+  "pending":{"prompt_id":"pr-2","player":"p-3","kind":"choose_player",
+             "options":[{"value":"p-1","label":"A"},{"value":"p-2","label":"B"}],
+             "private_info":{"card":{"id":"kleinji_d2","text":"当前HP在11以下：回复【2】点伤害值。当前HP在12以上：回复【1】点伤害值。若你当前的伤害值为0，则不进行回复改为受到【1】点伤害。"}}},
+  "events":[{"seq":4,"type":"klein_drawn","visibility":"private","to":["p-3"],
+             "data":{"player":"p-3","deck":"kleinji","card":{"id":"kleinji_d2"},"direction":"drawn"}}] }
+
+// ← r-7 p-3 选择把手牌交给 p-1：收卡者看到卡面并决定是否遵从
+{ "protocol":1,"request_id":"r-7","game_id":"g-1","seq":5,"ok":true,
+  "pending":{"prompt_id":"pr-3","player":"p-1","kind":"klein_resolve",
              "options":[{"value":"obey","label":"遵从指示"},
                         {"value":"nothing","label":"宣言「什么都不会发生」"}],
-             "private_info":{"card":{"id":"kleinji_d2","text":"当前HP在11以下：回复 8 点伤害值。 当前HP在12以上：回复 点伤害值。 若你当前的伤害值为0，则不进行回复改为受到【1】点 伤害。"}}},
-  "events":[{"seq":4,"type":"klein_drawn","visibility":"private","to":["p-3"],
-             "data":{"card":{"id":"kleinji_d2"}}},
-            {"seq":4,"type":"klein_given","visibility":"private","to":["p-3","p-1"],
-             "data":{"target":"p-1","card":{"id":"kleinji_d2"}}}] }
+             "private_info":{"card":{"id":"kleinji_d2"}}},
+  "events":[{"seq":5,"type":"klein_given","visibility":"private","to":["p-3","p-1"],
+             "data":{"player":"p-3","target":"p-1","card":{"id":"kleinji_d2"}}}] }
 
-// ← r-7 p-1 遵从指示（由被交付者回应；回合仍属于 p-3）：卡牌进命莲寺弃牌堆，伤害公开
-{ "protocol":1,"request_id":"r-7","game_id":"g-1","seq":5,"ok":true,
+// ← r-8 p-1 遵从指示（由被交付者回应；回合仍属于 p-3）：卡牌进命莲寺弃牌堆，伤害公开
+{ "protocol":1,"request_id":"r-8","game_id":"g-1","seq":6,"ok":true,
   "state":{"turn":{"player":"p-3","step":"attack"}},"pending":null,
-  "events":[{"seq":5,"type":"klein_resolved","visibility":"public",
+  "events":[{"seq":6,"type":"klein_resolved","visibility":"public",
              "data":{"player":"p-1","card_id":"kleinji_d2","direction":"obey"}},
-            {"seq":5,"type":"damage","visibility":"public",
+            {"seq":6,"type":"damage","visibility":"public",
              "data":{"player":"p-1","cause":"card","by":"p-3","amount":1,"after":1}}] }
 
-// ← r-8 增量查询（since_seq=3）：只返回 seq > 3 的事件，state/seq 仍是当前值
-{ "protocol":1,"request_id":"r-8","game_id":"g-1","seq":5,"ok":true,
-  "events":[ ... 上面 seq 4、5 的四个事件 ... ] }
+// ← r-9 增量查询（since_seq=3）：只返回 seq > 3 的事件，state/seq 仍是当前值
+{ "protocol":1,"request_id":"r-9","game_id":"g-1","seq":6,"ok":true,
+  "events":[ ... 上面 seq 4、5、6 的四个事件 ... ] }
 ```
 
 后续可以继续：p-3 在攻击步骤选择射程内的目标（`{"type":"attack","targets":["p-1"]}`），或者 `{"type":"pass"}` 结束回合。

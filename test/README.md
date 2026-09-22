@@ -69,20 +69,20 @@ Get-Content test/scenarios/s02_readme_walkthrough.in.jsonl | go run ./cmd/touran
 | 编号 | 场景 | 验证内容（引用） | 状态 |
 | :---: | :--- | :--- | :---: |
 | S01 | `s01_setup_3p_normal` | create→start：发牌私有可见、场所洗定、先手、`phase=running`；观战查询（`viewer=p-9`）只出公开信息且 views 为空（README 4.9；规则 §二·准备） | ✅ |
-| S02 | `s02_readme_walkthrough` | README §6 示例会话原样复刻：骰目 7 → `choose_place` → 应招 → 命莲寺交付链（`pending.player` 变为接收者） | ✅ |
+| S02 | `s02_readme_walkthrough` | README §6 示例会话原样复刻：骰目 7 → `choose_place` → 命莲寺抽牌进入当前玩家私有手牌 → `choose_player` 交付 → 收卡者宣言 | ✅ |
 | S03 | `s03_move_sum7_choose` | 骰目合计 7 → 弹 `choose_place`；respond 后落位并推进到 `area`；`pass`/`pass` 结束回合；`state` 不改 `seq`（规则 §二·移动） | ✅ |
 | S04 | `s04_move_stay` | 骰目合计 = 当前场所号码 → `stay` 原地（规则 §二·移动；种子 33，由探针扫出） | ✅ |
 | S05 | `s05_area_eientei` | 永远亭 `damage 2`（`heal 1` 分支见 `internal/engine` 的剧本测试；本场景用 `respond` 选场所把玩家送到永远亭 —— 永远亭的骰子是 9） | ✅ |
 | S06 | `s06_area_human_village` | 人类村落选守矢卡组 → 抽到装备并持有（规则 §二·人类村落） | ✅ |
-| S07 | `s07_attack_basic` | 同区域攻击、骰差伤害（种子 61，**发生于第二轮**：第一轮是放置回合、不能攻击）；同骰失败 0 伤的分支与「第一轮攻击被拒」「强制攻击在第一轮仍可 pass」由 `internal/engine` 的剧本测试覆盖 | ✅ |
+| S07 | `s07_attack_basic` | 同区域攻击、骰差伤害（种子 61）；第一轮与后续轮次均会暴露并接受合法攻击目标，同骰失败 0 伤与强制攻击分支由 `internal/engine` 的剧本测试覆盖 | ✅ |
 | S08 | `s08_attack_out_of_range` | 射程内无合法目标 → `ILLEGAL_ACTION` 且 `seq` 不变（README 5.6） | ✅ |
 
 ### P0/P1：规则深度
 
 | 编号 | 场景 | 验证内容（引用） | 状态 |
 | :---: | :--- | :--- | :---: |
-| S09 | `s09_klein_obey` | 命莲寺卡交给接收者（种子 257，抽到的卡与接收者身份以 golden 为准）→ 遵从 → 按卡面结算、卡入弃牌堆（规则 §二·命莲寺卡） | ✅ |
-| S10 | `s10_klein_lie` | 同样的卡与接收者，但宣言「什么都不会发生」→ **无伤害**（撒谎；引擎不校验一致性以免泄露阵营） | ✅ |
+| S09 | `s09_klein_obey` | 命莲寺先抽卡进入当前玩家私有手牌，再选择接收者（种子 144）→ 遵从 → 按卡面结算、卡入弃牌堆（规则 §二·命莲寺卡） | ✅ |
+| S10 | `s10_klein_lie` | 同样先抽卡再选择接收者，但收卡者宣言「什么都不会发生」→ **无伤害**（撒谎；引擎不校验一致性以免泄露阵营） | ✅ |
 | S11 | `klein_refill` | 卡组耗尽洗弃牌补充 + `no_deck_refill` 不补充（规则 §三·山切れ；歧义 10） | 由 `TestArea_KleinjiDeckRefill` 覆盖（可注入 1 张卡组） |
 | S12 | `area_magic_forest` | 夺装备 + 全场无装备空转视为已执行（规则 §二·魔法之森；Q3） | 由 `TestArea_MagicForest` 覆盖 |
 | S13 | `equip_bonus_and_multi` | 死神之镰 +1、歌仙多目标一骰（Q1） | 由 `TestAttack_MultiTargetWithEquipment` + `TestEquipmentComboQ1` 覆盖 |
