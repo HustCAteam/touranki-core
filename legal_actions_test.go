@@ -472,7 +472,7 @@ func TestLegalActions_AttackStep(t *testing.T) {
 		lacks(t, actions, tourankicore.LegalAction{Type: "pass"})
 	})
 
-	t.Run("第一轮不能攻击", func(t *testing.T) {
+	t.Run("第一轮可以攻击", func(t *testing.T) {
 		fixture.patch(t, func(game *model.Game) {
 			secondRound(game)
 			game.Round = 1
@@ -480,8 +480,8 @@ func TestLegalActions_AttackStep(t *testing.T) {
 		})
 		actions := fixture.enumerate(t, "p-1")
 
-		lacks(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2"}})
-		lacks(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2", "p-3"}})
+		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2"}})
+		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2", "p-3"}})
 		has(t, actions, tourankicore.LegalAction{Type: "pass"})
 	})
 }

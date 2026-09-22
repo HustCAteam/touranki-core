@@ -167,14 +167,10 @@ func buildBoard(g *model.Game) BoardState {
 	return board
 }
 
-// legalAttackTargets 返回此刻可以攻击的玩家；不允许攻击（第一轮）时为空。
+// legalAttackTargets 返回当前回合玩家射程内的攻击目标。
 //
-// 注意事项：它是「现在能打谁」而不是「谁在射程内」—— 消费者（前端提示、Server 超时代打）
-// 据此组动作才不会撞上「第一轮不能攻击」。
+// 注意事项：消费者（前端提示、Server 超时代打）直接据此组动作，不复制射程规则。
 func legalAttackTargets(g *model.Game) []string {
-	if !rules.AttacksAllowed(g) {
-		return nil
-	}
 	return rules.LegalAttackTargets(g, g.Turn.Player)
 }
 

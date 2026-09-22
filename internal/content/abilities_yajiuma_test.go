@@ -256,41 +256,6 @@ func enterAttackStep(t *testing.T, e *engine.Engine, g *model.Game) {
 	if g.Turn.Step != model.StepAttack {
 		t.Fatalf("step = %q, want attack", g.Turn.Step)
 	}
-
-	// 第一轮不能攻击（rules.AttacksAllowed）→ 结束这个回合，走完放置回合，
-	// 回到同一位玩家的第二轮攻击步骤。位置由调用方用 setSlot 指定，沿途移动结果无关紧要。
-	attacker := g.Turn.Player
-	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: attacker})
-	for guard := 0; g.Round < 2 || g.Turn.Player != attacker; guard++ {
-		if guard > 40 {
-			t.Fatalf("无法推进到第二轮（round=%d turn=%q）", g.Round, g.Turn.Player)
-		}
-		for g.Pending != nil {
-			respondOK(t, e, g, len(g.Pending.Options)-1)
-		}
-		if g.Round >= 2 && g.Turn.Player == attacker {
-			break
-		}
-		if g.Turn.Step == model.StepMove {
-			doOK(t, e, g, engine.Action{Type: engine.ActionMove, From: g.Turn.Player, MoveMode: engine.MoveDice})
-			for g.Pending != nil {
-				respondOK(t, e, g, 0)
-			}
-		}
-		doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
-		doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
-	}
-	for g.Pending != nil {
-		respondOK(t, e, g, len(g.Pending.Options)-1)
-	}
-	doOK(t, e, g, engine.Action{Type: engine.ActionMove, From: attacker, MoveMode: engine.MoveDice})
-	for g.Pending != nil {
-		respondOK(t, e, g, 0)
-	}
-	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: attacker})
-	if g.Turn.Step != model.StepAttack {
-		t.Fatalf("step = %q, want attack（第二轮）", g.Turn.Step)
-	}
 }
 
 // advanceTurnTo 把回合推进到指定玩家：沿途处理待处理选择（一律放弃）并走完各步骤。

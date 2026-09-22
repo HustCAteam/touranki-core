@@ -7,7 +7,6 @@ import (
 	"touranki-core/internal/content"
 	"touranki-core/internal/engine"
 	"touranki-core/internal/model"
-	"touranki-core/internal/rules"
 )
 
 // prepareAttack 建立一局并推进到回合玩家的攻击步骤；回合玩家被放到场所格 slot，
@@ -21,16 +20,6 @@ func prepareAttack(t *testing.T, e *engine.Engine, seed int64, players int, slot
 	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
 	if g.Turn.Step != model.StepAttack {
 		t.Fatalf("step = %q, want attack", g.Turn.Step)
-	}
-
-	// 第一轮不能攻击（rules.AttacksAllowed）→ 先走完放置回合，再从第二轮开打。
-	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
-	runTruceRound(t, e, g)
-	playMove(t, e, g)
-	setSlot(t, g, g.Turn.Player, slot)
-	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
-	if g.Turn.Step != model.StepAttack {
-		t.Fatalf("step = %q, want attack（第二轮）", g.Turn.Step)
 	}
 	return g
 }
@@ -61,33 +50,6 @@ func outsideArea(t *testing.T, slot int) int {
 	}
 	t.Fatalf("找不到与槽位 %d 不同区域的槽位", slot)
 	return -1
-}
-
-// runTruceRound 走完第一轮（放置回合：不能攻击），让对局进入第二轮并停在先手的移动步骤。
-//
-// 用途：攻击类剧本都要从第二轮开始 —— 第一轮按规则不允许攻击（rules.AttacksAllowed）。
-// 位置由调用方随后用 setSlot 指定，因此沿途的移动结果无关紧要。
-func runTruceRound(t *testing.T, e *engine.Engine, g *model.Game) {
-	t.Helper()
-	first := g.Turn.Player
-	for guard := 0; g.Round < 2 || g.Turn.Player != first; guard++ {
-		if guard > 40 {
-			t.Fatalf("无法把回合推进到第二轮（round=%d turn=%q）", g.Round, g.Turn.Player)
-		}
-		clearPending(t, e, g)
-		if g.Round >= 2 && g.Turn.Player == first {
-			break
-		}
-		if g.Turn.Step == model.StepMove {
-			playMove(t, e, g)
-		}
-		doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
-		doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
-	}
-	clearPending(t, e, g)
-	if g.Turn.Step != model.StepMove {
-		t.Fatalf("step = %q, want move（第二轮先手的放置步骤）", g.Turn.Step)
-	}
 }
 
 func TestAttack_DamageOrFailure(t *testing.T) {
@@ -305,7 +267,7 @@ func TestDeath_LootAndJudge(t *testing.T) {
 func TestGameOver_BossWinsAllJikiDead(t *testing.T) {
 	e := newEngine()
 	g := startGame(t, e, 31, 3, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
-	runTruceRound(t, e, g) // 第一轮不能攻击：先走完放置回合
+	clearPending(t, e, g)
 
 	boss := g.Turn.Player
 	jiki := otherPlayers(g, boss)
@@ -321,7 +283,7 @@ func TestGameOver_BossWinsAllJikiDead(t *testing.T) {
 	setDamage(t, g, jiki[0], 10) // HP 11
 	setDamage(t, g, jiki[1], 11) // HP 12
 
-	// 第二轮：BOSS 击杀第一名自机（尚未全灭）。
+	// 第一轮：BOSS 击杀第一名自机（尚未全灭）。
 	playMove(t, e, g)
 	setSlot(t, g, boss, slot)
 	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: boss})
@@ -338,7 +300,7 @@ func TestGameOver_BossWinsAllJikiDead(t *testing.T) {
 	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
 	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player})
 
-	// 第 3 回合：BOSS 击杀最后一名自机 → 自机全灭，BOSS 阵营获胜。
+	// 后续回合：BOSS 击杀最后一名自机 → 自机全灭，BOSS 阵营获胜。
 	if g.Turn.Player != boss {
 		t.Fatalf("turn player = %q, want %q", g.Turn.Player, boss)
 	}
@@ -373,7 +335,7 @@ func TestGameOver_BossWinsAllJikiDead(t *testing.T) {
 func TestGameOver_CirnoSurvivesAsCoWinner(t *testing.T) {
 	e := newEngine()
 	g := startGame(t, e, 41, 4, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
-	runTruceRound(t, e, g) // 第一轮不能攻击：先走完放置回合
+	clearPending(t, e, g)
 
 	boss := g.Turn.Player
 	rest := otherPlayers(g, boss)
@@ -475,61 +437,46 @@ func diceOf(events []model.Event) int {
 	return 0
 }
 
-// TestAttack_FirstRoundRejected 验收「第一轮不能攻击」：这一轮是放置与相认的回合。
-func TestAttack_FirstRoundRejected(t *testing.T) {
+// TestAttack_FirstRoundAllowed 验收第一轮移动完成后即可攻击。
+func TestAttack_FirstRoundAllowed(t *testing.T) {
 	e := newEngine()
-	g := startGame(t, e, 7, 3, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+	g := startGame(t, e, 7, 3, model.Ruleset{Mode: model.ModeNormal})
 	clearPending(t, e, g)
 	playMove(t, e, g)
 	turn := g.Turn.Player
 	target := otherPlayer(g)
 	setSlot(t, g, turn, 0)
-	setSlot(t, g, target, areaPartner(t, 0)) // 同一区域（否则「射程内没人」也会拒绝）
+	setSlot(t, g, target, areaPartner(t, 0))
 	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: turn})
 	if g.Turn.Step != model.StepAttack || g.Round != 1 {
 		t.Fatalf("round=%d step=%q, want round 1 / attack", g.Round, g.Turn.Step)
 	}
 
 	seq := g.Seq
-	if _, err := e.Do(g, engine.Action{Type: engine.ActionAttack, From: turn, Targets: []string{target}}); !errors.Is(err, engine.ErrIllegalAction) {
-		t.Fatalf("第一轮攻击 error = %v, want ErrIllegalAction", err)
+	events := doOK(t, e, g, engine.Action{Type: engine.ActionAttack, From: turn, Targets: []string{target}})
+	if g.Seq != seq+1 {
+		t.Errorf("第一轮攻击 seq = %d, want %d", g.Seq, seq+1)
 	}
-	if g.Seq != seq || playerByID(g, target).Damage != 0 {
-		t.Errorf("被拒的第一轮攻击改变了状态：seq %d→%d, damage=%d", seq, g.Seq, playerByID(g, target).Damage)
-	}
-	// 射程内确实有人，所以这条拒绝只可能来自「第一轮不能攻击」。
-	if targets := rules.LegalAttackTargets(g, turn); len(targets) == 0 {
-		t.Fatal("测试前提不成立：射程内没有目标")
-	}
-	if rules.AttacksAllowed(g) {
-		t.Error("AttacksAllowed 在第一轮应为 false")
+	if _, ok := findEvent(events, model.EventDamage); !ok {
+		t.Errorf("第一轮攻击没有伤害判定事件：%v", eventTypes(events))
 	}
 }
 
-// TestAttack_ForcedAttackCanPassInFirstRound 验收「必须攻击」在第一轮不会变成死角。
-//
-// 持有「火の鳥」的玩家只要有可能就必须攻击，但第一轮不允许攻击 —— 如果 pass 判定不看这一点，
-// 这位玩家在第一轮就无法通过任何动作结束回合（也不会被超时代打救出来）。
-func TestAttack_ForcedAttackCanPassInFirstRound(t *testing.T) {
+// TestAttack_ForcedAttackRejectsPassInFirstRound 验收第一轮同样执行强制攻击。
+func TestAttack_ForcedAttackRejectsPassInFirstRound(t *testing.T) {
 	e := newEngine()
-	g := startGame(t, e, 8, 3, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+	g := startGame(t, e, 8, 3, model.Ruleset{Mode: model.ModeNormal})
 	clearPending(t, e, g)
 	playMove(t, e, g)
 	turn := g.Turn.Player
 	target := otherPlayer(g)
-	playerByID(g, turn).Equipment = []string{"moriya_phoenix"} // 火の鳥：强制攻击
+	playerByID(g, turn).Equipment = []string{"moriya_phoenix"}
 	setSlot(t, g, turn, 0)
-	setSlot(t, g, target, areaPartner(t, 0)) // 同区域有人，因此「必须攻击」的条件本身成立
+	setSlot(t, g, target, areaPartner(t, 0))
 	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: turn})
-	if g.Turn.Step != model.StepAttack {
-		t.Fatalf("step = %q, want attack", g.Turn.Step)
-	}
 
-	if _, err := e.Do(g, engine.Action{Type: engine.ActionAttack, From: turn, Targets: []string{target}}); !errors.Is(err, engine.ErrIllegalAction) {
-		t.Fatalf("第一轮攻击 error = %v, want ErrIllegalAction", err)
+	if _, err := e.Do(g, engine.Action{Type: engine.ActionPass, From: turn}); !errors.Is(err, engine.ErrIllegalAction) {
+		t.Fatalf("第一轮强制攻击时 pass error = %v, want ErrIllegalAction", err)
 	}
-	doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: turn})
-	if g.Turn.Player == turn {
-		t.Error("pass 之后回合没有结束（强制攻击 + 第一轮不能攻击 时也不能卡住）")
-	}
+	doOK(t, e, g, engine.Action{Type: engine.ActionAttack, From: turn, Targets: []string{target}})
 }

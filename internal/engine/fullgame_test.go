@@ -171,9 +171,8 @@ func playGame(t *testing.T, seed int64, players int, rs model.Ruleset) (*model.R
 		}
 
 		// 能打就打第一个合法目标；攻击动作本身就会结束回合（攻击帧结束时推进到 turn_end）。
-		// 第一轮不能攻击（rules.AttacksAllowed）：能打也要等到第二轮。
 		targets := rules.LegalAttackTargets(game, from)
-		if len(targets) > 0 && rules.AttacksAllowed(game) {
+		if len(targets) > 0 {
 			events, err = run.Do(game, engine.Action{
 				Type: engine.ActionAttack, From: from, Targets: []string{targets[0]},
 			})

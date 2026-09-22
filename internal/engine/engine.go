@@ -260,9 +260,8 @@ func (r *runner) validatePass() error {
 		return nil
 	case model.StepAttack:
 		p := playerByID(r.game, r.game.Turn.Player)
-		// 「必须攻击」只在真的有可能攻击时成立：第一轮不能攻击、或射程内没人，都必须允许 pass。
-		if p != nil && rules.AttacksAllowed(r.game) && r.forcedToAttack(p) &&
-			len(rules.LegalAttackTargets(r.game, p.ID)) > 0 {
+		// 「必须攻击」只在射程内确实有目标时成立。
+		if p != nil && r.forcedToAttack(p) && len(rules.LegalAttackTargets(r.game, p.ID)) > 0 {
 			return fmt.Errorf("engine: pass: %q must attack: %w", p.ID, ErrIllegalAction)
 		}
 		return nil

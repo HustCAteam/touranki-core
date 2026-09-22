@@ -42,19 +42,6 @@ func Adjacent(board model.Board, fromSlot, toSlot int) bool {
 	return false
 }
 
-// AttacksAllowed 报告当前是否允许宣言攻击。
-//
-// 规则依据：**第一轮是放置与相认的回合，不能攻击**（同大场地内两张场所卡之间的互殴从
-// 第二轮开始）。攻击校验、强制攻击的「是否有可能攻击」判定、以及 state.turn 的
-// legal_attack_targets 都走这一个判据 —— 否则会出现「不允许攻击但也不允许 pass」的死角
-// （持有「火の鳥」这类强制攻击装备的玩家会卡死）。
-//
-// 注意事项：规则正文尚未入库（见 docs/PROGRESS.md 的 OPEN-2/场地数据一节），本轮按维护者
-// 确认的口径实现；若与实物不符，只需改这里。
-func AttacksAllowed(g *model.Game) bool {
-	return g != nil && g.Round > 1
-}
-
 // LegalAttackTargets 返回攻击者此刻可选的攻击目标，按座位顺序排列。
 //
 // 参数：
