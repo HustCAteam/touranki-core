@@ -24,15 +24,13 @@ func (r *runner) validateArea(action Action) error {
 
 	switch action.Place {
 	case model.PlaceKleinji:
-		return r.validateKleinTarget(p.ID, action.Target)
+		return nil
 	case model.PlaceHakurei, model.PlaceMoriya:
 		return nil
 	case model.PlaceHumanVillage:
 		switch action.Deck {
-		case model.DeckHakurei, model.DeckMoriya:
+		case model.DeckHakurei, model.DeckMoriya, model.DeckKleinji:
 			return nil
-		case model.DeckKleinji:
-			return r.validateKleinTarget(p.ID, action.Target)
 		}
 		return fmt.Errorf("engine: human village deck %q: %w", action.Deck, ErrIllegalAction)
 	case model.PlaceEientei:
@@ -54,15 +52,6 @@ func (r *runner) validateArea(action Action) error {
 		return nil
 	}
 	return fmt.Errorf("engine: area: unknown place %q: %w", action.Place, ErrIllegalAction)
-}
-
-// validateKleinTarget 校验命莲寺卡的交付目标：必须是其他存活玩家。
-func (r *runner) validateKleinTarget(self, target string) error {
-	targetPlayer := playerByID(r.game, target)
-	if target == "" || targetPlayer == nil || !targetPlayer.Alive || targetPlayer.ID == self {
-		return fmt.Errorf("engine: kleinji target %q: %w", target, ErrIllegalAction)
-	}
-	return nil
 }
 
 // execArea 处理场所行动步骤：把动作登记为场所帧，由场所帧按场所分发。
@@ -115,20 +104,15 @@ func (r *runner) finishArea() {
 	r.popFrame()
 }
 
-// areaKleinji 处理命莲寺：抽一张命莲寺卡交给指定玩家，由对方决定是否遵从。
+// areaKleinji 处理命莲寺：先抽牌到手牌，再由抽卡者选择交给哪名玩家。
 func (r *runner) areaKleinji(idx int, frame model.Frame) (frameStatus, error) {
 	if frame.Stage == stagePrompt {
-		// klein_resolve 已回应并结算完毕。
+		// 选定收卡者并处理完卡面后，结束场所行动。
 		r.finishArea()
 		return frameBusy, nil
 	}
 
-	target := playerByID(r.game, frame.Target)
-	if frame.Target == "" || target == nil || !target.Alive || target.ID == frame.Player {
-		return frameWaiting, fmt.Errorf("engine: kleinji target %q: %w", frame.Target, ErrIllegalAction)
-	}
-
-	if err := r.kleinGive(frame.Player, frame.Target); err != nil {
+	if err := r.kleinDrawToHand(frame.Player); err != nil {
 		return frameWaiting, err
 	}
 	if r.game.Pending != nil {

@@ -138,8 +138,8 @@ func (r *runner) moveActions(playerID string) []Action {
 // areaActions 枚举当前场所的场所行动候选（参数取值域按场所形状给出，合法性由 validateArea 判定）。
 //
 // 规则依据（Core README 4.6）：场所行动只能在自己所在的场所执行，各场所的参数不同：
-//   - 命莲寺 / 人类村落的命莲寺卡组：目标玩家；
-//   - 人类村落：卡组（命莲寺卡组还要目标）；
+//   - 命莲寺：先抽牌，再由 pending 选择收卡者；
+//   - 人类村落：先选卡组，抽到命莲寺卡后再选择收卡者；
 //   - 永远亭：效果（damage / heal）× 目标玩家（含自己）；
 //   - 魔法之森：夺取的装备（不给卡牌时视为已执行效果）；
 //   - 博丽神社 / 守矢神社：无参数。
@@ -168,21 +168,15 @@ func (r *runner) areaActions(playerID string) []Action {
 		}
 		return actions
 	case model.PlaceHumanVillage:
-		actions := make([]Action, 0, 2+len(r.game.Players))
-		for _, deck := range []model.DeckID{model.DeckHakurei, model.DeckMoriya} {
+		actions := make([]Action, 0, 3)
+		for _, deck := range []model.DeckID{model.DeckHakurei, model.DeckMoriya, model.DeckKleinji} {
 			action := base
 			action.Deck = deck
 			actions = append(actions, action)
 		}
-		for _, target := range r.otherAliveIDs(playerID) {
-			action := base
-			action.Deck = model.DeckKleinji
-			action.Target = target
-			actions = append(actions, action)
-		}
 		return actions
 	case model.PlaceKleinji:
-		return r.kleinActions(base, playerID)
+		return []Action{base}
 	case model.PlaceMagicForest:
 		actions := make([]Action, 0, 1+len(r.game.Players))
 		actions = append(actions, base) // 未指定卡牌：视为已执行效果（规则 §二・魔法之森）
@@ -194,18 +188,6 @@ func (r *runner) areaActions(playerID string) []Action {
 		return actions
 	}
 	return []Action{base}
-}
-
-// kleinActions 枚举命莲寺卡的交付目标：其他存活玩家各一条。
-func (r *runner) kleinActions(base Action, playerID string) []Action {
-	targets := r.otherAliveIDs(playerID)
-	actions := make([]Action, 0, len(targets))
-	for _, target := range targets {
-		action := base
-		action.Target = target
-		actions = append(actions, action)
-	}
-	return actions
 }
 
 // attackActions 枚举攻击步骤的候选：每个合法单目标一条，射程内全体一条（>1 人时）。

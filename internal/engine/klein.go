@@ -9,40 +9,16 @@ import (
 	"touranki-core/internal/model"
 )
 
-// kleinGive 抽一张命莲寺卡交给 target：抽卡者先看到卡面，被交付者随后决定遵从还是宣言免责。
-//
-// 参数：
-//   - giver string：抽卡者（回合玩家）id。
-//   - target string：被交付者 id，必须是其他存活玩家。
-//
-// 返回值：卡组耗尽且不允许补充时视为「什么都不会发生」，返回 nil。
-//
-// 规则依据：规则 §二・命莲寺卡。卡面只对当事人可见（Core README 5.3 的 klein_memory），
-// 宣言内容随后公开（歧义 3）。
-//
-// 注意事项：一致性由收到卡者自行按卡面判断并宣言——Core 不做校验，也不公开判定结果，
-// 否则会泄露收到卡者的阵营（封兽鵺的撒谎因此不需要引擎特判，Phase 7 只登记其能力）。
+// kleinGive 抽一张命莲寺卡并交给已知目标；用于卡牌效果等已先选定收卡者的流程。
 func (r *runner) kleinGive(giver, target string) error {
-	if giver == target || playerByID(r.game, target) == nil {
-		return fmt.Errorf("engine: kleinji: giver %q target %q: %w", giver, target, ErrIllegalAction)
+	if err := r.validateKleinRecipient(giver, target); err != nil {
+		return err
 	}
-
-	card, err := r.drawCard(model.DeckKleinji)
-	if errors.Is(err, ErrDeckEmpty) {
-		r.engine.logger.Warn("kleinji deck exhausted",
-			zap.String("game_id", r.game.ID),
-		)
-		return nil
-	}
-	if err != nil {
+	card, ok, err := r.drawKleinCard(giver)
+	if err != nil || !ok {
 		return err
 	}
 
-	// 抽卡只发生一次：记录与私有事件都在这里发，交付路径不再重复（见 kleinDeliver）。
-	r.announceKleinDraw(giver, card)
-
-	// 装备型命莲寺卡（法力经典）：卡面写明「当你获得这张牌的时候，你可以将其置于你的装备区内」，
-	// 因此先由抽卡者选择留下还是照常交付（交给他人时没有效果）。
 	if card.Kind == model.CardEquipment {
 		ref := model.CardRef{ID: card.ID, Text: card.Text}
 		r.pushPrompt(model.PromptYesNo, giver, "把「"+card.Name+"」置于你的装备区？",
@@ -50,14 +26,42 @@ func (r *runner) kleinGive(giver, target string) error {
 			model.PromptContext{Card: &ref, Player: giver, Candidates: []string{target}, Reason: "klein_keep"})
 		return nil
 	}
-
 	return r.kleinDeliver(giver, target, card)
+}
+
+// kleinDrawToHand 从命莲寺牌堆抽牌。卡面先进入抽卡者手牌，再由其选择收卡者。
+func (r *runner) kleinDrawToHand(giver string) error {
+	card, ok, err := r.drawKleinCard(giver)
+	if err != nil || !ok {
+		return err
+	}
+	if card.Kind == model.CardEquipment {
+		ref := model.CardRef{ID: card.ID, Text: card.Text}
+		r.pushPrompt(model.PromptYesNo, giver, "把「"+card.Name+"」置于你的装备区？",
+			[]model.Option{boolOption(true, "置于装备区"), boolOption(false, "交给其他玩家")},
+			model.PromptContext{Card: &ref, Player: giver, Reason: "klein_keep"})
+		return nil
+	}
+	return r.askKleinTarget(giver, card)
+}
+
+// drawKleinCard 抽牌并记录抽卡者可见的卡面；ok=false 表示牌堆耗尽且本次无事发生。
+func (r *runner) drawKleinCard(giver string) (model.Card, bool, error) {
+	card, err := r.drawCard(model.DeckKleinji)
+	if errors.Is(err, ErrDeckEmpty) {
+		r.engine.logger.Warn("kleinji deck exhausted", zap.String("game_id", r.game.ID))
+		return model.Card{}, false, nil
+	}
+	if err != nil {
+		return model.Card{}, false, err
+	}
+	r.announceKleinDraw(giver, card)
+	return card, true, nil
 }
 
 // announceKleinDraw 记录「某人抽到了某张命莲寺卡」：私有 klein_drawn 事件 + 私有记忆。
 //
-// 注意事项：抽卡只发生一次，因此这一段只能由 kleinGive 调用；交付路径（kleinDeliver）
-// 与「法力经典留下装备」路径都不再重复发。
+// 注意事项：抽卡只发生一次；交付路径（kleinDeliver）与「法力经典留下装备」路径不再重复发。
 func (r *runner) announceKleinDraw(giver string, card model.Card) {
 	ref := model.CardRef{ID: card.ID, Text: card.Text}
 	r.emitPrivate(model.EventKleinDrawn, []string{giver}, model.EventData{
@@ -67,6 +71,36 @@ func (r *runner) announceKleinDraw(giver string, card model.Card) {
 		Direction: model.KleinDirectionDrawn,
 	})
 	r.rememberKlein(giver, model.KleinDirectionDrawn, card)
+}
+
+// askKleinTarget 把已抽到的命莲寺卡留在抽卡者手里，等待其选择另一名存活玩家。
+func (r *runner) askKleinTarget(giver string, card model.Card) error {
+	targets := r.otherAliveIDs(giver)
+	if len(targets) == 0 {
+		r.Discard(model.DeckKleinji, card.ID)
+		return nil
+	}
+	options := make([]model.Option, 0, len(targets))
+	for _, target := range targets {
+		player := playerByID(r.game, target)
+		label := target
+		if player != nil {
+			label = player.Name
+		}
+		options = append(options, strOption(target, label))
+	}
+	ref := model.CardRef{ID: card.ID, Text: card.Text}
+	r.pushPrompt(model.PromptChoosePlayer, giver, "将命莲寺卡拖给一名其他玩家",
+		options, model.PromptContext{Card: &ref, Player: giver, Candidates: targets, Reason: "klein_target"})
+	return nil
+}
+
+func (r *runner) validateKleinRecipient(giver, target string) error {
+	targetPlayer := playerByID(r.game, target)
+	if target == "" || targetPlayer == nil || !targetPlayer.Alive || targetPlayer.ID == giver {
+		return fmt.Errorf("engine: kleinji: giver %q target %q: %w", giver, target, ErrIllegalAction)
+	}
+	return nil
 }
 
 // kleinDeliver 把**已抽到**的命莲寺卡交给 target：私有卡面 + 遵从宣言询问。

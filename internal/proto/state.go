@@ -167,10 +167,13 @@ func buildBoard(g *model.Game) BoardState {
 	return board
 }
 
-// legalAttackTargets 返回当前回合玩家射程内的攻击目标。
+// legalAttackTargets 返回当前攻击步骤里回合玩家射程内的目标。
 //
-// 注意事项：消费者（前端提示、Server 超时代打）直接据此组动作，不复制射程规则。
+// 注意事项：消费者（前端提示、Server 超时代打）直接据此组动作，不复制步骤与射程规则。
 func legalAttackTargets(g *model.Game) []string {
+	if g.Turn.Step != model.StepAttack {
+		return nil
+	}
 	return rules.LegalAttackTargets(g, g.Turn.Player)
 }
 

@@ -371,7 +371,7 @@ func TestLegalActions_AreaStep(t *testing.T) {
 		has(t, actions, tourankicore.LegalAction{Type: "pass"})
 	})
 
-	t.Run("人类村落：卡组与命莲寺卡组的目标", func(t *testing.T) {
+	t.Run("人类村落：先选择卡组", func(t *testing.T) {
 		fixture.patch(t, func(game *model.Game) {
 			settle(game)
 			game.Turn.Step = model.StepArea
@@ -379,16 +379,23 @@ func TestLegalActions_AreaStep(t *testing.T) {
 		})
 		actions := fixture.enumerate(t, "p-1")
 
-		for _, deck := range []string{"hakurei", "moriya"} {
+		for _, deck := range []string{"hakurei", "moriya", "kleinji"} {
 			has(t, actions, tourankicore.LegalAction{Type: "area", Place: "human_village", Deck: deck})
 		}
-		for _, target := range []string{"p-2", "p-3"} {
-			has(t, actions, tourankicore.LegalAction{Type: "area", Place: "human_village", Deck: "kleinji", Target: target})
-		}
-		// 命莲寺卡组必须指定其他玩家：不能省略目标，也不能交给自己。
-		lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "human_village", Deck: "kleinji"})
-		lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "human_village", Deck: "kleinji", Target: "p-1"})
+		lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "human_village", Deck: "kleinji", Target: "p-2"})
 		lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "human_village", Deck: "unknown"})
+	})
+
+	t.Run("命莲寺：先抽牌再选择收卡者", func(t *testing.T) {
+		fixture.patch(t, func(game *model.Game) {
+			settle(game)
+			game.Turn.Step = model.StepArea
+			game.Players[0].Slot = slotOf(t, game, model.PlaceKleinji)
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		has(t, actions, tourankicore.LegalAction{Type: "area", Place: "kleinji"})
+		lacks(t, actions, tourankicore.LegalAction{Type: "area", Place: "kleinji", Target: "p-2"})
 	})
 
 	t.Run("魔法之森：只列别人真正持有的装备", func(t *testing.T) {
@@ -481,7 +488,7 @@ func TestLegalActions_AttackStep(t *testing.T) {
 		actions := fixture.enumerate(t, "p-1")
 
 		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2"}})
-		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2", "p-3"}})
+		lacks(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2", "p-3"}})
 		has(t, actions, tourankicore.LegalAction{Type: "pass"})
 	})
 }

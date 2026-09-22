@@ -15,10 +15,10 @@ import (
 // 「什么都不会发生」；**引擎不校验宣言与真值是否一致** —— 否则会泄露收卡者的阵营，
 // 封兽鵺也就无法撒谎（§四）。因此只有「遵从」时才会结算卡面效果。
 
-// drawKleinji 把命莲寺卡组钉成一张已知卡，并由当前回合玩家在该场所把它交给 target。
+// drawKleinji 把命莲寺卡组钉成一张已知卡：先抽进当前玩家手牌，再选择 target 交付。
 //
 // 注意事项：卡组里额外留一张备用卡（drawCard 从头取牌），这样「回合开始再抽一张命莲寺卡」
-// 这类效果也有牌可抽。
+// 这类效果也有牌可抽。装备卡会先询问是否留下，因此不提前选择交付目标。
 func drawKleinji(t *testing.T, e *engine.Engine, g *model.Game, cardID, target string) []model.Event {
 	t.Helper()
 	for i := range g.Decks {
@@ -26,9 +26,16 @@ func drawKleinji(t *testing.T, e *engine.Engine, g *model.Game, cardID, target s
 			g.Decks[i].Cards = []string{cardID, "kleinji_a1"}
 		}
 	}
-	return doOK(t, e, g, engine.Action{
-		Type: engine.ActionArea, From: g.Turn.Player, Place: model.PlaceKleinji, Target: target,
+	events := doOK(t, e, g, engine.Action{
+		Type: engine.ActionArea, From: g.Turn.Player, Place: model.PlaceKleinji,
 	})
+	if g.Pending != nil && g.Pending.Kind == model.PromptChoosePlayer {
+		events = append(events, doOK(t, e, g, engine.Action{
+			Type: engine.ActionRespond, From: g.Pending.Player,
+			PromptID: g.Pending.ID, Value: model.OptionValue{Str: target},
+		})...)
+	}
+	return events
 }
 
 // respondKlein 对当前命莲寺宣言询问作答，并返回结算产生的事件。
@@ -298,7 +305,7 @@ func TestKleinji_HourinScriptureHandOver(t *testing.T) {
 		t.Fatalf("pending = %+v, want the keep prompt", g.Pending)
 	}
 
-	// 选择「交给其他玩家」：走正常的命莲寺交付流程。
+	// 选择「交给其他玩家」后，卡进入手牌；再选择收卡者完成交付。
 	var handOver model.OptionValue
 	for _, option := range g.Pending.Options {
 		if option.Value.Bool != nil && !*option.Value.Bool {
@@ -308,8 +315,13 @@ func TestKleinji_HourinScriptureHandOver(t *testing.T) {
 	events := doOK(t, e, g, engine.Action{
 		Type: engine.ActionRespond, From: giver, PromptID: g.Pending.ID, Value: handOver,
 	})
+	if g.Pending == nil || g.Pending.Kind != model.PromptChoosePlayer || g.Pending.Player != giver {
+		t.Fatalf("pending = %+v, want the drawer's target choice", g.Pending)
+	}
+	events = append(events, doOK(t, e, g, engine.Action{
+		Type: engine.ActionRespond, From: giver, PromptID: g.Pending.ID, Value: model.OptionValue{Str: target},
+	})...)
 
-	// 抽卡事件在「场所抽牌」那一步发出，回应的这一步只应出现交付事件；两步合起来只有一条 drawn。
 	assertEventCount(t, append(drawn, events...), model.EventKleinDrawn, 1)
 	assertEventCount(t, events, model.EventKleinGiven, 1)
 	if drawn := drawnRecords(playerByID(g, giver)); drawn != 1 {

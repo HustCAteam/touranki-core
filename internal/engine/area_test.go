@@ -184,20 +184,27 @@ func TestArea_KleinjiObeyAndNothing(t *testing.T) {
 			target := otherPlayer(g)
 			before := playerByID(g, target).Damage
 
-			doOK(t, e, g, engine.Action{
-				Type: engine.ActionArea, From: turn,
-				Place: model.PlaceKleinji, Target: target,
+			drawEvents := doOK(t, e, g, engine.Action{
+				Type: engine.ActionArea, From: turn, Place: model.PlaceKleinji,
 			})
-
 			pending := g.Pending
-			if pending == nil || pending.Kind != model.PromptKleinResolve {
-				t.Fatalf("pending = %+v, want klein_resolve", pending)
-			}
-			if pending.Player != target {
-				t.Errorf("pending player = %q, want %q", pending.Player, target)
+			if pending == nil || pending.Kind != model.PromptChoosePlayer || pending.Player != turn {
+				t.Fatalf("pending = %+v, want drawer's choose_player hand prompt", pending)
 			}
 			if pending.Context.Card == nil || pending.Context.Card.ID == "" {
-				t.Errorf("pending context = %+v, want the card", pending.Context)
+				t.Errorf("pending context = %+v, want the drawn card", pending.Context)
+			}
+			if _, ok := findEvent(drawEvents, model.EventKleinDrawn); !ok {
+				t.Errorf("missing klein_drawn in %v", eventTypes(drawEvents))
+			}
+			doOK(t, e, g, engine.Action{
+				Type: engine.ActionRespond, From: turn,
+				PromptID: pending.ID, Value: model.OptionValue{Str: target},
+			})
+
+			pending = g.Pending
+			if pending == nil || pending.Kind != model.PromptKleinResolve || pending.Player != target {
+				t.Fatalf("pending = %+v, want receiver's klein_resolve", pending)
 			}
 
 			events := doOK(t, e, g, engine.Action{
@@ -262,8 +269,7 @@ func TestArea_KleinjiDeckRefill(t *testing.T) {
 			turn := g.Turn.Player
 			target := otherPlayer(g)
 			doOK(t, e, g, engine.Action{
-				Type: engine.ActionArea, From: turn,
-				Place: model.PlaceKleinji, Target: target,
+				Type: engine.ActionArea, From: turn, Place: model.PlaceKleinji,
 			})
 
 			if tt.noRefill {
@@ -275,9 +281,15 @@ func TestArea_KleinjiDeckRefill(t *testing.T) {
 				}
 				return
 			}
-
-			if g.Pending == nil {
-				t.Fatal("expected the refilled deck to produce a klein prompt")
+			if g.Pending == nil || g.Pending.Kind != model.PromptChoosePlayer {
+				t.Fatalf("pending = %+v, want choose_player after refill", g.Pending)
+			}
+			doOK(t, e, g, engine.Action{
+				Type: engine.ActionRespond, From: turn,
+				PromptID: g.Pending.ID, Value: model.OptionValue{Str: target},
+			})
+			if g.Pending == nil || g.Pending.Kind != model.PromptKleinResolve {
+				t.Fatalf("pending = %+v, want klein_resolve after target choice", g.Pending)
 			}
 			doOK(t, e, g, engine.Action{
 				Type: engine.ActionRespond, From: g.Pending.Player,

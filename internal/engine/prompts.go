@@ -59,7 +59,7 @@ func (r *runner) applyKleinKeep(pending *model.Pending, option model.Option) err
 		target = pending.Context.Candidates[0]
 	}
 	if target == pending.Player {
-		return nil
+		return r.askKleinTarget(pending.Player, card)
 	}
 	return r.kleinDeliver(pending.Player, target, card)
 }

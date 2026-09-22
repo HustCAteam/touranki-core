@@ -183,6 +183,16 @@ func (r *runner) applyChoosePlayer(pending *model.Pending, option model.Option) 
 		return fmt.Errorf("engine: choose_player %q: %w", pending.ID, ErrInvalidOption)
 	}
 	if pending.Context.Card != nil {
+		if pending.Context.Reason == "klein_target" {
+			card, ok := r.engine.content.Card(pending.Context.Card.ID)
+			if !ok {
+				return fmt.Errorf("engine: klein target: unknown card %q: %w", pending.Context.Card.ID, ErrIllegalAction)
+			}
+			if err := r.validateKleinRecipient(pending.Player, option.Value.Str); err != nil {
+				return err
+			}
+			return r.kleinDeliver(pending.Player, option.Value.Str, card)
+		}
 		return r.applyCardChoice(pending, option.Value.Str)
 	}
 	return r.execAbilityParams(pending, option)
