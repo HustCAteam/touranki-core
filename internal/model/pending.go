@@ -1,6 +1,6 @@
 package model
 
-// PromptKind 是待处理选择的种类，取值与 Core README 5.4 的 kind 一致。
+// PromptKind 是待处理选择的种类，取值与 docs/engine.md 的 kind 一致。
 type PromptKind string
 
 // 待处理选择种类取值。
@@ -31,7 +31,7 @@ type DiceChoice struct {
 
 // OptionValue 是选项取值的强类型联合：同一 prompt 内所有选项只使用其中一个字段。
 //
-// 注意事项：不使用 any，保证 Pending 可无损 JSON roundtrip（DESIGN 4.3）。
+// 注意事项：不使用 any，保证 Pending 可无损 JSON roundtrip（docs/READING.md）。
 type OptionValue struct {
 	Int  *int        `json:"int,omitempty"`  // choose_place / choose_place_card：场所格编号
 	Str  string      `json:"str,omitempty"`  // choose_player / choose_deck / choose_mode / choose_equipment / klein_resolve
@@ -72,7 +72,7 @@ type PromptContext struct {
 	MoveRolls  []MoveRoll        `json:"move_rolls,omitempty"` // 灵摆各目的地对应的骰目
 }
 
-// Pending 是当前阻塞等待的玩家选择；同一时刻最多 1 个（DESIGN 4.3）。
+// Pending 是当前阻塞等待的玩家选择；同一时刻最多 1 个（docs/READING.md）。
 type Pending struct {
 	ID        string        `json:"id"`         // prompt_id：pr-<N>，由 Game.PromptSeq 单调生成
 	Player    string        `json:"player"`     // 该谁操作

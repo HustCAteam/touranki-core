@@ -61,7 +61,7 @@ func settleStart(t *testing.T, core *tourankicore.Core, response proto.Response)
 	return response
 }
 
-// createRequest 是 Core README 4.3 的建局请求（seed 固定，便于复现）。
+// createRequest 是 docs/engine.md 的建局请求（seed 固定，便于复现）。
 const createRequest = `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create",
  "players":[{"id":"p-1","name":"A","seat":0},{"id":"p-2","name":"B","seat":1},{"id":"p-3","name":"C","seat":2}],
  "ruleset":{"mode":"normal","abilities":true},"seed":12345}}`
@@ -344,7 +344,7 @@ func TestHandle_ConcurrentGames(t *testing.T) {
 
 // TestHandle_CreateWithoutRuleset 覆盖 ruleset 省略或为 null 的建局请求。
 //
-// 回归背景：create 曾在这里解引用空指针直接 panic（Core README 4.3 允许省略 ruleset，
+// 回归背景：create 曾在这里解引用空指针直接 panic（docs/engine.md 允许省略 ruleset，
 // 字段各有默认值），修复后必须返回 ok:true 且 mode 归一为 basic。
 func TestHandle_CreateWithoutRuleset(t *testing.T) {
 	cases := []struct {

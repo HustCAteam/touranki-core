@@ -14,7 +14,7 @@ const (
 //   - CardID / Text：卡牌 id 与卡面文本。
 //   - Judgment：收卡者的公开宣言；尚未宣言或自行留下装备时为空，不表示条件真假。
 //
-// 注意事项：命莲寺卡内容不得外传，本字段只进本人视角（DESIGN 4.7）。
+// 注意事项：命莲寺卡内容不得外传，本字段只进本人视角（docs/READING.md）。
 type KleinRecord struct {
 	Seq       int64          `json:"seq"`
 	Direction string         `json:"direction"`

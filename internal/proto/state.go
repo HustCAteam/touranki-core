@@ -5,7 +5,7 @@ import (
 	"touranki-core/internal/model"
 )
 
-// State 是公开状态（Core README 5.2）。
+// State 是公开状态（docs/engine.md）。
 //
 // 成员：
 //   - Phase / Mode / Round：对局阶段、模式与轮次。
@@ -51,7 +51,7 @@ type PlaceState struct {
 
 // PlayerState 是公开的玩家信息。
 //
-// 注意事项：HP 属于角色卡信息，只在公开身份或死亡后出现（DESIGN §9 歧义 2）；
+// 注意事项：HP 属于角色卡信息，只在公开身份或死亡后出现（docs/READING.md 歧义 2）；
 // Damage 始终公开。Slot 为 -1 表示玩家棋子尚未落位。
 type PlayerState struct {
 	ID           string     `json:"id"`
@@ -82,7 +82,7 @@ type DeckState struct {
 	DiscardVisible bool `json:"discard_visible"`
 }
 
-// ResultState 是终局结果（Core README 5.2）。
+// ResultState 是终局结果（docs/engine.md）。
 type ResultState struct {
 	Reason  string        `json:"reason"`
 	Winners []WinnerState `json:"winners"`
@@ -94,7 +94,7 @@ type WinnerState struct {
 	Camp   string `json:"camp"`
 }
 
-// 三副卡组的弃牌堆可见性：命莲寺卡内容不可外传（DESIGN 4.7）。
+// 三副卡组的弃牌堆可见性：命莲寺卡内容不可外传（docs/READING.md）。
 var discardVisible = map[model.DeckID]bool{
 	model.DeckHakurei: true,
 	model.DeckMoriya:  true,

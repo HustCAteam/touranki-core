@@ -20,7 +20,7 @@ import (
 	"touranki-core/internal/store"
 )
 
-// Options 构造 Core 所需的依赖（DESIGN §7）。
+// Options 构造 Core 所需的依赖（docs/READING.md）。
 //
 // 成员：
 //   - Store：对局存储；为空取 store.NewMemory()。
@@ -129,7 +129,7 @@ func (c *Core) handleCreate(ctx context.Context, requestID, gameID string, decod
 	defer unlock()
 
 	if _, err := c.store.Load(ctx, gameID); err == nil {
-		// TODO(OPEN-9)：重复 game_id 由调用方保证唯一；这里按 Core README 4.3 返回 BAD_REQUEST。
+		// TODO(OPEN-9)：重复 game_id 由调用方保证唯一；这里按 docs/engine.md 返回 BAD_REQUEST。
 		c.logger.Warn("create with existing game_id",
 			zap.String("game_id", gameID),
 		)
@@ -142,7 +142,7 @@ func (c *Core) handleCreate(ctx context.Context, requestID, gameID string, decod
 		GameID:       gameID,
 		SeedProvided: decoded.Action.Seed != nil,
 	}
-	// 注意事项：ruleset 可省略（README 4.3：字段各有默认值），此时保持零值交给引擎归一
+	// 注意事项：ruleset 可省略（docs/engine.md：字段各有默认值），此时保持零值交给引擎归一
 	// （mode 为空 → basic）。这里必须先判空再取值，否则会解引用空指针。
 	if decoded.Action.Ruleset != nil {
 		spec.Ruleset = decoded.Action.Ruleset.Ruleset()
@@ -157,7 +157,7 @@ func (c *Core) handleCreate(ctx context.Context, requestID, gameID string, decod
 	if spec.SeedProvided {
 		spec.Seed = *decoded.Action.Seed
 	} else {
-		// 未指定 seed 时由 Core 生成并记入 game_created（Core README 4.3）。
+		// 未指定 seed 时由 Core 生成并记入 game_created（docs/engine.md）。
 		// 这是唯一使用时间的地方：随机种子来自边界层，规则路径不读时间（R-1）。
 		spec.Seed = time.Now().UnixNano()
 	}
@@ -284,7 +284,7 @@ func toActionDTO(action engine.Action) (proto.ActionDTO, error) {
 	case engine.ActionMove:
 		dto.Mode = string(action.MoveMode)
 	case engine.ActionArea:
-		// 永远亭的效果与移动方式共用协议字段 mode（README 4.6）；其他场所不带 mode。
+		// 永远亭的效果与移动方式共用协议字段 mode（docs/engine.md）；其他场所不带 mode。
 		dto.Mode = string(action.AreaMode)
 	}
 	if action.Type == engine.ActionRespond {
@@ -324,7 +324,7 @@ func toEngineAction(decoded proto.Decoded) (engine.Action, error) {
 	case engine.ActionMove:
 		action.MoveMode = engine.MoveMode(decoded.Action.Mode)
 	case engine.ActionArea:
-		// 永远亭的 mode 与移动方式共用协议字段，这里按场所区分（README 4.6）。
+		// 永远亭的 mode 与移动方式共用协议字段，这里按场所区分（docs/engine.md）。
 		if model.PlaceID(decoded.Action.Place) != model.PlaceEientei {
 			action.AreaMode = ""
 		}
@@ -332,7 +332,7 @@ func toEngineAction(decoded proto.Decoded) (engine.Action, error) {
 	return action, nil
 }
 
-// mapError 把存储 / 引擎的哨兵错误映射为协议错误码（Core README 5.6）。
+// mapError 把存储 / 引擎的哨兵错误映射为协议错误码（docs/engine.md）。
 func mapError(err error) proto.ErrorCode {
 	switch {
 	case err == nil:

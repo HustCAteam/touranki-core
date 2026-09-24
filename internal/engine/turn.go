@@ -9,7 +9,7 @@ import (
 
 // 回合步骤推进与回合切换。
 //
-// 状态机（DESIGN §4.4）：TurnStart → Move（必须）→ Area（可选）→ Attack（可选）→ TurnEnd
+// 状态机（docs/READING.md）：TurnStart → Move（必须）→ Area（可选）→ Attack（可选）→ TurnEnd
 //                                                        └─ 额外回合？→ TurnStart
 //                                                        └─ 否则 → 下一位存活玩家
 

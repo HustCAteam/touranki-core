@@ -19,7 +19,7 @@ const (
 	ryuujiBowAmount      = 1 // 鵺「源三位赖政之弓」：造成或回复 1 点
 )
 
-// Abilities 返回能力注册表：能力 id → 登记信息（G-2 / DESIGN §5.1 的触发器一览）。
+// Abilities 返回能力注册表：能力 id → 登记信息（G-2 / docs/READING.md 的触发器一览）。
 //
 // 注意事项：被动能力的生效点在引擎与 rules 的对应位置；这里登记它们只是为了让
 // 「角色是否拥有该能力」可被查询（例如琪露诺的强制攻击、辉夜的全拿）。
@@ -141,7 +141,7 @@ func anyPlayerDead(game *model.Game, _ string) bool {
 }
 
 // AbilityUsableNow 求值某玩家此刻能否**主动**使用某能力，供视图层计算 abilities[].usable
-// （README 5.3），也与引擎侧的询问队列同源（engine.turnStartAbilities 复用本函数）。
+// （docs/engine.md），也与引擎侧的询问队列同源（engine.turnStartAbilities 复用本函数）。
 //
 // 参数：
 //   - g *model.Game：对局状态，只读。

@@ -1,15 +1,15 @@
 // Package proto 实现 Core 的 JSON 协议：请求 / 响应 DTO、编解码与校验、错误码映射、视角过滤。
 //
 // 本包是 model.Game 通向外部世界的唯一出口（J-2 / J-3）：所有对外字段都在这里定义，
-// 真值只经 view.go 过滤后输出。协议真源是 touranki-core/README.md。
+// 真值只经 view.go 过滤后输出。协议真源是 touranki-core/docs/engine.md。
 package proto
 
 import "errors"
 
-// Protocol 是当前协议版本，写入每条请求与响应（Core README §3）。
+// Protocol 是当前协议版本，写入每条请求与响应（docs/engine.md）。
 const Protocol = 1
 
-// ErrorCode 是协议错误码（Core README 5.6）。
+// ErrorCode 是协议错误码（docs/engine.md）。
 type ErrorCode string
 
 // 错误码取值。
@@ -43,7 +43,7 @@ var errorMessages = map[ErrorCode]string{
 // BadRequest 表示请求在进入引擎之前就被拒绝（信封 / 字段不合法）。
 var BadRequest = errors.New("proto: bad request")
 
-// ErrorBody 是响应中的 error 字段（Core README 5.6）。
+// ErrorBody 是响应中的 error 字段（docs/engine.md）。
 type ErrorBody struct {
 	Code    ErrorCode         `json:"code"`
 	Message string            `json:"message"`

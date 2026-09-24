@@ -5,7 +5,7 @@ import (
 	"touranki-core/internal/model"
 )
 
-// View 是单个玩家的自包含视图（Core README 5.3）：Server 直接转发即可。
+// View 是单个玩家的自包含视图（docs/engine.md）：Server 直接转发即可。
 type View struct {
 	Public  State   `json:"public"`
 	Private Private `json:"private"`
@@ -48,7 +48,7 @@ type KleinJudgment struct {
 // AbilityState 是能力当前的可用状态。
 //
 // 注意事项：usable 表示「此刻能否主动使用」（含公开要求、次数与时机窗口）；引擎钩子型
-// 与纯被动型恒为 false（README 5.3），求值见 content.AbilityUsableNow。
+// 与纯被动型恒为 false（docs/engine.md），求值见 content.AbilityUsableNow。
 type AbilityState struct {
 	ID       string `json:"id"`
 	Usable   bool   `json:"usable"`
@@ -79,9 +79,9 @@ type ViewOptions struct {
 // 返回值：
 //   - State：公开状态（等同 views[*].public）。
 //   - map[string]View：按玩家 id 索引的视图；观战查询为空对象。
-//   - []Event：事件增量；可见性按视角过滤（README 4.9 / 5.5）。
+//   - []Event：事件增量；可见性按视角过滤（docs/engine.md）。
 //
-// 注意事项：viewer 不是对局玩家时视为观战查询（Core README 4.9）：只出公开状态与公开事件，
+// 注意事项：viewer 不是对局玩家时视为观战查询（docs/engine.md）：只出公开状态与公开事件，
 // views 为空且不含任何 private 信息。viewer 为对局玩家时（重连场景）响应直接面向该玩家，
 // 事件与 pending 的私有信息都按其视角裁剪；viewer 为空是广播模式，返回全部事件，
 // 由 Server 按 to / pending.player / views[player_id] 逐人分发。
@@ -110,7 +110,7 @@ func Build(g *model.Game, set *content.Set, opts ViewOptions) (State, map[string
 	return state, views, events
 }
 
-// BuildEventsVisibleTo 过滤出某玩家可见的事件：公开事件 + to 含该玩家的事件（README 4.9）。
+// BuildEventsVisibleTo 过滤出某玩家可见的事件：公开事件 + to 含该玩家的事件（docs/engine.md）。
 func BuildEventsVisibleTo(g *model.Game, sinceSeq int64, playerID string) []Event {
 	events := make([]Event, 0, len(g.Events))
 	for _, event := range g.Events {

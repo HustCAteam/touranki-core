@@ -52,7 +52,7 @@ const (
 	HandlerHakureiSatoriEye        = "hakurei_satori_third_eye"  // 觉的第三只眼睛：BOSS（封兽鵺除外）必须立即公开
 	HandlerMoriyaUndergroundRose   = "moriya_underground_rose"   // 地底蔷薇：骰目对应场所的全体玩家受到 3 点伤害
 	HandlerMoriyaIncidentOccurs    = "moriya_incident_occurs"    // 异变发生：BOSS 公开身份并把伤害值置 0
-	HandlerKleinjiDamageOne        = "kleinji_damage_one"        // 迁移期夹具卡：命莲寺文本示例（Core README 5.4）
+	HandlerKleinjiDamageOne        = "kleinji_damage_one"        // 迁移期夹具卡：命莲寺文本示例（历史说明见 docs/PROGRESS.md）
 	HandlerKleinjiInstruction      = "kleinji_instruction"       // 命莲寺卡：按卡面判定给出伤害 / 回复（A/B/C/D 系列）
 	HandlerKleinjiEquipment        = "kleinji_equipment"         // 命莲寺卡：装备转移（E 系列）
 	HandlerKleinjiReveal           = "kleinji_reveal"            // 命莲寺卡：把角色卡交给递卡者（南无三）

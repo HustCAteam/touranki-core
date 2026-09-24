@@ -8,7 +8,7 @@ import (
 	"touranki-core/internal/model"
 )
 
-// 本文件验收实物卡面数据（资源卡/ 目录抽取）与发牌组合的契约。
+// 本文件验收实物卡面数据（../touranki-web/assets/sources/资源卡/ 目录抽取）与发牌组合的契约。
 
 // TestCards_AllEntriesWellFormed 校验卡表的字段完整性与「发牌即可用」不变式。
 func TestCards_AllEntriesWellFormed(t *testing.T) {
@@ -93,7 +93,7 @@ func TestCards_DeckAssignmentMatchesCardHeader(t *testing.T) {
 	cards := content.Cards()
 	// 抽掉电锯（占位期虚构的卡，卡面中不存在），并把怀表归回博丽（卡面为红卡）。
 	if _, ok := cards["moriya_chainsaw"]; ok {
-		t.Error("moriya_chainsaw must not exist: no such card face in 资源卡/")
+		t.Error("moriya_chainsaw must not exist: no such card face in ../touranki-web/assets/sources/资源卡/")
 	}
 	for _, id := range []string{"hakurei_pocket_watch", "moriya_servant_flier"} {
 		card, ok := cards[id]

@@ -7,7 +7,7 @@ import (
 	"touranki-core/internal/model"
 )
 
-// prompt kind 取值（Core README 5.4）。
+// prompt kind 取值（docs/engine.md）。
 const (
 	PromptChoosePlace     = "choose_place"
 	PromptChoosePlayer    = "choose_player"
@@ -21,7 +21,7 @@ const (
 	PromptKleinResolve    = "klein_resolve"
 )
 
-// Pending 是待处理选择 DTO（Core README 5.4）。
+// Pending 是待处理选择 DTO（docs/engine.md）。
 //
 // 成员：
 //   - PromptID：pr-<N>，单调递增生成。
@@ -68,7 +68,7 @@ type PrivateInfo struct {
 //   - pending *model.Pending：模型层的待处理选择。
 //   - viewer string：视角玩家 id；为空（广播模式）时保留 context / private_info，由 Server 只把
 //     pending 发给 pending.player；非空且不等于 pending.player 时省略这两项
-//     （响应直接面向该玩家，不得泄漏他人私有信息，README 5.4）。
+//     （响应直接面向该玩家，不得泄漏他人私有信息，docs/engine.md）。
 func BuildPending(pending *model.Pending, viewer string) *Pending {
 	if pending == nil {
 		return nil

@@ -2,7 +2,7 @@ package content
 
 import "touranki-core/internal/model"
 
-// Cards 返回基础版卡牌表：三副卡组的实物卡面数据（资源卡/ 目录抽取）。
+// Cards 返回基础版卡牌表：三副卡组的实物卡面数据（../touranki-web/assets/sources/资源卡/ 目录抽取）。
 //
 // 成员说明：
 //   - Text：卡面原文（前端复刻卡面用）。
@@ -301,7 +301,7 @@ func Cards() map[string]model.Card {
 			ID:      "kleinji_hourin_scripture", Name: "法力经典", Deck: model.DeckKleinji, Kind: model.CardEquipment, Set: model.SetBase, Copies: 1,
 			Text: "【装备】这张牌发给其他玩家时没有效果，当你获得这张牌的时候，你可以将其置于你的装备区内。\n若这张牌在你的装备区内，在你的回合开始时，你从牌山中获得一张命莲寺卡，且必须立即使用。",
 		},
-		// 历史协议夹具：Core README 5.4 曾使用的命莲寺文本示例。
+		// 历史协议夹具：早期 README 曾使用的命莲寺文本示例，背景见 docs/PROGRESS.md。
 		//
 		// 真实命莲寺卡面见 kleinji_a1 … kleinji_e3；本卡只服务协议兼容测试，不参与发牌。
 		"kleinji-07": {

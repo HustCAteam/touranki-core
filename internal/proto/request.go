@@ -7,7 +7,7 @@ import (
 	"touranki-core/internal/model"
 )
 
-// 操作类型取值（Core README 4.2）：与 engine 的内部 ActionType 一一对应，
+// 操作类型取值（docs/engine.md）：与 engine 的内部 ActionType 一一对应，
 // 转换在 core.go 完成，proto 不 import engine（D-2）。
 const (
 	ActionCreate  = "create"
@@ -23,7 +23,7 @@ const (
 	ActionAbort   = "abort"
 )
 
-// 移动方式与永远亭效果取值（Core README 4.5 / 4.6）。
+// 移动方式与永远亭效果取值（docs/engine.md）。
 const (
 	MoveDice     = "dice"
 	MoveAdjacent = "adjacent"
@@ -47,7 +47,7 @@ var knownActions = map[string]bool{
 	ActionAbort:   true,
 }
 
-// Request 是请求信封（Core README 4.1）。
+// Request 是请求信封（docs/engine.md）。
 type Request struct {
 	Protocol  int             `json:"protocol"`
 	RequestID string          `json:"request_id"`
@@ -176,7 +176,7 @@ func validateAction(decoded *Decoded) error {
 		}
 		return nil
 	case ActionStart, ActionState:
-		// start 与 state 不带 from（Core README 4.4 / 4.9 的示例）。
+		// start 与 state 不带 from（docs/engine.md 的示例）。
 		return nil
 	}
 
@@ -223,7 +223,7 @@ func validateAction(decoded *Decoded) error {
 
 // decodeValue 把 respond 的 value 解析成强类型联合（model.OptionValue）。
 //
-// 取值类型与 prompt kind 对应（Core README 5.4）：数字 → int，字符串 → string，
+// 取值类型与 prompt kind 对应（docs/engine.md）：数字 → int，字符串 → string，
 // 布尔 → bool，对象 → choose_dice 的 {"die","face"}。
 func decodeValue(raw json.RawMessage) (model.OptionValue, error) {
 	var probe any

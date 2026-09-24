@@ -12,7 +12,7 @@ import (
 	"touranki-core/internal/rng"
 )
 
-// Phase 表示对局所处的阶段，取值与 Core README 5.2 的 phase 一致。
+// Phase 表示对局所处的阶段，取值与 docs/engine.md 的 phase 一致。
 type Phase string
 
 // 对局阶段取值。
@@ -22,7 +22,7 @@ const (
 	PhaseFinished Phase = "finished" // 已结束
 )
 
-// Step 表示回合内的步骤，取值与 Core README 5.2 的 turn.step 一致。
+// Step 表示回合内的步骤，取值与 docs/engine.md 的 turn.step 一致。
 type Step string
 
 // 回合步骤取值，顺序即回合流程：TurnStart → Move → Area → Attack → TurnEnd。
@@ -132,7 +132,7 @@ const (
 	ReasonYajiumaWin    = "yajiuma_win"    // 野次马达成个人胜利条件
 )
 
-// FrameKind 是结算栈帧的种类，对应 DESIGN 4.2 的主要帧类型。
+// FrameKind 是结算栈帧的种类，对应 docs/READING.md 的主要帧类型。
 type FrameKind string
 
 // 帧种类取值。

@@ -91,10 +91,10 @@ func (e *Engine) newRunner(g *model.Game) *runner {
 	return &runner{engine: e, game: g, rng: rng.FromState(g.RNG)}
 }
 
-// run 推进结算栈，直到等待玩家输入或全部结算完毕（DESIGN §4.1 的调度循环）。
+// run 推进结算栈，直到等待玩家输入或全部结算完毕（docs/READING.md 的调度循环）。
 //
 // 终止条件：① 出现 Pending（等待 respond）；② 某帧声明等待玩家动作；③ 结算栈已空。
-// 注意事项：每帧处理完后优先消费 WinCheckNeeded（装备转移触发的即时胜负检查，DESIGN 4.5），
+// 注意事项：每帧处理完后优先消费 WinCheckNeeded（装备转移触发的即时胜负检查，docs/READING.md），
 // 保证「达成胜利条件的瞬间游戏结束」发生在帧边界，且不打乱当前帧的弹栈顺序。
 func (r *runner) run() error {
 	for r.game.Pending == nil && len(r.game.Stack) > 0 {
@@ -208,7 +208,7 @@ func (r *runner) setQueue(i int, queue []string) {
 
 // emit 追加一条事件。
 //
-// 注意事项：事件的 seq 取当前状态版本号——同一次操作产生的事件共享该版本号（README 5.5）。
+// 注意事项：事件的 seq 取当前状态版本号——同一次操作产生的事件共享该版本号（docs/engine.md）。
 func (r *runner) emit(eventType model.EventType, visibility model.Visibility, to []string, data model.EventData) {
 	event := model.Event{
 		Seq:        r.game.Seq,
@@ -243,7 +243,7 @@ func (r *runner) emitPrivate(eventType model.EventType, to []string, data model.
 
 // pushPrompt 挂起一个待处理选择。
 //
-// prompt_id 由 Game.PromptSeq 单调生成 pr-<N>，禁止随机（DESIGN 4.3）。
+// prompt_id 由 Game.PromptSeq 单调生成 pr-<N>，禁止随机（docs/READING.md）。
 func (r *runner) pushPrompt(kind model.PromptKind, player, text string, options []model.Option, ctx model.PromptContext) *model.Pending {
 	r.game.PromptSeq++
 	pending := &model.Pending{
@@ -744,7 +744,7 @@ func (r *runner) Discard(deck model.DeckID, cardID string) {
 // GainEquipment 让玩家获得一件装备并记录事件。
 //
 // 注意事项：装备所有权的转移可能即时达成辉夜「持有 4 种装备」的胜利条件（规则 §二・胜负：
-// 达成条件的瞬间游戏结束；DESIGN 4.5 的检查点也覆盖装备转移），因此这里置位胜负检查标记，
+// 达成条件的瞬间游戏结束；docs/READING.md 的检查点也覆盖装备转移），因此这里置位胜负检查标记，
 // 由调度循环在帧边界消费；这里不直接压帧，以免打乱调用方（场所帧 / 死亡帧）的弹栈顺序。
 func (r *runner) GainEquipment(player string, cardID string, by string) error {
 	p := playerByID(r.game, player)

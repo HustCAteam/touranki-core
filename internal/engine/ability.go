@@ -7,7 +7,7 @@ import (
 	"touranki-core/internal/model"
 )
 
-// 能力触发的时机与次数管理（DESIGN §5.1 的触发器一览）。
+// 能力触发的时机与次数管理（docs/READING.md 的触发器一览）。
 //
 // 分工：本文件负责「是否可用、何时询问、记次」这些横切规则；能力的具体效果在 content 的
 // handler 里实现（G-2），且只能通过 content.Effects 端口改变世界（G-3 / D-5）。

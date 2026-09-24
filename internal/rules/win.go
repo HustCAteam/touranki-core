@@ -30,7 +30,7 @@ type Outcome struct {
 //   - g *model.Game：对局状态，只读。
 //   - roles map[string]model.Role：角色表，由 content 注入（rules 不持有角色数据）。
 //   - gameEnd bool：是否为终局检查点；为 true 时额外计入只在「游戏结束时」成立的条件
-//     （琪露诺存活、神奈子的所在场所），依据 DESIGN 4.5 与规则歧义 8。
+//     （琪露诺存活、神奈子的所在场所），依据 docs/READING.md 与规则歧义 8。
 //
 // 返回值：
 //   - Outcome：胜者列表与结束原因。

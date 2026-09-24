@@ -4,7 +4,7 @@ import (
 	"touranki-core/internal/model"
 )
 
-// Event 是事件 DTO（Core README 5.5）。
+// Event 是事件 DTO（docs/engine.md）。
 //
 // 成员：
 //   - Seq：产生该事件的状态版本号（与响应 seq 同源）。
@@ -58,16 +58,16 @@ type CardBrief struct {
 	Text string `json:"text,omitempty"`
 }
 
-// EventVisibility 决定事件日志的过滤策略（README 5.5 的视角过滤）。
+// EventVisibility 决定事件日志的过滤策略（docs/engine.md 的视角过滤）。
 type EventVisibility int
 
 // 事件可见性取值。
 const (
 	// EventsAll：广播模式（viewer 为空）：返回全部事件，由 Server 按 to 逐人过滤后分发。
 	EventsAll EventVisibility = iota
-	// EventsVisibleTo：玩家视角：公开事件 + to 含目标玩家的事件（README 4.9）。
+	// EventsVisibleTo：玩家视角：公开事件 + to 含目标玩家的事件（docs/engine.md）。
 	EventsVisibleTo
-	// EventsPublicOnly：观战查询：仅公开事件（README 4.9）。
+	// EventsPublicOnly：观战查询：仅公开事件（docs/engine.md）。
 	EventsPublicOnly
 )
 

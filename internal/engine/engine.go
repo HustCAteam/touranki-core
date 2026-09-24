@@ -1,7 +1,7 @@
 // Package engine 实现 touranki 的规则引擎：回合状态机与结算流水线。
 //
 // 只有本包可以修改 model.Game（P-2 / S-1）；所有状态变化都经过同一条流水线
-// Action → Event → Effect → Pending（DESIGN §4.1）。
+// Action → Event → Effect → Pending（docs/READING.md）。
 package engine
 
 import (
@@ -17,7 +17,7 @@ import (
 	"touranki-core/internal/rules"
 )
 
-// 引擎的哨兵错误；proto 层据此映射协议错误码（Core README 5.6）。
+// 引擎的哨兵错误；proto 层据此映射协议错误码（docs/engine.md）。
 var (
 	ErrNotYourTurn   = errors.New("engine: not your turn")     // 不是该玩家的操作窗口
 	ErrIllegalAction = errors.New("engine: illegal action")    // 时机或参数不合法
@@ -81,7 +81,7 @@ type CreateSpec struct {
 //
 // 参数与返回值：见 CreateSpec；玩家数量不足 2 人、座位或 id 重复时返回 ErrIllegalAction。
 //
-// 注意事项：洗牌与发牌都在 start 时进行；调用方需自行保证 game_id 唯一（Core README 4.3）。
+// 注意事项：洗牌与发牌都在 start 时进行；调用方需自行保证 game_id 唯一（docs/engine.md）。
 func (e *Engine) Create(spec CreateSpec) (*model.Game, error) {
 	if err := validatePlayers(spec.Players); err != nil {
 		return nil, err
@@ -138,7 +138,7 @@ func (e *Engine) Create(spec CreateSpec) (*model.Game, error) {
 //   - error：哨兵错误（ErrNotYourTurn / ErrIllegalAction / ErrNoPending / ...）。
 //
 // 注意事项：状态版本号 Game.Seq 在每次成功改变状态的操作上 +1（同一操作的事件共享该版本号，
-// 见 README 5.5 与实现计划 §7.3 决策 6）；state 查询不改变版本号。
+// 见 docs/engine.md 与实现计划 §7.3 决策 6）；state 查询不改变版本号。
 func (e *Engine) Do(g *model.Game, action Action) ([]model.Event, error) {
 	if g == nil {
 		return nil, fmt.Errorf("engine: do %s: nil game: %w", action.Type, ErrIllegalAction)
@@ -187,7 +187,7 @@ func (r *runner) validate(action Action) error {
 		}
 		return nil
 	case ActionAbort:
-		// TODO(OPEN-7): abort 在 Core README 中为预留接口，需要时再设计。
+		// TODO(OPEN-7): abort 在 docs/engine.md 中为预留接口，需要时再设计。
 		return fmt.Errorf("engine: abort is reserved: %w", ErrIllegalAction)
 	}
 
@@ -198,7 +198,7 @@ func (r *runner) validate(action Action) error {
 		return fmt.Errorf("engine: phase %q: %w", g.Phase, ErrBadPhase)
 	}
 
-	// 有等待中的选择时，只有该玩家可以 respond / pass，或依 DESIGN 4.3 公开自己的身份。
+	// 有等待中的选择时，只有该玩家可以 respond / pass，或依 docs/READING.md 公开自己的身份。
 	if g.Pending != nil {
 		if action.From != g.Pending.Player {
 			return ErrNotYourTurn

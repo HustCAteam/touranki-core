@@ -298,7 +298,7 @@ func TestView_Spectator(t *testing.T) {
 	})
 }
 
-// TestView_PlayerViewerPrivateEvents 验证玩家视角的事件过滤（README 4.9 / 5.5）：
+// TestView_PlayerViewerPrivateEvents 验证玩家视角的事件过滤（docs/engine.md）：
 // 只能看到公开事件与 to 含自己的私有事件，他人的命莲寺卡面不得泄漏。
 func TestView_PlayerViewerPrivateEvents(t *testing.T) {
 	g, set := buildGame(t, 777)
@@ -339,7 +339,7 @@ func TestView_PlayerViewerPrivateEvents(t *testing.T) {
 	}
 }
 
-// TestView_AbilityUsable 验证 abilities[].usable 的时机窗口（README 5.3）。
+// TestView_AbilityUsable 验证 abilities[].usable 的时机窗口（docs/engine.md）。
 func TestView_AbilityUsable(t *testing.T) {
 	g, set := buildGame(t, 321)
 	// 把当前回合玩家设为已公开的魔理沙，停在 turn_start 步骤。
@@ -444,7 +444,7 @@ func TestPending_ValueTypes(t *testing.T) {
 	}
 }
 
-// TestPending_PrivateInfoVisibility 验证 pending.private_info 的视角过滤（README 5.4）：
+// TestPending_PrivateInfoVisibility 验证 pending.private_info 的视角过滤（docs/engine.md）：
 // 仅 pending.player（或广播模式）可见，其他玩家视角与观战必须省略。
 func TestPending_PrivateInfoVisibility(t *testing.T) {
 	pending := &model.Pending{

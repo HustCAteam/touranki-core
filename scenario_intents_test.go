@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// 本文件按剧本名断言**剧本意图**仍然成立（对照 test/README.md 的场景表）。
+// 本文件按剧本名断言**剧本意图**仍然成立（对照 docs/testing.md 的场景表）。
 //
 // 为什么单独有这一层：确定性重放只能证明同一输入产生同一输出，证明不了「这个剧本还在演它名字
 // 说的那件事」。种子一旦因为卡组或规则变化而重选，s08 可能已经不再越界，确定性检查仍会通过。
@@ -89,7 +89,7 @@ func scenarioIntents() []scenarioIntent {
 		},
 		{
 			name:    "s02_readme_walkthrough",
-			comment: "README 示例：骰目 7 → 选点 → 命莲寺交付 → 收卡者宣言",
+			comment: "历史 README 示例（现见 docs/testing.md）：骰目 7 → 选点 → 命莲寺交付 → 收卡者宣言",
 			check: func(inputs, outputs []scenarioRow) string {
 				if !hasPendingKind(outputs, "choose_place") {
 					return "没有出现 choose_place（骰目 7）"

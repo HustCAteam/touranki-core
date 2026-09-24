@@ -7,7 +7,7 @@ const SlotCount = 6
 
 // InRange 报告两个场所格是否互为射程内（含同一格）。
 //
-// 射程由「成对的 2 张场所卡」构成，共 3 组（DESIGN 6.3）；因此同一场所格恒为射程内。
+// 射程由「成对的 2 张场所卡」构成，共 3 组（docs/READING.md）；因此同一场所格恒为射程内。
 func InRange(board model.Board, fromSlot, toSlot int) bool {
 	if !validSlot(fromSlot) || !validSlot(toSlot) {
 		return false

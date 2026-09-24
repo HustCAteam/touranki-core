@@ -7,7 +7,7 @@ import (
 	"touranki-core/internal/model"
 )
 
-// Response 是响应信封（Core README 5.1）。
+// Response 是响应信封（docs/engine.md）。
 //
 // 成员：
 //   - Protocol / RequestID / GameID：回带请求标识。
@@ -32,7 +32,7 @@ type Response struct {
 }
 
 // newResponse 构造一个「字段齐全的空响应」：失败时各个数据字段都显式给出空值，
-// 前端与 Server 不需要处理缺字段的情况（Core README 5.1）。
+// 前端与 Server 不需要处理缺字段的情况（docs/engine.md）。
 func newResponse(requestID, gameID string, seq int64) Response {
 	return Response{
 		Protocol:  Protocol,

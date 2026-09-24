@@ -214,7 +214,7 @@ func TestRuleset_Normalize(t *testing.T) {
 		{name: "empty_mode", in: model.Ruleset{}, want: model.Ruleset{Mode: model.ModeBasic}},
 		{name: "keeps_normal", in: model.Ruleset{Mode: model.ModeNormal}, want: model.Ruleset{Mode: model.ModeNormal}},
 		{
-			name: "basic 关闭能力（README 4.3：基础规则无特殊能力）",
+			name: "basic 关闭能力（docs/engine.md：基础规则无特殊能力）",
 			in:   model.Ruleset{Mode: model.ModeBasic, Abilities: true},
 			want: model.Ruleset{Mode: model.ModeBasic, Abilities: false},
 		},

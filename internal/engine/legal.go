@@ -35,7 +35,7 @@ const maxAbilityParamDepth = 3
 // 注意事项：
 //   - 返回的每一条都能被 Do / Handle 接受（同一条流水线，E-6）；
 //   - 不包含 create / start / abort / state：它们不是「对局内的玩家操作」，由调用方
-//     自己驱动（Core README 4.4 / 6.4），因此也不属于任何玩家的可提交动作。
+//     自己驱动（docs/engine.md），因此也不属于任何玩家的可提交动作。
 func (e *Engine) LegalActions(g *model.Game, playerID string) []Action {
 	if g == nil || playerID == "" {
 		return nil
@@ -140,7 +140,7 @@ func (r *runner) moveActions(playerID string) []Action {
 
 // areaActions 枚举当前场所的场所行动候选（参数取值域按场所形状给出，合法性由 validateArea 判定）。
 //
-// 规则依据（Core README 4.6）：场所行动只能在自己所在的场所执行，各场所的参数不同：
+// 规则依据（docs/engine.md）：场所行动只能在自己所在的场所执行，各场所的参数不同：
 //   - 命莲寺：先抽牌，再由 pending 选择收卡者；
 //   - 人类村落：先选卡组，抽到命莲寺卡后再选择收卡者；
 //   - 永远亭：效果（damage / heal）× 目标玩家（含自己）；

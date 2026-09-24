@@ -1,6 +1,6 @@
 package model
 
-// PlaceID 是场所卡标识，取值与 Core README 4.6 的 place 列一致。
+// PlaceID 是场所卡标识，取值与 docs/engine.md 的 place 列一致。
 type PlaceID string
 
 // 场所卡取值。

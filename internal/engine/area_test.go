@@ -321,7 +321,7 @@ func TestArea_ShrineDrawsEquipment(t *testing.T) {
 }
 
 // TestArea_ShrineDrawKaguyaFourth 验证辉夜在神社抽到第 4 种装备的瞬间对局立即结束
-// （规则 §二・胜负：任何一位玩家达成胜利条件的瞬间游戏结束；DESIGN 4.5 装备转移也触发检查点）。
+// （规则 §二・胜负：任何一位玩家达成胜利条件的瞬间游戏结束；docs/READING.md 装备转移也触发检查点）。
 func TestArea_ShrineDrawKaguyaFourth(t *testing.T) {
 	e := newEngine()
 	g := prepareTurn(t, e, 6, 3, model.PlaceMoriya, model.Ruleset{Mode: model.ModeNormal, Abilities: true})

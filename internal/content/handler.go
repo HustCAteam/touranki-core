@@ -5,7 +5,7 @@ import "touranki-core/internal/model"
 // Effects 是能力与卡牌 handler 可以调用的引擎效果 API。
 //
 // 端口声明在 content 侧的原因：handler 只依赖本接口，引擎的结算上下文实现它即可，
-// 从而保证 content 不 import engine（D-2 / DESIGN §2 的依赖方向）。
+// 从而保证 content 不 import engine（D-2 / docs/READING.md 的依赖方向）。
 //
 // 注意事项（D-5 / G-3）：handler 只能通过本接口改变世界，不得直接读写 *model.Game 的字段，
 // 也不得自行掷骰；所有状态变更都会经过引擎的同一条结算流水线。

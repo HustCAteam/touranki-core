@@ -1,7 +1,8 @@
 # 仓库导读：从入口开始一层层看
 
-> 面向第一次读这个仓库的人（含外部 review）。配合 `README.md`（对外协议规范）与
-> `docs/PROGRESS.md`（当前进度、未完成清单、评审要点）一起看。
+> 面向第一次读这个仓库的人（含外部 review）。配合[引擎与协议](engine.md)和
+> [进度与交接](PROGRESS.md)（当前进度、未完成清单、评审要点）一起看。
+> 下文源码路径与命令均相对 `touranki-core/` 仓库根目录；[文档导航](README.md)。
 
 ---
 
@@ -17,7 +18,7 @@
 
 ## 1. 第一遍：只读协议，不读代码（约 20 分钟）
 
-`README.md` 的「协议」与「可见性不变量」两节就是契约，按这个顺序读：
+[引擎说明](engine.md)的「协议」与「可见性不变量」两节就是契约，按这个顺序读：
 
 | 读什么 | 记住什么 |
 | :--- | :--- |
@@ -133,12 +134,12 @@ go test -run "TestScenarioIntents/s06_area_human_village" -count=1 . # 单个行
 # 1) 同 seed 完全可复现（含棋盘、角色、牌序、先手）
 go test -run TestSetup_DeterministicAcrossRuns -v ./internal/engine/
 
-# 2) 缺 ruleset 不再 panic（README 4.3 允许省略）
+# 2) 缺 ruleset 不再 panic（docs/engine.md：允许省略）
 echo '{"protocol":1,"request_id":"r","game_id":"g","action":{"type":"create","players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}]}}' \
   | go run ./cmd/touranki-core
 
-# 3) basic 模式没有能力（README 4.3：基础规则无特殊能力）
-#    （把 §1 里的 ruleset 换成 {"mode":"basic","abilities":true} 再看 pending 是否为空）
+# 3) basic 模式没有能力（docs/engine.md：基础规则无特殊能力）
+#    （在上面的 create 请求 action 中加入 "ruleset":{"mode":"basic","abilities":true} 再 start）
 
 # 4) 隐藏信息只到本人
 go test -run 'TestScenarioIntents/s25_privacy_views' -v .

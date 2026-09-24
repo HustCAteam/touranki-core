@@ -4,7 +4,7 @@ import "touranki-core/internal/model"
 
 // 一次性卡的效果实现（规则 §二・卡面）。
 //
-// 数据来源：资源卡/ 目录下的实物卡面（红卡 = 博丽神社、绿卡 = 守矢神社、白卡 = 命莲寺）。
+// 数据来源：../touranki-web/assets/sources/资源卡/ 目录下的实物卡面（红卡 = 博丽神社、绿卡 = 守矢神社、白卡 = 命莲寺）。
 // 尚未实现效果的卡在 cards.go 里用 Pending 标出，并由 DeckCards 排除出发牌。
 
 // 卡面数值常量（逐条对应卡面文本）。
@@ -195,7 +195,7 @@ func resetDamage(effects Effects, playerID string) error {
 	return effects.ResetDamage(playerID, model.CauseCard, playerID)
 }
 
-// handleKleinjiDamageOne 实现 Core README 5.4 的命莲寺文本示例卡：判定一致时受到 1 点伤害。
+// handleKleinjiDamageOne 实现早期协议的命莲寺文本示例卡：判定一致时受到 1 点伤害（历史说明见 docs/PROGRESS.md）。
 //
 // 注意事项：本卡是文档示例与测试夹具，不参与发牌；真实命莲寺卡的判定见 KleinEffect。
 func handleKleinjiDamageOne(effects Effects, card model.Card, owner string, params map[string]string) error {

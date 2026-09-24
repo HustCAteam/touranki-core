@@ -52,7 +52,7 @@ func newAbilityGame(t *testing.T, seed int64, players int) (*engine.Engine, *mod
 }
 
 // TestAbilityUsableNow 表驱动验证 usable 求值：规则开关、公开要求（鵺例外）、
-// 次数窗口与时机窗口（README 5.3 的语义与引擎询问队列同源）。
+// 次数窗口与时机窗口（docs/engine.md 的语义与引擎询问队列同源）。
 func TestAbilityUsableNow(t *testing.T) {
 	set := content.Default()
 	build := func(rs model.Ruleset, revealed bool, step model.Step, turnOf string, uses int, role string, ability string) bool {

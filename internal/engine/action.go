@@ -2,7 +2,7 @@ package engine
 
 import "touranki-core/internal/model"
 
-// ActionType 是内部操作类型，取值与 Core README 4.2 的 action.type 一致。
+// ActionType 是内部操作类型，取值与 docs/engine.md 的 action.type 一致。
 //
 // 注意事项：这些类型定义在 engine 包内，JSON → Action 的转换由 proto 层负责，
 // 因此 engine 不依赖 proto（设计决策：保持 proto → engine 的单向依赖）。
@@ -23,7 +23,7 @@ const (
 	ActionAbort   ActionType = "abort"   // 终止对局（预留，见 AGENTS.md OPEN-7）
 )
 
-// MoveMode 是移动步骤的移动方式（Core README 4.5）。
+// MoveMode 是移动步骤的移动方式（docs/engine.md）。
 type MoveMode string
 
 // 移动方式取值。
@@ -32,7 +32,7 @@ const (
 	MoveAdjacent MoveMode = "adjacent" // 移动到相邻场所（需要相邻移动能力，Q6：可跨射程）
 )
 
-// AreaMode 是永远亭的效果选择（Core README 4.6）。
+// AreaMode 是永远亭的效果选择（docs/engine.md）。
 type AreaMode string
 
 // 永远亭效果取值。

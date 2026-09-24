@@ -1,8 +1,9 @@
 # 进度与交接（touranki-core @ go_dev_core）
 
-> 最后更新：2026-09-24 · 本地提交，未推送。配套阅读：`docs/READING.md`（仓库导读）
+> 最后更新：2026-09-24 · 本地提交，未推送。配套阅读：[仓库导读](READING.md)。
 > 用途：记录当前进度、本轮交付、未完成清单与验证方式；也作为交给其他开发者 review 的入口。
 > 本文保留历史决策；§4.9 的第一轮禁攻已由 `6d112b2` 撤销，当前第一轮允许攻击，强制攻击规则同样生效。
+> 文中时间、提交、旧 README 示例与原始提取工具均为历史记录；当前协议见[引擎说明](engine.md)，当前素材与构建入口见 [Web 素材指南](https://github.com/HustCAteam/touranki-web/blob/main/docs/assets.md)。除明确链接外，代码路径和命令均相对 Core 仓库根目录。
 
 ---
 
@@ -31,7 +32,7 @@
 | `cmd/touranki-core` | JSONL CLI：stdin 一行请求 → stdout 一行响应 | 根包 |
 | 根目录 `core.go` | **唯一对外门面**：`New` / `Handle`、每局锁、创建与分发、错误码映射 | 全部 internal |
 
-**根目录的测试**：`core_test.go`（协议级行为）、`core_e2e_test.go`（14 组输入剧本的跨实例确定性）、`scenario_intents_test.go`（剧本的可观察行为）、`legal_actions_test.go`（合法动作枚举）；剧本只保存 `test/scenarios/*.in.jsonl`（见 `test/README.md`）。
+**根目录的测试**：`core_test.go`（协议级行为）、`core_e2e_test.go`（14 组输入剧本的跨实例确定性）、`scenario_intents_test.go`（剧本的可观察行为）、`legal_actions_test.go`（合法动作枚举）；剧本只保存 `test/scenarios/*.in.jsonl`（见[测试指南](testing.md)）。
 
 ### 必须守住的约束（代码注释里以编号引用）
 
@@ -63,7 +64,7 @@ JSON 请求
 
 ### 4.1 数据来源与抽取
 
-素材在仓库外（`../资源卡/`、`../卡面和卡背/`）：
+历史来源是工作区的 `资源卡/`、`卡面和卡背/`；现已归档到 Web 的[资源卡原件](https://github.com/HustCAteam/touranki-web/tree/main/assets/sources/资源卡/)和[卡面和卡背原件](https://github.com/HustCAteam/touranki-web/tree/main/assets/sources/卡面和卡背/)：
 
 | 素材 | 数量 | 抽取方式 | 结果 |
 | :--- | :--- | :--- | :--- |
@@ -74,7 +75,7 @@ JSON 请求
 | DLC 卡（橙/红/绿各 8） | 24 | 同上 | 已抽取，待随卡包机制接入 |
 
 - 卡组归属由**卡面页眉** OCR 确认：红卡 = 博丽神社、绿卡 = 守矢神社、白卡 = 命莲寺。
-- 抽取产物（机器可读 + 人工核对清单 + 可复跑脚本）在 `../资源卡/_extracted/`：`cards.json`、`roles.json`、`dlc_cards.json`、`REVIEW.md`、`tools/`。
+- 历史抽取产物（机器可读 + 人工核对清单 + 可复跑脚本）曾位于工作区 `资源卡/_extracted/`：`cards.json`、`roles.json`、`dlc_cards.json`、`REVIEW.md`、`tools/`。当前 JSON 见 [Web 抽取数据](https://github.com/HustCAteam/touranki-web/tree/main/assets/sources/资源卡/_extracted/)，人工记录见[核对清单归档](https://github.com/HustCAteam/touranki-web/blob/main/docs/archive/extraction/review-checklist.md)；旧 `tools/` 名称仅用于追溯历史过程，当前重建使用 [Web 素材指南](https://github.com/HustCAteam/touranki-web/blob/main/docs/assets.md)。
 - **交叉验证**：仓库里按规则书录入的 16 个角色 HP 与卡面**逐个一致（16/16）** —— 角色数值本身不是占位，缺的是名单（见 §6）。
 
 ### 4.2 代码改动
@@ -97,7 +98,7 @@ JSON 请求
 
 | 问题 | 现象 | 修法 |
 | :--- | :--- | :--- |
-| `mode: basic` 没有关闭能力 | README 4.3 写「基础规则：无特殊能力」，但引擎只看 `abilities` 开关，`{mode: basic, abilities: true}` 会照常发放能力与回合开始询问 | `Ruleset.Normalize()` 在 `mode == basic` 时强制 `Abilities = false`（Create 时统一归一）；CLI 实测 basic 无能力、无询问，normal 有 `yes_no` 询问 |
+| `mode: basic` 没有关闭能力 | 当时 README 写「基础规则：无特殊能力」，但引擎只看 `abilities` 开关，`{mode: basic, abilities: true}` 会照常发放能力与回合开始询问 | `Ruleset.Normalize()` 在 `mode == basic` 时强制 `Abilities = false`（Create 时统一归一）；CLI 实测 basic 无能力、无询问，normal 有 `yes_no` 询问；当前契约见[引擎说明](engine.md) |
 | `hime_kome_adjust` 没有按人数门控 | 规则限定该选择规则 **3~5 人**，但胜负判定与胜利条件文本在 8 人局也照改（辉夜 3 件 / 小町 2 杀） | 新增 `Ruleset.HimeKomeApplies(playerCount)`，胜负判定（`rules/win.go`）与展示文本（`content.WinConditionText(..., playerCount)`）都用它 |
 | （复核结论）引擎指针解引用 | 排查与 ruleset 同族的空指针风险：`validateMove` 已有 `action.Slot == nil` 保护，`applyChoosePlace` / `applyChooseDice` / `applyYesNo` 都有 nil 检查 —— **未发现其它同类缺陷** | 无需修改 |
 
@@ -111,7 +112,7 @@ JSON 请求
 ### 4.4 历史迁移设计
 
 1. ~~**占位卡补足 16 张**~~：**已删除**（见 §4.6）。迁移期用占位卡把卡组补到 16 张（保持洗牌消耗的随机数不变），但占位卡没有任何效果 —— 实测在博丽神社有一半的抽牌是「抽到但无效果」，为了能真正试玩，改成只发已实现卡面的卡（张数按 `Copies`）。
-2. **夹具卡**：`moriya_pocket_watch`（规则书 Q5 的「可选装备」形态）与 `kleinji-07`（第 5.4 节协议示例的历史样例）保留给既有单元测试使用，**不参与发牌**，各自带 `Pending` 原因。README 的示例与真实流程已经改用真卡 `kleinji_a2`。
+2. **夹具卡**：`moriya_pocket_watch`（规则书 Q5 的「可选装备」形态）与 `kleinji-07`（早期协议示例的历史样例）保留给既有单元测试使用，**不参与发牌**，各自带 `Pending` 原因。当时 README 的示例与真实流程已经改用真卡 `kleinji_a2`；现存输入流程见[测试指南](testing.md)。
 
 ---
 
@@ -175,7 +176,7 @@ JSON 请求
 | :--- | :--- |
 | 问题 | 迁移期 `DeckCards` 会把没实现效果的卡组用占位卡补到 16 张，占位卡没有 handler → 抽到时只记一条 `card handler not implemented` 警告、什么都不发生。博丽卡组只有 8 张已实现卡，因此**一半的抽牌是空转**（试玩时直接可见） |
 | 修法 | 删除 `migrationDeckSize` / `placeholderDeck` / `PlaceholderCards()`；卡组只收录 `Dealable()` 的卡，张数完全由 `Copies` 决定（含 DLC） |
-| 代价 | 两副卡组张数变化（16→8、16→15）→ 洗牌消耗的随机数再次变化 → 14 组剧本**再次重选种子**（同一套「语义重驱动」流程，见 §4.5.3），README §6 示例与两个示例回归用例同步更新 |
+| 代价 | 两副卡组张数变化（16→8、16→15）→ 洗牌消耗的随机数再次变化 → 14 组剧本**再次重选种子**（同一套「语义重驱动」流程，见 §4.5.3），当时 README 的会话示例与两个示例回归用例同步更新；当前输入剧本见[测试指南](testing.md) |
 | 结果 | 三副卡组都不再有占位卡：博丽 8 / 守矢 15 / 命莲寺 20；日志里不再出现 `card handler not implemented` |
 
 ### 4.7 独立 review 后的三处修复（2026-09-19）
@@ -274,7 +275,7 @@ OPEN-2 的「骰目号码与配对是占位值」这一半结清了。**来源**
 | :--- | :--- |
 | 文本改动 | 20 张卡的 `Text` 对齐复核结果：D 系命莲寺卡补回被 OCR 吃掉/读错的【2】与整段、【1】（`8` → 【2】）、C/E 系的换行、`…·` → `......`、`南无三——`、法力经典删掉行首杂字「1」并把「【装备】」并回正文、`1d6` 写作【1d6】、异变解决整条效果替换等 |
 | 新增效果 | `hakurei_incident_resolved`（异变解决）原为「【永远亭】的伤害效果对你无效」（待实现），复核后卡面是**「如果你是自机阵营，你可以立刻公开身份并将伤害值置为【0】」** → 新增 `HandlerHakureiIncidentResolved`（与异变发生共用 `revealCampAndReset`） |
-| 卡组 | 异变解决进入可发牌集合 → 博丽 **8 → 9 张**（见 §4.2 的卡组组成），洗牌消耗的随机数变化 → 14 组剧本**第三次重选种子**（`test/README.md` 记了这一轮的做法） |
+| 卡组 | 异变解决进入可发牌集合 → 博丽 **8 → 9 张**（见 §4.2 的卡组组成），洗牌消耗的随机数变化 → 14 组剧本**第三次重选种子**（当时 `test/README.md` 记录做法，现归档为[测试指南](testing.md)） |
 | 引擎测试 | `internal/engine/card_test.go` 新增 `TestHakureiIncidentResolved`：自机抽到 → 公开身份且伤害归零；非自机抽到 → 不公开、伤害不变 |
 | 剧本 | s01=12、s02=41、s03=5378、s04=171、s05=527、s06=2430、s07=2540、s08=269、s09=4119、s10=4119、s22=876、s25=303、s27=41；`s20_short_time_round` 改为**政策重写**（旧种子要求的组合约 1e-7 级） |
 | 协议测试 | `core_test.go` 的 `createRequestSeed` 与 `cmd/touranki-core` 的会话种子换成 **41**（先手 p-3、第一次移动掷出 7，与 s02 同形） |
@@ -326,7 +327,7 @@ go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl
 
 | 事项 | 说明 |
 | :--- | :--- |
-| **DLC 卡包** | 24 张 DLC 卡（橙/红/绿各 8）已抽取在 `../资源卡/_extracted/dlc_cards.json`；`Card.Set` 字段与卡包概念已就位，待排期接入 |
+| **DLC 卡包** | 24 张 DLC 卡（橙/红/绿各 8）已抽取，现归档为 [dlc_cards.json](https://github.com/HustCAteam/touranki-web/blob/main/assets/sources/资源卡/_extracted/dlc_cards.json)；`Card.Set` 字段与卡包概念已就位，待排期接入 |
 | 观战与回放通道 | Core 协议已预留观战查询语义（`viewer` 非对局玩家 → 只返回公开信息） |
 
 ---

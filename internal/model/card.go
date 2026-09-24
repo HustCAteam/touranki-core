@@ -1,6 +1,6 @@
 package model
 
-// DeckID 是卡组种类，取值与 Core README 4.6 的 deck 列一致。
+// DeckID 是卡组种类，取值与 docs/engine.md 的 deck 列一致。
 type DeckID string
 
 // 卡组取值。

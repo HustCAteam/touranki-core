@@ -9,7 +9,7 @@ const (
 	VisibilityPrivate Visibility = "private" // 只对 To 列表中的玩家可见
 )
 
-// EventType 是事件种类，取值与 Core README 5.5 的常用 type 一致。
+// EventType 是事件种类，取值与 docs/engine.md 的常用 type 一致。
 type EventType string
 
 // 事件种类取值。

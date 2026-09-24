@@ -1,6 +1,6 @@
 package model
 
-// Mode 是游戏模式，取值与 Core README 4.3 的 ruleset.mode 一致。
+// Mode 是游戏模式，取值与 docs/engine.md 的 ruleset.mode 一致。
 type Mode string
 
 // 游戏模式取值。
@@ -23,7 +23,7 @@ type Ruleset struct {
 	HimeKomeAdjust  bool `json:"hime_kome_adjust"` // 选择规则「辉夜 4→3 / 小町 3→2」
 }
 
-// Normalize 补齐零值，并消除自相矛盾的组合（Core README 4.3）。
+// Normalize 补齐零值，并消除自相矛盾的组合（docs/engine.md）。
 //
 // 规则：
 //   - mode 为空按 basic 处理；

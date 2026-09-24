@@ -1,6 +1,6 @@
 package model
 
-// Camp 表示角色所属阵营，取值与 Core README 5.2 的 camp 一致。
+// Camp 表示角色所属阵营，取值与 docs/engine.md 的 camp 一致。
 type Camp string
 
 // 阵营取值。
