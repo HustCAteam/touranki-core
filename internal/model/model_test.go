@@ -103,8 +103,8 @@ func miniGame() *model.Game {
 				Data: model.EventData{
 					Direction: model.KleinDirectionDrawn,
 					Card:      &model.CardRef{ID: "kleinji-07", Text: "你其实是『ボス』吧。"},
-					Amount:    model.Ptr(0),
-					After:     model.Ptr(0),
+					Amount:    new(0),
+					After:     new(0),
 					Winners:   []model.Winner{{Player: "p-1", Camp: model.CampJiki}},
 				},
 			},
@@ -151,7 +151,7 @@ func TestGame_JSONOmitEmpty(t *testing.T) {
 		{
 			name: "zero_slot_is_kept",
 			mutate: func(g *model.Game) {
-				g.Events[0].Data.ToSlot = model.Ptr(0)
+				g.Events[0].Data.ToSlot = new(0)
 				g.Events[0].Data.FromSlot = nil
 			},
 			present: []string{`"to_slot":0`},

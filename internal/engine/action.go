@@ -74,7 +74,8 @@ type Action struct {
 	Card     string        // 魔法之森：夺取的装备卡 id
 
 	// attack
-	Targets []string // 攻击目标列表；装备「歌仙与动物」时包含射程内全体
+	Targets   []string // 攻击目标列表
+	AttackAll bool     // 是否发动 Master Spark 的全体攻击模式
 
 	// ability
 	Ability string            // 能力 id

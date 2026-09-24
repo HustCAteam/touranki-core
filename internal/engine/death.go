@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"fmt"
+
 	"go.uber.org/zap"
 
 	"touranki-core/internal/content"
@@ -10,27 +12,55 @@ import (
 
 // 死亡帧的 Stage 取值。
 const (
-	stageLoot = "loot" // 已挂起战利品选择，等待击杀者回应
+	stageCirnoAsk   = "cirno_ask"
+	stageLootAll    = "loot_all"    // 等待「取得全部装备」确认
+	stageLoot       = "loot"        // 等待击杀者选择一件战利品
+	stageKaguyaAsk  = "kaguya_ask"  // 等待辉夜确认是否取一件装备
+	stageKaguyaLoot = "kaguya_loot" // 等待辉夜选择一件装备
 )
 
-// stepDeath 处理死亡结算（规则 §二・角色死亡）。
-//
-// 流程：公开角色卡 → 退场（died）→ 记录击杀 / 被迫公开 → 困难与 Lunatic 的审判员公示
-// → 击杀者挑 1 件战利品（辉夜为全拿，歧义 7）→ 其余装备进弃牌堆 → 胜负检查。
+// stepDeath 处理死亡结算：先给琪露诺的濒死能力窗口，再处理退场与战利品。
 func (r *runner) stepDeath() (frameStatus, error) {
 	idx := len(r.game.Stack) - 1
 	frame := r.game.Stack[idx]
-
 	victim := playerByID(r.game, frame.Player)
-	if frame.Stage == stageLoot {
-		// 战利品选择已回应：剩下的装备进弃牌堆，然后做胜负检查。
-		r.discardRemainingEquipment(victim)
-		r.popFrame()
-		r.pushFrame(model.Frame{Kind: model.FrameWinCheck})
+
+	switch frame.Stage {
+	case stageCirnoAsk:
+		if r.game.Pending != nil {
+			return frameWaiting, nil
+		}
+		if victim == nil || !victim.Alive || victim.Damage < r.roleHP(victim) {
+			r.popFrame()
+			return frameBusy, nil
+		}
+	case stageLootAll:
+		if frame.Mode == "all" || victim == nil || len(victim.Equipment) == 0 {
+			return r.afterKillerLoot(idx, frame, victim)
+		}
+		r.pushLootPrompt(frame.By, victim)
+		r.setStage(idx, stageLoot)
 		return frameBusy, nil
+	case stageLoot:
+		return r.afterKillerLoot(idx, frame, victim)
+	case stageKaguyaAsk:
+		if r.game.Pending != nil {
+			return frameWaiting, nil
+		}
+		return r.finishDeathLoot(victim)
+	case stageKaguyaLoot:
+		return r.finishDeathLoot(victim)
 	}
 	if victim == nil || !victim.Alive {
 		r.popFrame()
+		return frameBusy, nil
+	}
+	if frame.Stage == "" && r.canCirnoFreeze(victim) {
+		r.setStage(idx, stageCirnoAsk)
+		if err := r.AskYesNo(victim.ID, content.AbilityCirnoFreezeAtmosphere, "",
+			"伤害值已达到 9：是否公开身份并将伤害值重置为 0？"); err != nil {
+			return frameWaiting, err
+		}
 		return frameBusy, nil
 	}
 
@@ -51,7 +81,6 @@ func (r *runner) stepDeath() (frameStatus, error) {
 
 	r.recordKill(frame, victim)
 	r.checkForcedReveal()
-
 	if r.judgeMode() {
 		victim.IsJudge = true
 		r.emit(model.EventJudgeCheck, model.VisibilityPublic, nil, model.EventData{
@@ -62,20 +91,82 @@ func (r *runner) stepDeath() (frameStatus, error) {
 
 	killer := playerByID(r.game, frame.By)
 	if len(victim.Equipment) > 0 && frame.Cause == model.CauseAttack && killer != nil && killer.Alive {
-		if r.takesAllLoot(killer) {
-			if err := r.takeAllLoot(killer, victim); err != nil {
-				return frameWaiting, err
-			}
-			r.popFrame()
-			r.pushFrame(model.Frame{Kind: model.FrameWinCheck})
+		if r.mayTakeAllLoot(killer) {
+			r.pushTakeAllLootPrompt(killer, victim)
+			r.setStage(idx, stageLootAll)
 			return frameBusy, nil
 		}
 		r.pushLootPrompt(killer.ID, victim)
 		r.setStage(idx, stageLoot)
 		return frameBusy, nil
 	}
+	return r.afterKillerLoot(idx, frame, victim)
+}
 
-	r.discardRemainingEquipment(victim)
+func (r *runner) canCirnoFreeze(player *model.Player) bool {
+	return player != nil &&
+		r.game.Ruleset.Abilities &&
+		!player.Revealed &&
+		player.Damage >= freezeAtmosphereMinDamage &&
+		r.hasAbility(player, content.AbilityCirnoFreezeAtmosphere)
+}
+
+func (r *runner) afterKillerLoot(idx int, frame model.Frame, victim *model.Player) (frameStatus, error) {
+	if victim != nil && len(victim.Equipment) > 0 {
+		if kaguya := r.kaguyaLootPlayer(frame, victim); kaguya != nil {
+			r.pushPrompt(model.PromptYesNo, kaguya.ID, "是否获得死者的一件装备？",
+				[]model.Option{boolOption(true, "获得一件装备"), boolOption(false, "不获得")},
+				model.PromptContext{
+					Owner:  kaguya.ID,
+					Player: victim.ID,
+					Reason: "kaguya_loot",
+				})
+			r.setStage(idx, stageKaguyaAsk)
+			return frameBusy, nil
+		}
+	}
+	return r.finishDeathLoot(victim)
+}
+
+func (r *runner) kaguyaLootPlayer(frame model.Frame, victim *model.Player) *model.Player {
+	for _, player := range r.game.Players {
+		if player == nil || !player.Alive || player.ID == victim.ID {
+			continue
+		}
+		if frame.Cause == model.CauseAttack && player.ID == frame.By {
+			continue
+		}
+		if r.hasAbility(player, content.AbilityKaguyaKinkakuji) && r.abilitiesUsable(player) {
+			return player
+		}
+	}
+	return nil
+}
+
+func (r *runner) applyKaguyaLootConfirm(pending *model.Pending, option model.Option) error {
+	if option.Value.Bool == nil {
+		return fmt.Errorf("engine: kaguya loot %q: %w", pending.ID, ErrInvalidOption)
+	}
+	if !*option.Value.Bool {
+		return nil
+	}
+	idx := len(r.game.Stack) - 1
+	if idx < 0 || r.game.Stack[idx].Kind != model.FrameDeath {
+		return fmt.Errorf("engine: kaguya loot without death frame: %w", ErrIllegalAction)
+	}
+	victim := playerByID(r.game, pending.Context.Player)
+	if victim == nil || len(victim.Equipment) == 0 {
+		return nil
+	}
+	r.pushLootPrompt(pending.Context.Owner, victim)
+	r.setStage(idx, stageKaguyaLoot)
+	return nil
+}
+
+func (r *runner) finishDeathLoot(victim *model.Player) (frameStatus, error) {
+	if victim != nil {
+		r.discardRemainingEquipment(victim)
+	}
 	r.popFrame()
 	r.pushFrame(model.Frame{Kind: model.FrameWinCheck})
 	return frameBusy, nil
@@ -90,11 +181,18 @@ func (r *runner) recordKill(frame model.Frame, victim *model.Player) {
 	if killer == nil {
 		return
 	}
+	priorDeaths := 0
+	for _, player := range r.game.Players {
+		if player != nil && !player.Alive && player.ID != victim.ID {
+			priorDeaths++
+		}
+	}
 	killer.Kills = append(killer.Kills, model.KillRecord{
-		Player: victim.ID,
-		Role:   victim.Role,
-		HP:     r.roleHP(victim),
-		Seq:    r.game.Seq,
+		Player:      victim.ID,
+		Role:        victim.Role,
+		HP:          r.roleHP(victim),
+		Seq:         r.game.Seq,
+		PriorDeaths: priorDeaths,
 	})
 }
 
@@ -131,9 +229,46 @@ func (r *runner) pushLootPrompt(killer string, victim *model.Player) {
 	)
 }
 
-// takesAllLoot 报告击杀者是否直接获得死者的全部装备（辉夜「金阁寺的一枚天井」，歧义 7）。
-func (r *runner) takesAllLoot(killer *model.Player) bool {
-	return r.game.Ruleset.Abilities && r.hasAbility(killer, content.AbilityKaguyaKinkakuji)
+// mayTakeAllLoot 报告击杀者是否可发动辉夜能力或白楼剑取得全部装备。
+func (r *runner) mayTakeAllLoot(killer *model.Player) bool {
+	if killer.HasEquipment(model.CardHakurouken) {
+		return true
+	}
+	return r.game.Ruleset.Abilities &&
+		r.hasAbility(killer, content.AbilityKaguyaKinkakuji) &&
+		r.abilitiesUsable(killer)
+}
+
+func (r *runner) pushTakeAllLootPrompt(killer, victim *model.Player) {
+	r.pushPrompt(model.PromptYesNo, killer.ID, "是否获得死者的全部装备？",
+		[]model.Option{boolOption(true, "全部获得"), boolOption(false, "仅选择一件")},
+		model.PromptContext{
+			Owner: killer.ID, Player: victim.ID, Reason: "take_all_loot",
+		})
+}
+
+func (r *runner) applyTakeAllLoot(pending *model.Pending, option model.Option) error {
+	if option.Value.Bool == nil {
+		return fmt.Errorf("engine: take all loot %q: %w", pending.ID, ErrInvalidOption)
+	}
+	idx := len(r.game.Stack) - 1
+	if idx < 0 || r.game.Stack[idx].Kind != model.FrameDeath {
+		return fmt.Errorf("engine: take all loot without death frame: %w", ErrIllegalAction)
+	}
+	r.game.Stack[idx].Mode = "one"
+	if !*option.Value.Bool {
+		return nil
+	}
+	killer := playerByID(r.game, pending.Context.Owner)
+	victim := playerByID(r.game, pending.Context.Player)
+	if killer == nil || victim == nil {
+		return fmt.Errorf("engine: take all loot missing player: %w", ErrIllegalAction)
+	}
+	if err := r.takeAllLoot(killer, victim); err != nil {
+		return err
+	}
+	r.game.Stack[idx].Mode = "all"
+	return nil
 }
 
 // takeAllLoot 把死者的全部装备交给击杀者。
@@ -157,7 +292,7 @@ func (r *runner) takeAllLoot(killer, victim *model.Player) error {
 
 // discardRemainingEquipment 把死者剩下的装备放进对应卡组的弃牌堆。
 func (r *runner) discardRemainingEquipment(victim *model.Player) {
-	if len(victim.Equipment) == 0 {
+	if victim == nil || len(victim.Equipment) == 0 {
 		return
 	}
 	cards := append([]string(nil), victim.Equipment...)

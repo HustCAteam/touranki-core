@@ -1,7 +1,8 @@
 # 进度与交接（touranki-core @ go_dev_core）
 
-> 最后更新：2026-09-19 · 本地提交，未推送。配套阅读：`docs/READING.md`（仓库导读）
+> 最后更新：2026-09-24 · 本地提交，未推送。配套阅读：`docs/READING.md`（仓库导读）
 > 用途：记录当前进度、本轮交付、未完成清单与验证方式；也作为交给其他开发者 review 的入口。
+> 本文保留历史决策；§4.9 的第一轮禁攻已由 `6d112b2` 撤销，当前第一轮允许攻击，强制攻击规则同样生效。
 
 ---
 
@@ -30,7 +31,7 @@
 | `cmd/touranki-core` | JSONL CLI：stdin 一行请求 → stdout 一行响应 | 根包 |
 | 根目录 `core.go` | **唯一对外门面**：`New` / `Handle`、每局锁、创建与分发、错误码映射 | 全部 internal |
 
-**根目录的测试**：`core_test.go`（协议级行为）、`core_e2e_test.go`（14 组黄金剧本回放）、`readme_example_test.go`（README 示例逐行复现）；剧本数据在 `test/scenarios/*.in.jsonl` / `*.out.jsonl`（`test/README.md` 说明运行与固化流程）。
+**根目录的测试**：`core_test.go`（协议级行为）、`core_e2e_test.go`（14 组输入剧本的跨实例确定性）、`scenario_intents_test.go`（剧本的可观察行为）、`legal_actions_test.go`（合法动作枚举）；剧本只保存 `test/scenarios/*.in.jsonl`（见 `test/README.md`）。
 
 ### 必须守住的约束（代码注释里以编号引用）
 
@@ -80,33 +81,17 @@ JSON 请求
 
 | 文件 | 改动 |
 | :--- | :--- |
-| `internal/content/cards.go` | 45 张基础卡的真实数据：卡名、卡面文本、种类（`once` / `equipment`）、张数；效果未实现的卡用 `Pending` 标出 |
-| `internal/content/deck.go`（新） | 发牌组合：按 `Copies` 展开、只收录 `Dealable()` 的卡、顺序确定；迁移期用占位卡补足 16 张（见 4.4） |
-| `internal/content/cardhandlers.go` | 实现 7 张卡面效果 + 三张 `+1` 装备的被动 |
-| `internal/model/card.go` | `Card` 新增 `Set`（卡包）、`Copies`（张数）、`Pending`（不可发牌的原因）、`Partial`（部分实现说明）+ `Dealable()` |
-| `internal/content/roles.go` | handler id 常量表换成真实卡对应的 7 个 |
-| `internal/content/cards_test.go` | 重写：字段完整性、卡面事实抽查、卡组归属、发牌组合、装备被动、场所号码 |
-| `internal/engine/area_test.go` | 按真实卡组修正两处「占位期假设」（守矢卡不全是装备 → 用例改为钉死卡组） |
-| `test/scenarios/s06_human_village.out.jsonl` | 随抽牌结果更新（24 处改动已逐路径核对，全部是「抽到的卡变了」的连锁） |
+| `internal/content/cards.go` | 已审核的 45 张基础卡真实数据与完整效果；另保留 2 张不可发牌的历史测试夹具 |
+| `internal/content/deck.go` | 按 `Copies` 展开、只收录 `Dealable()` 卡、顺序确定，不补占位卡 |
+| `internal/content/cardhandlers.go` / `kleinhandlers.go` | 普通卡、装备与命莲寺卡的完整结算 |
+| `internal/content/roles.go` / `abilities*.go` | 已审核 16 名角色的数据、胜利公开规则与能力 |
+| `internal/content/*_test.go` / `internal/engine/*_test.go` | 卡面事实、牌库组成及卡牌/角色行为契约 |
+| `test/scenarios/*.in.jsonl` | 可执行输入剧本；输出由当前 Core 重放，不保存完整响应快照 |
 
-已实现的卡面效果（`cardhandlers.go`），共 **14 张**：
+已审核的 45 张卡全部进入对应牌库并可完整结算；卡表不再含 `Partial`。需要目标、模式或可选
+发动的卡统一走通用 `pending` / `legal_actions`，装备被动与命莲寺条件由 Core 按隐藏真值结算。
 
-- 无需目标：酒（回复 2）、审判（其他玩家各受 2）、咲夜的怀表（追加一个回合）、琪露诺的刨冰（公开身份并把伤害值置 0）、觉的第三只眼睛（BOSS 除封兽鵺外必须公开）、地底蔷薇（骰目对应场所全体受 3）、异变发生（BOSS 公开并归零）；
-- 需要目标（走引擎的卡牌询问）：永远亭的治疗（选一名其他玩家回复 1d6）、永远亭的医疗事故（选一名玩家把伤害值调到 7）、Servant flier（选一名玩家受 2 点、自己回复 1 点）、出现失误的小恶魔（选一名其他玩家交出一件装备；无装备则自己受 1 点）、帕秋莉的大魔法（选一名其他玩家，双方各受 2 点）、诅咒的毒人偶（选一名其他玩家，六面骰 1~4 对方受 3 / 5~6 自己受 3）、辉夜的宝物收集（选场上的一件装备据为己有）；
-- 装备被动：扩展御柱 / 死神镰刀 / 绯想之剑 `+1`；凤翼天翔（强制攻击，`Partial`）、歌仙和动物（近似攻击射程内全体，`Partial`）。
-
-配套的引擎改动（「卡牌目标询问」）：
-
-| 文件 | 改动 |
-| :--- | :--- |
-| `internal/content/handler.go` | `Effects` 端口新增 `AskCardPlayer` / `AskCardEquipment`（卡牌询问与能力询问相互独立） |
-| `internal/engine/resolve.go` | 实现两个询问：挂起 `choose_player` / `choose_equipment`，上下文记 `Context.Card`（回答者即效果发起者 `pending.Player`） |
-| `internal/engine/prompts.go` | 新增 `applyCardChoice`：把选择作为 `target` 交回同一张卡的 handler；`choose_equipment` 按 `Context.Card` 区分卡牌询问与战利品询问 |
-| `internal/engine/ability.go` | `choose_player` 回应按 `Context.Card` 分流：卡牌询问走 `applyCardChoice`，能力询问仍交回能力 |
-| `internal/engine/area.go` | 区域抽到的卡**不再预选目标**（原先把抽卡者当 target 传入，导致需要目标的卡直接对自己结算） |
-| `internal/engine/card_test.go`（新） | 7 张卡逐张验收：抽牌 → 出现 `choose_player` / `choose_equipment` 询问 → 回应 → 断言效果；另覆盖「唯一候选不提问」 |
-
-当前卡组组成**完全由卡面的 `Copies` 决定，不发任何占位卡**：博丽 **8 张（7 种，效果未落的见 §6）**、守矢 **15 张（12 种）**、命莲寺 **20 张（17 种）**。卡组不足 16 张是「只发能结算的卡」的直接结果；抽空后按规则洗弃牌补充（山切れ）。
+当前卡组组成完全由审核卡面的 `Copies` 决定，不发占位卡；两张 `Pending` 历史夹具不进入牌库。
 
 ### 4.2b 规则开关的强制与门控（本轮顺带修的三个真问题）
 
@@ -121,9 +106,9 @@ JSON 请求
 - 删除「电锯」：卡面里不存在这张卡（占位期虚构）。
 - 「咲夜的怀表」归回**博丽**（卡面为红卡），且卡面是【使用后舍弃】而不是装备。
 - 「Servant flier」归回**守矢**（卡面为绿卡）。
-- 「歌仙和动物」：卡面是**范围反转**（可打领域外、不能打领域内），当前近似为「攻击射程内全体」，已用 `Partial` 标注，待新射程规则实现后替换。
+- 「歌仙和动物」：按审核卡面实现**范围反转**（只能攻击普通射程外的目标）。
 
-### 4.4 迁移期的两个临时设计（有 TODO 标注，收尾时删除）
+### 4.4 历史迁移设计
 
 1. ~~**占位卡补足 16 张**~~：**已删除**（见 §4.6）。迁移期用占位卡把卡组补到 16 张（保持洗牌消耗的随机数不变），但占位卡没有任何效果 —— 实测在博丽神社有一半的抽牌是「抽到但无效果」，为了能真正试玩，改成只发已实现卡面的卡（张数按 `Copies`）。
 2. **夹具卡**：`moriya_pocket_watch`（规则书 Q5 的「可选装备」形态）与 `kleinji-07`（第 5.4 节协议示例的历史样例）保留给既有单元测试使用，**不参与发牌**，各自带 `Pending` 原因。README 的示例与真实流程已经改用真卡 `kleinji_a2`。
@@ -150,7 +135,7 @@ JSON 请求
 `PromptContext` 新增 `Handler`：卡牌询问的上下文里记下「回应后要回到哪个 handler」。
 `EventData` 新增 `Role`（私有 `revealed` 事件里带上被看到的角色）。
 
-**规则要点（`internal/content/kleinhandlers.go` 的注释与实现一致）**：收卡者自行判断卡面条件，然后宣言「遵从指示」或「什么都不会发生」；**引擎不校验宣言与真值是否一致**——否则会泄露收卡者的阵营，封兽鵺的「撒谎」也就无法表达。因此 handler 只在「遵从」时结算，且按**卡面写的分支**（阵营 / HP 分段）取值。
+**当前规则口径**：收卡者公开宣言「遵从指示」或「什么都不会发生」，但宣言不决定真值；引擎始终按隐藏阵营与当前 HP 结算卡面条件。只有封兽鵺拥有「正体不明之种」且宣言「什么都不会发生」时可以忽略指示。
 
 ### 4.5.2 卡面落地与验证
 
@@ -170,11 +155,10 @@ JSON 请求
 
 ### 4.5.3 连带影响：剧本种子重选
 
-命莲寺卡组从 16 张（占位）变成 20 张真卡后，洗牌消耗的随机数增加，**整条随机流后移**，14 组剧本与一批种子测试同时漂移。因为剧本名字本身就是「骰目 7 选点」「掷出本场所号码原地不动」这类断言，直接覆盖 golden 会把剧本意图悄悄改掉，所以处理方式是：
-
-1. 用「语义重驱动」为每个剧本重找一个种子：逐行保持 `ok` / 错误码 / pending 种类 / **本行新增事件类型**与旧版一致；`choose_place` 的选项按**地点名**重映射（槽位号会变），行动者按「旧局面的对应玩家」重映射（`from` 会换人）；新局面多出来的询问（新卡带来的法力经典留牌询问、先手角色带来的能力窗）按固定政策消化。
-2. `s27_error_cases`（错误用例）不适用上述办法（它依赖「谁不是当前回合玩家」这类细节），改为**按实时局面自适应重建**：同一个剧本里八种错误码仍然逐条触发（`BAD_REQUEST` / `UNKNOWN_GAME` / `NOT_YOUR_TURN` / `WRONG_PROMPT` / `INVALID_OPTION` / `NO_PENDING` / `ILLEGAL_ACTION` / `BAD_REQUEST`）。
-3. 新种子与主要数值（§4.5.3 那一轮的）：s01=1、s02=9、s03=3、s04=26、s05=7、s06=14、s07=30、s08=3、s09=7、s10=7、s20=2、s22=2、s25=9、s27=3；**§4.6 删掉占位卡后又重选过一轮**（见该节），当前种子以 `test/scenarios/*.in.jsonl` 的 `create.seed` 为准。
+牌库或规则变化会改变 RNG 消费，因此输入剧本需要按可观察行为重新驱动，而不是覆盖完整响应快照。
+当前做法分成两层：`TestScenarioDeterminism` 用多个全新 Core 验证相同输入完全可复现；
+`TestScenarioIntents` 验证每个剧本名声明的行为仍然发生。当前种子以各 `.in.jsonl` 的
+`create.seed` 为准。
 
 配套的测试适配：协议层用例不再假定「先手一定是 p-2」（先手由 rng 决定，且先手角色的能力会在回合开始弹询问），改为「从 state 读先手 + 关掉能力窗再断言步骤」；`TestSetup_Modes` 的 7 人局阵营下限放宽到「都有人」（阵营配额未实现，见 §6）。
 
@@ -204,14 +188,14 @@ JSON 请求
 | 装备转移重复发事件 | `transferEquipment` 先 `GainEquipment`（已发一条 `equipment_gained`）再补发一条同名事件 → 一次转移出现两条 `equipment_gained`（旧的「出现失误的小恶魔」也有同样写法） | `Effects.GainEquipment(player, cardID, by)` 带上来源，实现只发一条事件；两个 handler 去掉补发的 Emit |
 | 法力经典交付重复记抽卡 | 抽卡事件与 `klein_memory` 在「留下/交付」之前发过一次，交付路径又发一次 → 递卡者看到两条 `klein_drawn` | 抽出 `announceKleinDraw`（只在 `kleinGive` 调用一次），`kleinDeliver` 只发交付事件 |
 
-顺带新增 `state.turn.legal_attack_targets`（公开信息：当前回合玩家能打的人）—— 见 §4.8 的 server 侧问题。
+本轮已由收件人专属的 `legal_actions` 取代 `state.turn.legal_attack_targets`；Server 不再复制步骤、射程或能力规则。
 
 ### 4.8 超时代打的两个连锁问题（server 侧，core 配合）
 
 | 问题 | 现象 | 修法 |
 | :--- | :--- | :--- |
 | 候选循环把「被拒」当「成功」 | `applyAction` 在 Core 拒绝动作时返回 nil（它只把 response 回给玩家），server 的候选循环拿返回值当失败信号 → 第一个候选（`pass`）被拒后即判定成功，攻击回退**从不执行**，房间按 1 Hz 反复重试同一个被拒的 pass | `applyAction` 改为返回 `(applied bool, apiErr *Error)`；候选循环按 `applied` 判断 |
-| 修复上一条后会永久卡死 | 攻击不是「任选一个目标」：持有「歌仙与动物」时必须**正好**命中射程内全体，单目标会被 Core 拒绝，而「火の鳥」又不允许 pass → 所有候选都失败，房间无限顺延时限 | core 在 `state.turn` 暴露 `legal_attack_targets`；server 的候选变成 `pass` → 逐个合法目标 → 「射程内全体」，两端各有测试（含变异验证） |
+| 修复上一条后会永久卡死 | 某些装备或能力改变攻击集合/模式，Server 自行枚举目标会遗漏合法动作 | Core 在收件人视图中返回完整 `legal_actions`；Server 超时与机器人直接选择其中动作，并原样保留 `attack_all` 等字段 |
 
 ### 4.9 场地口径确认与「第一轮不能攻击」（2026-09-19）
 
@@ -223,7 +207,7 @@ JSON 请求
 
 | 项 | 内容 |
 | :--- | :--- |
-| 实现 | 新增 `rules.AttacksAllowed(g)`（`g.Round > 1`）作为**唯一判据**：`validateAttack` 拒绝第一轮攻击；`validatePass` 的「必须攻击」判定也带上它；`state.turn.legal_attack_targets` 在第一轮为空 |
+| 实现 | `rules.AttacksAllowed(g)`（`g.Round > 1`）仍是攻击校验的唯一判据；第一轮的 `legal_actions` 不含攻击，并允许正常结束回合 |
 | 为什么要共用判据 | 否则会出现死角：持「火の鳥」的玩家「必须攻击」但第一轮不允许攻击，`attack` 与 `pass` 同时非法 → 只能等超时（而代打同样打不出动作）。现在第一轮一定允许 pass |
 | 测试 | `TestAttack_FirstRoundRejected`（射程内确实有人，拒绝只可能来自轮次）、`TestAttack_ForcedAttackCanPassInFirstRound`（强制攻击 + 第一轮 → pass 合法且回合能结束）；攻击类剧本前置统一改为「先走完放置回合」（`runTruceRound` / `enterAttackStep`） |
 | 剧本 | `s07_attack_basic` 重建（种子 17）：第一轮只放置，攻击发生在第二轮（伤害仍等于骰差） |
@@ -252,14 +236,8 @@ OPEN-2 的「骰目号码与配对是占位值」这一半结清了。**来源**
 `TestKnownPlaces` 把号码与三大區域写成回归断言（改数据必须同时改测试）；14 组剧本按同一套
 「语义重驱动」再选一次种子（骰目 → 场所的映射变了）；`s07_attack_basic` 用新配对重建（种子 8）。
 
-**仍在占位、需要实物确认的两项**：
-
-1. **相邻关系**（`rules.Adjacent`，八云紫/博丽灵梦的相邻移动能力用）仍是「6 格成环」的占位；
-   测评未说明，需要实物棋盘或规则书。
-2. 测评的设置段还给出两条与我们**当前实现不同**的规则，留待实物核对：
-   - 开局：每人先掷一次骰子，**掷出的场所就是其起始位置**（7 则任选），而不是像现在这样「开局未落位、第一轮自己走上去」；
-   - 移动：骰数总和等于**自己所在场所**的号码时，测评写的是「必須重新再擲一次骰子直到移動為止（不可以待在同一個場所）」，而当前实现是允许原地（`stay`，剧本 s04）。
-   （这两条一旦确认，会改动 `setup`/`move` 与 s04 剧本，属下一轮的事。）
+本节记录的三项疑问均已在 §4.11 按维护者口径确认并实现：相邻关系使用同一区域配对，
+开局按骰目落位，移动掷回原场所时重掷。以下 §4.11 为当前规则。
 
 ### 4.11 三条规则按来源改正（2026-09-19）
 
@@ -282,16 +260,34 @@ OPEN-2 的「骰目号码与配对是占位值」这一半结清了。**来源**
   `TestStart_EntersFirstTurn` 断言 `game_started → 每人一条落位 move → turn_started`；
   `fullgame` 驱动改为第一轮不攻击；s04 从「原地」改写成 `s04_move_reroll`。
 
-### 4.12 第一轮攻击与命莲寺手牌流程（2026-09-19）
+---
 
-维护者进一步确认：第一轮允许攻击；命莲寺必须先让抽卡者看到实体卡，再选择交给谁。
+## 4.12 卡面文字人工复核入库（2026-09-22）
 
-| 项 | 改正后的实现 |
+来源：`touranki-web` 的卡牌文字审核台（`/card-review`）逐张校订后导出的
+`touranki-card-review-2026-09-21.json`（45 张全部 `approved`；人工成果 23 张：17 张改了正文、
+10 张改了换行或逐字颜色、2 条审核备注）。导入走 `scripts/build_card_review.py --accept-review <导出>`：
+它拒绝缺卡、重复卡、未通过卡以及「纯文本与颜色段不自洽」的条目，写回 `public/card-review.json`
+（`schema_version: 3`）。Core 只吃纯文本（`Text` / `Name`）；颜色与换行留在审核清单里供卡面渲染。
+
+| 项 | 内容 |
 | :--- | :--- |
-| 第一轮攻击 | 删除 `rules.AttacksAllowed` 轮次门槛；`validateAttack`、强制攻击的 `pass` 判定与 `state.turn.legal_attack_targets` 从第一轮起使用同一套射程规则 |
-| 命莲寺场所行动 | `area` 不再接收 `target`；先抽卡并发私有 `klein_drawn`，再向抽卡者挂起带卡面的 `choose_player`，选定收卡者后才进入 `klein_resolve` |
-| 人类村落选择命莲寺牌组 | 与命莲寺场所使用同一条先抽牌、后选人的流程 |
-| 回归 | 第一轮攻击单元测试、命莲寺抽牌/交付测试、README 可执行会话与相关 JSONL golden 全部按新协议更新 |
+| 文本改动 | 20 张卡的 `Text` 对齐复核结果：D 系命莲寺卡补回被 OCR 吃掉/读错的【2】与整段、【1】（`8` → 【2】）、C/E 系的换行、`…·` → `......`、`南无三——`、法力经典删掉行首杂字「1」并把「【装备】」并回正文、`1d6` 写作【1d6】、异变解决整条效果替换等 |
+| 新增效果 | `hakurei_incident_resolved`（异变解决）原为「【永远亭】的伤害效果对你无效」（待实现），复核后卡面是**「如果你是自机阵营，你可以立刻公开身份并将伤害值置为【0】」** → 新增 `HandlerHakureiIncidentResolved`（与异变发生共用 `revealCampAndReset`） |
+| 卡组 | 异变解决进入可发牌集合 → 博丽 **8 → 9 张**（见 §4.2 的卡组组成），洗牌消耗的随机数变化 → 14 组剧本**第三次重选种子**（`test/README.md` 记了这一轮的做法） |
+| 引擎测试 | `internal/engine/card_test.go` 新增 `TestHakureiIncidentResolved`：自机抽到 → 公开身份且伤害归零；非自机抽到 → 不公开、伤害不变 |
+| 剧本 | s01=12、s02=41、s03=5378、s04=171、s05=527、s06=2430、s07=2540、s08=269、s09=4119、s10=4119、s22=876、s25=303、s27=41；`s20_short_time_round` 改为**政策重写**（旧种子要求的组合约 1e-7 级） |
+| 协议测试 | `core_test.go` 的 `createRequestSeed` 与 `cmd/touranki-core` 的会话种子换成 **41**（先手 p-3、第一次移动掷出 7，与 s02 同形） |
+| 文档 | README 不再内嵌可复现会话；同一段流程由 `test/scenarios/s02_readme_walkthrough.in.jsonl`、`TestScenarioDeterminism` 与 `TestScenarioIntents` 覆盖 |
+
+### 4.13 规则投影与客户端演出衔接（2026-09-24）
+
+- 沿用已经提交的第一轮攻击与命莲寺先抽后选人流程，不重写这些历史提交。
+- 合法动作与执行共用规则判定，Master Spark 全体攻击用显式 `attack_all` 区分；角色、装备、能力续接与胜者集合按审核规则同步。
+- 每次真实投掷先发 `dice_rolled`；地底蔷薇通过 `roll_dice` 等待主动回应，卡牌的后续询问完成后才结算弃牌。
+- 对外补齐能力进度、攻击免疫与额外回合队列；进行中保留私密边界，终局公开全员角色摘要。
+- 剧本只保留输入，以行为意图和跨实例确定性验证；撤除完整响应 golden 与重复 README 会话测试。
+- 本地 `go test ./...` 通过；对应 Server 消费权威状态，Web 只负责演出和合法对象交互。
 
 ---
 
@@ -302,7 +298,7 @@ OPEN-2 的「骰目号码与配对是占位值」这一半结清了。**来源**
 gofmt -l .                      # 应无输出
 go vet ./...
 
-# 全量测试（含 14 组黄金剧本、README 示例回放）
+# 全量测试（含 14 组输入剧本的确定性与行为意图）
 go test -race ./...
 
 # 回归用例（本轮修复）
@@ -310,25 +306,21 @@ go test -run TestHandle_CreateWithoutRuleset -v .
 go test -run TestSetup_DeterministicAcrossRuns -v ./internal/engine/
 
 # 单个剧本
-go test -run "TestScenarios/s06_area_human_village" -count=1 .
+go test -run "TestScenarioIntents/s06_area_human_village" -count=1 .
 
-# 手工回放（与 .out.jsonl 逐行对照）
+# 手工回放输入剧本
 go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl
 ```
 
 ---
 
-## 6. 未完成清单（按依赖顺序）
+## 6. 已知非本轮范围
 
-| # | 事项 | 说明 |
-| :--- | :--- | :--- |
-| 1 | ~~卡牌目标询问~~ | **已完成**（见 §4.2）：7 张卡全部转正，卡组真卡数从 8/14 提升到 8/15（另有 2 张 Partial） |
-| 2 | **命莲寺判定模型扩展** | 现有 `KleinEffect` 只支持「单阵营 + HP 区间 + 固定伤害/回复」；真实卡面有**多阵营**（「自机或BOSS」）、**按 HP 分段给不同回复值**（【2】/【1】）、「伤害为 0 则改为受 1 点」、**装备转移**（E1–E3）、**强制公开**（南无三）、**装备型命莲寺卡**（法力经典） |
-| 3 | **新机制** | 免伤（三月精 / 异变解决 / 蛙与蛇的发饰 / 博丽神社的赛钱箱，含按卡组或按卡名免疫）、范围反转（歌仙和动物）、攻击射程内全体且自身受伤（魔炮）、攻击伤害改为 1d4（凤翼天翔）、移动重掷（灵摆）、击杀掠夺装备（白楼剑）、公开限制豁免与条件加成（神枪）、受到攻击伤害 −1（外界の****） |
-| 5 | **角色名单补全** | 仓库现有 16 个角色，真实为 **40 个**（BOSS 14 / 自机 14 / 野次马 12），缺 24 个；HP、胜利条件与能力文本已从卡面抽出，待录入并实现能力 |
-| 6 | **场所卡（OPEN-2）** | 6 张场所卡的骰目号码与相邻/射程配对仍是占位默认值；目前没有场所卡实物图片 |
-| 7 | **迁移期收尾** | 删除占位补足与夹具卡（见 4.4） |
-| 8 | **审判员机制不完整** | 困难 / Lunatic 模式会给死亡玩家打 `is_judge`、把多发的角色卡记进 `Game.JudgeCards`，但 `JudgeCards` **从未下发**给任何人，`is_judge` 也没有对应的规则效果（事件类型 `judge_check` 已定义但流程未实现）。属于功能缺口而非崩溃 |
+| 事项 | 说明 |
+| :--- | :--- |
+| 历史测试夹具 | `kleinji-07` 与 `moriya_pocket_watch` 仅用于协议/可选装备测试，带 `Pending` 且不参与发牌 |
+| 审判员机制 | 困难 / Lunatic 模式会记录 `is_judge` 与 `JudgeCards`，但尚无完整规则效果；本轮审核数据没有补充该机制 |
+| 其他角色与 DLC | 本轮权威审核范围是 16 名角色与 45 张基础卡；未审核内容不进入当前规则集 |
 
 ### 将来计划（暂不排期）
 
@@ -354,10 +346,9 @@ go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl
 
 ### 仍然存在
 
-3. 迁移期状态（占位补足、夹具卡）是**临时**的，收尾前不要把卡组组成当作最终值。
-4. 角色名单只录了 16/40（见 §6 第 5 条）。
-5. 场所卡的骰目号码与射程配对仍是占位值（见 §6 第 6 条，缺实物图）。
-6. 困难 / Lunatic 的审判员机制未完成（见 §6 第 8 条）。
+3. 当前只接入已审核的 16 名角色与 45 张基础卡；未审核内容不进入当前规则集。
+4. DLC 卡面已提取，但对应规则尚未接入（见 §6）。
+5. 困难 / Lunatic 的审判员机制未完成（见 §6）。
 
 ---
 
@@ -365,10 +356,10 @@ go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl
 
 - **依赖方向**：`content` 是否仍然不 import `engine`？handler 是否只通过 `Effects` 改世界？
 - **数据出处**：每张卡的 `Text` 应能在卡面上逐字找到；`Copies` 应与卡面张数标注一致；`Deck` 应与卡面页眉一致。
-- **`Pending` / `Partial` 的语义**：`Pending` 非空的卡绝不进入发牌（避免「抽到但无效果」）；`Partial` 表示「已实现的部分可用，仍缺的部分写在注释里」。
-- **命莲寺卡不是「能力」**：它的判定由收卡者自己按卡面判断并宣言，引擎不校验宣言与真值是否一致（否则会泄露阵营）。因此 `kleinhandlers.go` 里的 handler 只在「遵从」时结算，读代码时不要期望它在 handler 里做一致性校验。
-- **阵营配额未实现**：角色按池随机发出，没有按人数/模式规定自机与 BOSS 的数量（7 人局可能出现自机偏少）。角色数据只有 16/40，配额与名单一起做。
+- **`Pending` 的语义**：`Pending` 非空的卡绝不进入发牌；当前仅两张历史测试夹具保留该字段，审核卡均完整实现。
+- **命莲寺真值**：公开宣言不是判定来源；引擎按隐藏阵营与当前 HP 结算。只有封兽鵺拥有「正体不明之种」且宣言「什么都不会发生」时忽略指示。
+- **阵营配额**：角色按池随机发出，没有按人数/模式规定自机与 BOSS 的数量；本轮仅实现已审核的 16 名角色。
 - **卡牌询问的判据**：`PromptContext.Card` 非空 ⇒ 这条 `choose_player` / `choose_equipment` 属于**卡牌效果**（回交 `applyCardChoice`），否则属于能力或战利品；新增询问时不要绕过这条判据。
 - **确定性**：新增的遍历是否都排序？新增的随机消费是否只在 RNG 流上（不得用 `map` 迭代顺序、时间或全局状态）。
 - **私有信息**：新增的 prompt / 事件是否只在应当看到的人视角里出现（`views[player].private`、`events[].to`）。
-- **测试**：改动数据后，受影响的剧本 golden 必须**逐路径核对**后再固化（`test/README.md` 的固化流程）。
+- **测试**：剧本只保存输入；规则变化后同时检查跨实例确定性与剧本声明的可观察行为，不固化完整响应快照。

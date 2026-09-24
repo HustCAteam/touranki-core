@@ -104,13 +104,16 @@ func (r *runner) promptActions(pending *model.Pending) []Action {
 // 注意事项：「必须攻击」这类限制不在这里判断 —— 一条 pass 候选照样给出，由 validatePass
 // 决定它此刻是否合法（否则会出现「不允许攻击但也不允许 pass」的死角）。
 func (r *runner) stepActions(playerID string) []Action {
+	abilities := r.abilityActions(playerID)
 	switch r.game.Turn.Step {
 	case model.StepMove:
-		return r.moveActions(playerID)
+		return append(r.moveActions(playerID), abilities...)
 	case model.StepArea:
-		return append(r.areaActions(playerID), Action{Type: ActionPass, From: playerID})
+		actions := append(r.areaActions(playerID), Action{Type: ActionPass, From: playerID})
+		return append(actions, abilities...)
 	case model.StepAttack:
-		return append(r.attackActions(playerID), Action{Type: ActionPass, From: playerID})
+		actions := append(r.attackActions(playerID), Action{Type: ActionPass, From: playerID})
+		return append(actions, abilities...)
 	case model.StepTurnStart:
 		return r.abilityActions(playerID)
 	}
@@ -119,7 +122,7 @@ func (r *runner) stepActions(playerID string) []Action {
 
 // moveActions 枚举移动步骤的候选：掷骰一条 + 每个场所格一条相邻移动。
 //
-// 注意事项：相邻移动的资格（八云紫「神隐」/ 灵梦「夢想封印 瞬」）与「必须换到同區域的另一格」
+// 注意事项：相邻移动的资格（灵梦「夢想封印 瞬」）与「必须换到同區域的另一格」
 // 都由 validateMove 判定，这里不做预筛。
 func (r *runner) moveActions(playerID string) []Action {
 	actions := make([]Action, 0, len(r.game.Board.Places)+1)
@@ -129,7 +132,7 @@ func (r *runner) moveActions(playerID string) []Action {
 			Type:     ActionMove,
 			From:     playerID,
 			MoveMode: MoveAdjacent,
-			Slot:     model.Ptr(slot),
+			Slot:     new(slot),
 		})
 	}
 	return actions
@@ -190,10 +193,7 @@ func (r *runner) areaActions(playerID string) []Action {
 	return []Action{base}
 }
 
-// attackActions 枚举攻击步骤的候选：每个合法单目标一条，射程内全体一条（>1 人时）。
-//
-// 注意事项：单目标与全体哪个合法由 validateAttack 判定 —— 持「歌仙与动物」时只接受全体，
-// 其余情况只接受恰好一个目标；两者都给出候选，过滤交给同一份判定。
+// attackActions 枚举普通单目标攻击；持有 Master Spark 时另给出显式全体攻击动作。
 func (r *runner) attackActions(playerID string) []Action {
 	legal := rules.LegalAttackTargets(r.game, playerID)
 	if len(legal) == 0 {
@@ -204,11 +204,13 @@ func (r *runner) attackActions(playerID string) []Action {
 	for _, target := range legal {
 		actions = append(actions, Action{Type: ActionAttack, From: playerID, Targets: []string{target}})
 	}
-	if len(legal) > 1 {
+	player := playerByID(r.game, playerID)
+	if player != nil && r.engine.content.EquipmentAttacksAllInRange(player) {
 		actions = append(actions, Action{
-			Type:    ActionAttack,
-			From:    playerID,
-			Targets: append([]string(nil), legal...),
+			Type:      ActionAttack,
+			From:      playerID,
+			Targets:   append([]string(nil), legal...),
+			AttackAll: true,
 		})
 	}
 	return actions
@@ -217,9 +219,9 @@ func (r *runner) attackActions(playerID string) []Action {
 // abilityActions 枚举此刻可以主动使用的特殊能力，每个能力的每个合法参数组合各一条。
 //
 // 注意事项：可用性求值复用 content.AbilityUsableNow —— 与视图的 abilities[].usable、
-// 回合开始的逐个询问队列同源，避免两份判定脱节。钩子型能力（灵梦改骰、妖梦反击、早苗重掷、
-// 小町再攻击）与纯被动型不在此列：它们由引擎在自己的结算帧里以 pending 询问，没有主动入口
-// （绕过询问直接提交不是规则允许的用法，规则 §三・特殊能力）。
+// 回合开始的逐个询问队列同源，避免两份判定脱节。钩子型能力（灵梦改骰、妖梦反击、
+// 早苗治疗替代、小町再攻击）与纯被动型不在此列：它们由引擎在自己的结算帧里以 pending
+// 询问，没有主动入口（绕过询问直接提交不是规则允许的用法，规则 §三・特殊能力）。
 func (r *runner) abilityActions(playerID string) []Action {
 	p := playerByID(r.game, playerID)
 	if p == nil {
@@ -270,6 +272,10 @@ func (r *runner) probeAbility(playerID, abilityID string) []Action {
 			}
 			if pending.Context.Ability != abilityID {
 				// 询问不属于这张能力（理论上不会发生）：无法据此推导参数，丢弃。
+				continue
+			}
+			if pending.Context.Reason == "post_roll" {
+				settled = append(settled, action)
 				continue
 			}
 			if depth == 0 {

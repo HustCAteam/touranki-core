@@ -268,16 +268,17 @@ func (c *Core) LegalActions(gameID, playerID string) ([]LegalAction, error) {
 // 返回值：协议动作；respond 的取值编码失败时返回错误。
 func toActionDTO(action engine.Action) (proto.ActionDTO, error) {
 	dto := proto.ActionDTO{
-		Type:     string(action.Type),
-		Slot:     action.Slot,
-		Place:    string(action.Place),
-		Target:   action.Target,
-		Targets:  append([]string(nil), action.Targets...),
-		Deck:     string(action.Deck),
-		Card:     action.Card,
-		Ability:  action.Ability,
-		Params:   action.Params,
-		PromptID: action.PromptID,
+		Type:      string(action.Type),
+		Slot:      action.Slot,
+		Place:     string(action.Place),
+		Target:    action.Target,
+		Targets:   append([]string(nil), action.Targets...),
+		AttackAll: action.AttackAll,
+		Deck:      string(action.Deck),
+		Card:      action.Card,
+		Ability:   action.Ability,
+		Params:    action.Params,
+		PromptID:  action.PromptID,
 	}
 	switch action.Type {
 	case engine.ActionMove:
@@ -301,21 +302,22 @@ func toActionDTO(action engine.Action) (proto.ActionDTO, error) {
 // 注意事项：转换放在 core.go 而不是 proto 包：proto 不得 import engine（D-2）。
 func toEngineAction(decoded proto.Decoded) (engine.Action, error) {
 	action := engine.Action{
-		Type:     engine.ActionType(decoded.Action.Type),
-		From:     decoded.Request.From,
-		Slot:     decoded.Action.Slot,
-		Place:    model.PlaceID(decoded.Action.Place),
-		AreaMode: engine.AreaMode(decoded.Action.Mode),
-		Target:   decoded.Action.Target,
-		Targets:  decoded.Action.Targets,
-		Deck:     model.DeckID(decoded.Action.Deck),
-		Card:     decoded.Action.Card,
-		Ability:  decoded.Action.Ability,
-		Params:   decoded.Action.Params,
-		PromptID: decoded.Action.PromptID,
-		Value:    decoded.Option,
-		Viewer:   decoded.Action.Viewer,
-		SinceSeq: decoded.Action.SinceSeq,
+		Type:      engine.ActionType(decoded.Action.Type),
+		From:      decoded.Request.From,
+		Slot:      decoded.Action.Slot,
+		Place:     model.PlaceID(decoded.Action.Place),
+		AreaMode:  engine.AreaMode(decoded.Action.Mode),
+		Target:    decoded.Action.Target,
+		Targets:   decoded.Action.Targets,
+		AttackAll: decoded.Action.AttackAll,
+		Deck:      model.DeckID(decoded.Action.Deck),
+		Card:      decoded.Action.Card,
+		Ability:   decoded.Action.Ability,
+		Params:    decoded.Action.Params,
+		PromptID:  decoded.Action.PromptID,
+		Value:     decoded.Option,
+		Viewer:    decoded.Action.Viewer,
+		SinceSeq:  decoded.Action.SinceSeq,
 	}
 
 	switch engine.ActionType(decoded.Action.Type) {

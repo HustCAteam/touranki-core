@@ -34,7 +34,6 @@ type Card struct {
 	Equip   *EquipEffect `json:"equip,omitempty"`   // 装备卡的被动效果
 	Klein   *KleinEffect `json:"klein,omitempty"`   // 命莲寺卡的判定条件与指示效果
 	Pending string       `json:"pending,omitempty"` // 卡面效果尚未实现的原因；非空时该卡不参与发牌
-	Partial string       `json:"partial,omitempty"` // 部分实现：已实现的部分与仍缺失的部分（进发牌）
 }
 
 // SetID 是卡包（卡牌版本）标识；DLC 通过卡包选择加入对局，卡组张数不写死。
@@ -46,16 +45,17 @@ const (
 	SetDLC1 SetID = "dlc1" // 扩展包一（埴轮 / 红绿补牌）
 )
 
-// EquipEffect 描述装备卡的被动效果（规则 §二・装备、Q1、Q5）。
-//
-// 注意事项：被动效果始终生效，持有人不能选择性关闭（Q5）；仅 Optional 为 true 的装备
-// （怀表）由持有人在移动时自行决定是否发动。
+// EquipEffect 描述装备卡持续生效的攻击、移动与回合开始效果。
 type EquipEffect struct {
-	DamageBonus int  `json:"damage_bonus,omitempty"` // 自己的攻击伤害加算值
-	ForceAttack bool `json:"force_attack,omitempty"` // 强制：只要有可能就必须宣言攻击
-	AttackAll   bool `json:"attack_all,omitempty"`   // 攻击射程内的全体玩家（歌仙与动物）
-	Optional    bool `json:"optional,omitempty"`     // 由持有人决定是否发动（仅怀表，Q5）
-	// TurnStart 是「自己的回合开始时触发」的卡牌 handler id（如法力经典：抽一张命莲寺卡并使用）。
+	DamageBonus         int  `json:"damage_bonus,omitempty"`           // 自己的攻击伤害加算值；负数表示减算
+	DamageTaken         int  `json:"damage_taken,omitempty"`           // 自己受到的攻击伤害加算值；负数表示减算
+	ForceAttack         bool `json:"force_attack,omitempty"`           // 有合法目标时必须攻击
+	AttackD4            bool `json:"attack_d4,omitempty"`              // 攻击伤害改为 1d4
+	InvertRange         bool `json:"invert_range,omitempty"`           // 攻击范围改为领域外
+	AttackAll           bool `json:"attack_all,omitempty"`             // 可以攻击领域内全部目标
+	AttackAllSelfDamage bool `json:"attack_all_self_damage,omitempty"` // 全体攻击时自己也受到同量伤害
+	Optional            bool `json:"optional,omitempty"`               // 仅供不进牌库的历史夹具
+	// TurnStart 是「自己的回合开始时触发」的卡牌 handler id（如法力经典）。
 	TurnStart string `json:"turn_start,omitempty"`
 }
 
@@ -68,11 +68,11 @@ type KleinBranch struct {
 	Damage int `json:"damage,omitempty"`
 }
 
-// KleinEffect 描述命莲寺卡的判定条件与收到卡者「遵从指示」后的效果。
+// KleinEffect 描述命莲寺卡的真实判定条件与效果。
 //
 // 判定（卡面文字）：阵营命中任一项且当前 HP 落在 [MinHP, MaxHP] 内时条件成立；
-// Camps 为空表示适用于所有角色（南无三）。**是否遵从由收到卡者自己宣言**——引擎不校验
-// 宣言与真值是否一致（否则会泄露其阵营，封兽鵺也就无法撒谎，规则 §四）。
+// Camps 为空表示适用于所有角色（南无三）。引擎始终按真值选择效果；只有封兽鵺宣言
+// 「什么都不会发生」时可以忽略指示。
 //
 // 效果：Branches 非空时按当前 HP 选一个分支（顺序命中，兜底分支 MaxHP 为 0）；否则用
 // Damage / Heal 固定值。ZeroDamageDamage 是「当前伤害值为 0 时不回复、改为受到该点数伤害」
@@ -118,10 +118,18 @@ type CardRef struct {
 	Text string `json:"text,omitempty"`
 }
 
-// 规则实现需要按 id 识别的卡牌；卡表由 content 提供，id 取值统一在这里定义，避免两处漂移。
+// 规则实现需要按 id 识别的装备卡；卡表与规则求值共用这些常量，避免字符串漂移。
 const (
-	// CardExpandedOnbashira 是守矢神社装备「エクスパンデッド・オンバシラ」：
-	// 八坂神奈子的公开限制与胜利条件追加判定都要按 id 识别它（规则 §四・八坂神奈子）。
+	CardHakureiPad        = "hakurei_pad"
+	CardSangetsuHideout   = "hakurei_sangetsu_hideout"
+	CardOfferingBox       = "hakurei_offering_box"
+	CardPendulum          = "hakurei_pendulum"
+	CardHakurouken        = "hakurei_hakurouken"
+	CardGungnir           = "hakurei_gungnir"
+	CardFrogSnakeOrnament = "hakurei_frog_snake_ornament"
+	CardPhoenix           = "moriya_phoenix"
+	CardPoetAndAnimal     = "moriya_poet_and_animal"
+	CardMasterSpark       = "moriya_master_spark"
 	CardExpandedOnbashira = "expanded_onbashira"
 )
 

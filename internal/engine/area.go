@@ -126,7 +126,17 @@ func (r *runner) areaKleinji(idx int, frame model.Frame) (frameStatus, error) {
 // areaShrine 处理博丽神社 / 守矢神社：抽卡后立即公开并按卡牌种类结算。
 func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 	if frame.Stage == stagePrompt {
-		// 一次性卡的附加选择已回应（Phase 7 的卡牌 handler 可能挂起选择）。
+		// 挂起的卡牌选择全部完成后才舍弃；等待期间卡仍在手中。
+		card, ok := r.engine.content.Card(frame.Card)
+		if !ok {
+			return frameWaiting, fmt.Errorf("engine: resolving card %q: %w", frame.Card, ErrIllegalAction)
+		}
+		ref := model.CardRef{ID: card.ID, Text: card.Text}
+		deck := model.DeckID(frame.Place)
+		r.Discard(deck, card.ID)
+		r.emit(model.EventCardResolved, model.VisibilityPublic, nil, model.EventData{
+			Player: frame.Player, Deck: deck, Card: &ref,
+		})
 		r.finishArea()
 		return frameBusy, nil
 	}
@@ -153,6 +163,11 @@ func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 		if err := r.applyCardEffect(card, frame.Player, ""); err != nil {
 			return frameWaiting, err
 		}
+		if r.game.Pending != nil {
+			r.game.Stack[idx].Card = card.ID
+			r.setStage(idx, stagePrompt)
+			return frameBusy, nil
+		}
 		r.Discard(deck, card.ID)
 		r.emit(model.EventCardResolved, model.VisibilityPublic, nil, model.EventData{
 			Player: frame.Player,
@@ -160,17 +175,13 @@ func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 			Card:   &ref,
 		})
 	}
-	if r.game.Pending != nil {
-		r.setStage(idx, stagePrompt)
-		return frameBusy, nil
-	}
 	r.finishArea()
 	return frameBusy, nil
 }
 
 // areaHumanVillage 处理人类村落：先选卡组，再按对应场所的方式处理（规则 §二・人类村落）。
 func (r *runner) areaHumanVillage(idx int, frame model.Frame) (frameStatus, error) {
-	if frame.Stage == stagePrompt {
+	if frame.Stage == stagePrompt && frame.Deck == model.DeckKleinji {
 		r.finishArea()
 		return frameBusy, nil
 	}
@@ -204,7 +215,11 @@ func (r *runner) areaEientei(idx int, frame model.Frame) (frameStatus, error) {
 
 	switch AreaMode(frame.Mode) {
 	case AreaDamage:
-		if err := r.Damage(frame.Target, eienteiDamage, model.CausePlace, frame.Player); err != nil {
+		amount := eienteiDamage
+		if target.HasEquipment(model.CardFrogSnakeOrnament) {
+			amount = 0
+		}
+		if err := r.Damage(frame.Target, amount, model.CausePlace, frame.Player); err != nil {
 			return frameWaiting, err
 		}
 	case AreaHeal:
@@ -214,6 +229,7 @@ func (r *runner) areaEientei(idx int, frame model.Frame) (frameStatus, error) {
 	default:
 		return frameWaiting, fmt.Errorf("engine: eientei mode %q: %w", frame.Mode, ErrIllegalAction)
 	}
+	r.offerEirinMirror()
 
 	if r.game.Pending != nil {
 		r.setStage(idx, stagePrompt)

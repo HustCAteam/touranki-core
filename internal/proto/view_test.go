@@ -88,7 +88,7 @@ func TestDecode_ValueTypes(t *testing.T) {
 		{
 			name: "int",
 			raw:  `{"protocol":1,"request_id":"r","game_id":"g","from":"p-1","action":{"type":"respond","prompt_id":"pr-1","value":3}}`,
-			want: model.OptionValue{Int: model.Ptr(3)},
+			want: model.OptionValue{Int: new(3)},
 		},
 		{
 			name: "string",
@@ -98,7 +98,7 @@ func TestDecode_ValueTypes(t *testing.T) {
 		{
 			name: "bool",
 			raw:  `{"protocol":1,"request_id":"r","game_id":"g","from":"p-1","action":{"type":"respond","prompt_id":"pr-1","value":true}}`,
-			want: model.OptionValue{Bool: model.Ptr(true)},
+			want: model.OptionValue{Bool: new(true)},
 		},
 		{
 			name: "dice_object",
@@ -162,6 +162,24 @@ func TestView_Privacy(t *testing.T) {
 			if p.Role != nil || p.HP != nil {
 				t.Errorf("player %q must not expose role/hp before reveal", p.ID)
 			}
+		}
+	}
+}
+
+func TestView_FinishedGameRevealsEveryRole(t *testing.T) {
+	g, set := buildGame(t, 54321)
+	for _, player := range g.Players {
+		player.Revealed = false
+	}
+	g.Phase = model.PhaseFinished
+
+	state, _, _ := proto.Build(g, set, proto.ViewOptions{})
+	if len(state.Players) != len(g.Players) {
+		t.Fatalf("players = %d, want %d", len(state.Players), len(g.Players))
+	}
+	for _, player := range state.Players {
+		if !player.Revealed || player.Role == nil || player.HP == nil {
+			t.Errorf("finished player %q = %+v, want revealed role and hp", player.ID, player)
 		}
 	}
 }
@@ -339,7 +357,7 @@ func TestPending_ValueTypes(t *testing.T) {
 		Options: []model.Option{
 			{Value: model.OptionValue{Int: &slot}, Label: "命莲寺"},
 			{Value: model.OptionValue{Str: "obey"}, Label: "遵从"},
-			{Value: model.OptionValue{Bool: model.Ptr(true)}, Label: "使用"},
+			{Value: model.OptionValue{Bool: new(true)}, Label: "使用"},
 			{Value: model.OptionValue{Dice: &model.DiceChoice{Die: "d6", Face: 4}}, Label: "改六面骰为 4"},
 		},
 		Context: model.PromptContext{Card: &model.CardRef{ID: "kleinji-07", Text: "..."}},
@@ -380,12 +398,16 @@ func TestPending_PrivateInfoVisibility(t *testing.T) {
 		Player: "p-1",
 		Kind:   model.PromptKleinResolve,
 		Text:   "命莲寺卡：请按卡片指示处理",
-		Context: model.PromptContext{Card: &model.CardRef{
-			ID:   "kleinji-07",
-			Text: "你其实是『ボス』吧。受到 1 点伤害。",
-		}},
+		Context: model.PromptContext{
+			Ability: "reimu_dream_seal",
+			D4:      2,
+			D6:      5,
+			Card: &model.CardRef{
+				ID:   "kleinji-07",
+				Text: "你其实是『ボス』吧。受到 1 点伤害。",
+			},
+		},
 	}
-
 	tests := []struct {
 		name   string
 		viewer string
@@ -404,6 +426,12 @@ func TestPending_PrivateInfoVisibility(t *testing.T) {
 			}
 			if got := built.PrivateInfo != nil; got != tt.want {
 				t.Errorf("viewer %q private_info = %v, want %v", tt.viewer, got, tt.want)
+			}
+			if got := built.Context != nil; got != tt.want {
+				t.Errorf("viewer %q context = %v, want %v", tt.viewer, got, tt.want)
+			}
+			if tt.want && (built.Context.Ability != "reimu_dream_seal" || built.Context.D4 != 2 || built.Context.D6 != 5) {
+				t.Errorf("context lacks the source ability and dice: %+v", built.Context)
 			}
 		})
 	}

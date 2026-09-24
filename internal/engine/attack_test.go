@@ -104,6 +104,32 @@ func TestAttack_DamageOrFailure(t *testing.T) {
 	}
 }
 
+func TestAttack_RemiliaVampireFantasyHealsTwoDamage(t *testing.T) {
+	e := newEngine()
+	g := prepareAttack(t, e, 7, 3, 0, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+	attacker := g.Turn.Player
+	target := otherPlayer(g)
+	forceRole(g, attacker, model.RoleRemilia)
+	forceRole(g, target, model.RoleReimu)
+	playerByID(g, attacker).Revealed = true
+	setSlot(t, g, target, 0)
+	setDamage(t, g, attacker, 5)
+	playerByID(g, attacker).Equipment = []string{"moriya_phoenix", "moriya_reaper_scythe"}
+
+	events := doOK(t, e, g, engine.Action{Type: engine.ActionAttack, From: attacker, Targets: []string{target}})
+	if got := playerByID(g, attacker).Damage; got != 3 {
+		t.Fatalf("Remilia damage after Vampire Fantasy = %d, want 3 (heal 2 from 5)", got)
+	}
+	healed, ok := findEvent(events, model.EventHeal)
+	if !ok {
+		t.Fatalf("missing heal event in %v", eventTypes(events))
+	}
+	if healed.Data.Player != attacker || healed.Data.Amount == nil || *healed.Data.Amount != 2 ||
+		healed.Data.After == nil || *healed.Data.After != 3 {
+		t.Errorf("Vampire Fantasy heal event = %+v, want player=%s amount=2 after=3", healed.Data, attacker)
+	}
+}
+
 func TestAttack_OutOfRangeIsRejected(t *testing.T) {
 	e := newEngine()
 	g := prepareAttack(t, e, 11, 3, 0, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
@@ -123,41 +149,43 @@ func TestAttack_OutOfRangeIsRejected(t *testing.T) {
 	}
 }
 
-func TestAttack_MultiTargetWithEquipment(t *testing.T) {
+func TestAttack_MasterSparkAllTargetsAndSelf(t *testing.T) {
 	e := newEngine()
 	g := prepareAttack(t, e, 13, 4, 0, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
 	turn := g.Turn.Player
 	others := otherPlayers(g, turn)
 
-	// 歌仙与动物：必须攻击射程内全体；火鸟 + 死神之镰：伤害 = d4 + 1（Q1）。
-	playerByID(g, turn).Equipment = []string{"moriya_phoenix", "moriya_reaper_scythe", "moriya_poet_and_animal"}
-	setSlot(t, g, others[0], areaPartner(t, 0)) // 同区域
-	setSlot(t, g, others[1], 0)                 // 同场所
-	setSlot(t, g, others[2], outsideArea(t, 0)) // 不同区域
+	playerByID(g, turn).Equipment = []string{model.CardMasterSpark, model.CardPhoenix, "moriya_reaper_scythe"}
+	setSlot(t, g, others[0], areaPartner(t, 0))
+	setSlot(t, g, others[1], 0)
+	setSlot(t, g, others[2], outsideArea(t, 0))
 
-	// 只指定部分目标时被拒。
-	if _, err := e.Do(g, engine.Action{Type: engine.ActionAttack, From: turn, Targets: []string{others[0]}}); !errors.Is(err, engine.ErrIllegalAction) {
-		t.Fatalf("partial targets error = %v, want ErrIllegalAction", err)
+	if _, err := e.Do(g, engine.Action{
+		Type: engine.ActionAttack, From: turn, AttackAll: true, Targets: []string{others[0]},
+	}); !errors.Is(err, engine.ErrIllegalAction) {
+		t.Fatalf("incomplete all-target attack error = %v, want ErrIllegalAction", err)
 	}
 
 	events := doOK(t, e, g, engine.Action{
-		Type: engine.ActionAttack, From: turn,
+		Type: engine.ActionAttack, From: turn, AttackAll: true,
 		Targets: []string{others[0], others[1]},
 	})
 
 	damages := damageAmounts(events)
-	if len(damages) != 2 {
-		t.Fatalf("damage events = %v, want 2", eventTypes(events))
-	}
-	if damages[0] != damages[1] {
-		t.Errorf("multi-target damage = %v, want the same dice result for all targets", damages)
+	if len(damages) != 3 {
+		t.Fatalf("damage events = %v, want two targets plus attacker", eventTypes(events))
 	}
 	d4 := diceOf(events)
-	if damages[0] != d4+1 {
-		t.Errorf("damage = %d, want d4+1 = %d (+死神之镰, Q1)", damages[0], d4+1)
+	for _, amount := range damages {
+		if amount != d4+1 {
+			t.Errorf("damage = %d, want d4+1 = %d", amount, d4+1)
+		}
 	}
 	if got := playerByID(g, others[2]).Damage; got != 0 {
 		t.Errorf("out-of-range player damage = %d, want 0", got)
+	}
+	if got := playerByID(g, turn).Damage; got != d4+1 {
+		t.Errorf("attacker damage = %d, want %d", got, d4+1)
 	}
 }
 
@@ -171,7 +199,7 @@ func TestDeath_LootAndJudge(t *testing.T) {
 		forceRole(g, turn, model.RoleReimu)
 		forceRole(g, victim, model.RoleParsee)
 		playerByID(g, turn).Equipment = []string{"moriya_phoenix", "moriya_reaper_scythe"}
-		setDamage(t, g, victim, 10) // HP 11：任意伤害致死（帕露希没有濒死归零能力）
+		setDamage(t, g, victim, 10) // HP 11：任意伤害致死（帕露西没有濒死归零能力）
 		playerByID(g, victim).Equipment = []string{"moriya_pocket_watch", model.CardExpandedOnbashira}
 		setSlot(t, g, victim, 0)
 
@@ -221,6 +249,7 @@ func TestDeath_LootAndJudge(t *testing.T) {
 		victim := otherPlayer(g)
 
 		forceRole(g, turn, model.RoleKaguya)
+		playerByID(g, turn).Revealed = true
 		forceRole(g, victim, model.RoleParsee)
 		playerByID(g, turn).Equipment = []string{"moriya_phoenix", "moriya_reaper_scythe"}
 		setDamage(t, g, victim, 10)
@@ -229,9 +258,13 @@ func TestDeath_LootAndJudge(t *testing.T) {
 
 		doOK(t, e, g, engine.Action{Type: engine.ActionAttack, From: turn, Targets: []string{victim}})
 
-		if g.Pending != nil {
-			t.Fatalf("pending = %+v, want nil (辉夜全拿，无需选择)", g.Pending)
+		if g.Pending == nil || g.Pending.Kind != model.PromptYesNo {
+			t.Fatalf("pending = %+v, want Kaguya all-loot choice", g.Pending)
 		}
+		doOK(t, e, g, engine.Action{
+			Type: engine.ActionRespond, From: turn,
+			PromptID: g.Pending.ID, Value: g.Pending.Options[0].Value,
+		})
 		for _, cardID := range []string{"moriya_pocket_watch", model.CardExpandedOnbashira} {
 			if !playerByID(g, turn).HasEquipment(cardID) {
 				t.Errorf("kaguya did not take %q", cardID)
@@ -318,8 +351,8 @@ func TestGameOver_BossWinsAllJikiDead(t *testing.T) {
 	if g.Result == nil {
 		t.Fatal("result is nil")
 	}
-	if g.Result.Reason != model.ReasonBossAllDead {
-		t.Errorf("reason = %q, want %q", g.Result.Reason, model.ReasonBossAllDead)
+	if g.Result.Reason != model.ReasonJikiAllDead {
+		t.Errorf("reason = %q, want %q", g.Result.Reason, model.ReasonJikiAllDead)
 	}
 	if len(g.Result.Winners) != 1 || g.Result.Winners[0].Player != boss {
 		t.Errorf("winners = %+v, want only the boss %q", g.Result.Winners, boss)
@@ -332,7 +365,7 @@ func TestGameOver_BossWinsAllJikiDead(t *testing.T) {
 	}
 }
 
-func TestGameOver_CirnoSurvivesAsCoWinner(t *testing.T) {
+func TestGameOver_CampWinIncludesSurvivingCirno(t *testing.T) {
 	e := newEngine()
 	g := startGame(t, e, 41, 4, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
 	clearPending(t, e, g)
@@ -361,20 +394,18 @@ func TestGameOver_CirnoSurvivesAsCoWinner(t *testing.T) {
 	if g.Phase != model.PhaseFinished {
 		t.Fatalf("phase = %q, want finished", g.Phase)
 	}
-	if g.Result.Reason != model.ReasonBossAllDead {
-		t.Errorf("reason = %q, want %q", g.Result.Reason, model.ReasonBossAllDead)
+	if g.Result.Reason != model.ReasonJikiAllDead {
+		t.Errorf("reason = %q, want %q", g.Result.Reason, model.ReasonJikiAllDead)
 	}
-
-	// 终局检查点同时计入「活到游戏结束」的条件（琪露诺存活，歧义 8）。
-	winners := map[string]bool{}
-	for _, w := range g.Result.Winners {
-		winners[w.Player] = true
+	want := map[string]bool{boss: true, rest[2]: true}
+	for _, winner := range g.Result.Winners {
+		if !want[winner.Player] {
+			t.Errorf("unexpected winner %q", winner.Player)
+		}
+		delete(want, winner.Player)
 	}
-	if !winners[boss] {
-		t.Errorf("winners = %+v, want the boss %q", g.Result.Winners, boss)
-	}
-	if !winners[rest[2]] {
-		t.Errorf("winners = %+v, want the surviving cirno %q", g.Result.Winners, rest[2])
+	if len(want) != 0 {
+		t.Errorf("missing winners: %v", want)
 	}
 }
 

@@ -29,14 +29,14 @@ func (r *runner) validateAttack(action Action) error {
 	}
 
 	targets := action.Targets
-	if r.engine.content.EquipmentAttacksAllInRange(attacker) {
-		if !sameTargetSet(targets, legal) {
-			return fmt.Errorf("engine: attack with 歌仙与动物 must hit %v, got %v: %w", legal, targets, ErrIllegalAction)
+	if action.AttackAll {
+		if r.engine.content.EquipmentAttacksAllInRange(attacker) && sameTargetSet(targets, legal) {
+			return nil
 		}
-		return nil
+		return fmt.Errorf("engine: all-target attack requires Master Spark and the complete target set: %w", ErrIllegalAction)
 	}
 	if len(targets) != 1 {
-		return fmt.Errorf("engine: attack needs exactly 1 target, got %v: %w", targets, ErrIllegalAction)
+		return fmt.Errorf("engine: normal attack needs one target, got %v: %w", targets, ErrIllegalAction)
 	}
 	if !containsString(legal, targets[0]) {
 		return fmt.Errorf("engine: attack target %q out of range: %w", targets[0], ErrIllegalAction)
@@ -53,40 +53,63 @@ func (r *runner) execAttack(action Action) error {
 		return fmt.Errorf("engine: attack: turn player %q: %w", r.game.Turn.Player, ErrIllegalAction)
 	}
 
-	r.pushFrame(model.Frame{Kind: model.FrameAttack, Player: attacker.ID, Targets: append([]string(nil), action.Targets...)})
+	mode := ""
+	if action.AttackAll {
+		mode = attackModeEquipmentAll
+	}
+	r.pushFrame(model.Frame{
+		Kind: model.FrameAttack, Player: attacker.ID,
+		Targets: append([]string(nil), action.Targets...), Mode: mode,
+	})
 	return nil
 }
 
-// stepAttack 推进攻击帧：掷骰 → 灵梦改骰 → 伤害结算 → 早苗重掷 → 小町再攻击。
+// stepAttack 推进攻击帧：掷骰 → 灵梦改骰 → 早苗选择攻击或回复 → 伤害 → 吸血 → 小町再攻击。
 func (r *runner) stepAttack() (frameStatus, error) {
 	idx := len(r.game.Stack) - 1
 	frame := r.game.Stack[idx]
 
 	switch frame.Stage {
 	case stageApplied:
-		r.finishStep()
+		if frame.Mode != attackModeCounter && frame.Mode != attackModeBareCounter {
+			r.finishStep()
+		}
 		r.popFrame()
 		return frameBusy, nil
 	case stageReimu:
 		if r.askReimuDreamSeal(idx, frame) {
 			return frameBusy, nil
 		}
-		r.setStage(idx, stageDeal)
+		r.setStage(idx, stageSanae)
 		return frameBusy, nil
-	case stageReimuAsk, stageSanaeAsk, stageKomachiAsk:
+	case stageReimuAsk:
 		if r.game.Pending != nil {
 			return frameWaiting, nil
 		}
-		r.setStage(idx, nextHookStage(frame.Stage))
-		return frameBusy, nil
-	case stageDeal:
-		r.dealAttackDamage(frame)
 		r.setStage(idx, stageSanae)
 		return frameBusy, nil
 	case stageSanae:
-		if r.askSanaeReroll(idx, frame) {
+		if r.askSanaeHeal(idx, frame) {
 			return frameBusy, nil
 		}
+		r.setStage(idx, stageDeal)
+		return frameBusy, nil
+	case stageSanaeAsk:
+		if r.game.Pending != nil {
+			return frameWaiting, nil
+		}
+		if frame.Mode == attackModeSanaeHeal {
+			r.setStage(idx, stageApplied)
+		} else {
+			r.setStage(idx, stageDeal)
+		}
+		return frameBusy, nil
+	case stageDeal:
+		r.dealAttackDamage(frame)
+		r.setStage(idx, stageVampire)
+		return frameBusy, nil
+	case stageVampire:
+		r.applyVampireFantasy(frame)
 		r.setStage(idx, stageKomachi)
 		return frameBusy, nil
 	case stageKomachi:
@@ -95,27 +118,42 @@ func (r *runner) stepAttack() (frameStatus, error) {
 		}
 		r.setStage(idx, stageApplied)
 		return frameBusy, nil
+	case stageKomachiAsk:
+		if r.game.Pending != nil {
+			return frameWaiting, nil
+		}
+		r.setStage(idx, stageApplied)
+		return frameBusy, nil
 	}
 
-	// 入口：先掷骰（不立即结算伤害，好给灵梦改骰的机会，歧义 5）。
 	attacker := playerByID(r.game, frame.Player)
 	if attacker == nil {
 		return frameWaiting, fmt.Errorf("engine: attack: attacker %q: %w", frame.Player, ErrIllegalAction)
 	}
-
-	d4, d6 := r.rollAttackDice(attacker)
+	useEquipment := frame.Mode != attackModeBareCounter
+	d4, d6 := r.rollAttackDice(attacker, useEquipment)
+	r.Emit(model.EventDiceRolled, model.EventData{
+		Player: attacker.ID, Cause: model.CauseAttack, D4: d4, D6: d6, Sum: d4 + d6,
+	})
 	r.setDice(idx, d4, d6)
-	r.setAmount(idx, r.attackAmount(attacker, d4, d6))
+	r.setAmount(idx, r.attackAmount(attacker, d4, d6, useEquipment))
 	r.setStage(idx, stageReimu)
 	return frameBusy, nil
 }
 
-// dealAttackDamage 按当前帧记录的骰目与伤害，对全部目标压入伤害帧。
+// dealAttackDamage 按当前帧记录的伤害对目标结算；Master Spark 的全体攻击也伤害自己。
 func (r *runner) dealAttackDamage(frame model.Frame) {
-	for _, target := range frame.Targets {
+	attacker := playerByID(r.game, frame.Player)
+	if attacker != nil && r.masterSparkAllAttack(frame) {
+		r.pushFrame(model.Frame{
+			Kind: model.FrameDamage, Player: attacker.ID, By: attacker.ID,
+			Cause: model.CauseAttack, Amount: frame.Amount, D4: frame.D4, D6: frame.D6,
+		})
+	}
+	for i := len(frame.Targets) - 1; i >= 0; i-- {
 		r.pushFrame(model.Frame{
 			Kind:   model.FrameDamage,
-			Player: target,
+			Player: frame.Targets[i],
 			By:     frame.Player,
 			Cause:  model.CauseAttack,
 			Amount: frame.Amount,
@@ -125,21 +163,25 @@ func (r *runner) dealAttackDamage(frame model.Frame) {
 	}
 }
 
-// rollAttackDice 掷一次攻击骰：火鸟改为掷四面骰（Q1），否则掷 d4 + d6。
-func (r *runner) rollAttackDice(attacker *model.Player) (int, int) {
-	if r.engine.content.EquipmentForcesAttack(attacker) {
+func (r *runner) masterSparkAllAttack(frame model.Frame) bool {
+	return frame.Mode == attackModeEquipmentAll
+}
+
+// rollAttackDice 掷一次攻击骰；useEquipment 为 true 且装备火鸟时改为 1d4。
+func (r *runner) rollAttackDice(attacker *model.Player, useEquipment bool) (int, int) {
+	if useEquipment && r.engine.content.EquipmentUsesD4(attacker) {
 		return r.RollFace(attackDiceFaces), 0
 	}
 	return r.RollDice()
 }
 
-// attackAmount 按骰目算出本次攻击的伤害。
-//
-// 规则依据：通常为 |d6 − d4| + 装备加成，两骰相同时攻击失败（0 伤害，不加算）；
-// 持有「火の鳥」时改为 d4 + 装备加成（Q1 示例）。
-func (r *runner) attackAmount(attacker *model.Player, d4, d6 int) int {
+// attackAmount 按骰目算出本次攻击伤害；妖梦反击不使用任何装备效果。
+func (r *runner) attackAmount(attacker *model.Player, d4, d6 int, useEquipment bool) int {
+	if !useEquipment {
+		return rules.Damage(d4, d6)
+	}
 	bonus := r.engine.content.EquipmentBonus(attacker)
-	if r.engine.content.EquipmentForcesAttack(attacker) {
+	if r.engine.content.EquipmentUsesD4(attacker) {
 		return rules.ApplyBonus(d4, bonus)
 	}
 	base := rules.Damage(d4, d6)
@@ -149,9 +191,7 @@ func (r *runner) attackAmount(attacker *model.Player, d4, d6 int) int {
 	return rules.ApplyBonus(base, bonus)
 }
 
-// askReimuDreamSeal 处理灵梦「夢想封印」：攻击已公开的 BOSS 时改一颗骰子（1 次）。
-//
-// 注意事项：歧义 5 —— 掷骰之后询问（选骰子 + 点数）。
+// askReimuDreamSeal 处理灵梦「梦想封印」：攻击时改一颗骰子（1 次）。
 func (r *runner) askReimuDreamSeal(idx int, frame model.Frame) bool {
 	if r.game.Pending != nil {
 		return true
@@ -167,57 +207,28 @@ func (r *runner) askReimuDreamSeal(idx int, frame model.Frame) bool {
 	if !ok || !r.usageAvailable(attacker, content.AbilityReimuDreamSeal, spec) {
 		return false
 	}
-	if !r.attackTargetsRevealedBoss(frame) {
-		return false
-	}
 
 	r.setStage(idx, stageReimuAsk)
 	if err := r.AskDice(attacker.ID, content.AbilityReimuDreamSeal, frame.D4, frame.D6); err != nil {
 		r.engine.logger.Error("dream seal prompt failed", zap.Error(err))
-		r.setStage(idx, stageDeal)
+		r.setStage(idx, stageSanae)
 		return false
 	}
 	return true
 }
 
-// attackTargetsRevealedBoss 报告本次攻击的目标里是否有已公开的 BOSS 阵营角色。
-func (r *runner) attackTargetsRevealedBoss(frame model.Frame) bool {
-	for _, id := range frame.Targets {
-		p := playerByID(r.game, id)
-		if p == nil || !p.Revealed {
-			continue
-		}
-		if role, ok := r.role(p); ok && role.Camp == model.CampBoss {
-			return true
-		}
-	}
-	return false
-}
-
-// nextHookStage 返回「询问已答复」之后要进入的钩子阶段。
-func nextHookStage(stage string) string {
-	switch stage {
-	case stageReimuAsk:
-		return stageDeal
-	case stageSanaeAsk:
-		return stageKomachi
-	default:
-		return stageApplied
-	}
-}
-
-// askSanaeReroll 处理早苗「ミラクルフルーツ」：攻击失败或 0 伤害时询问是否重掷。
-//
-// 返回值：是否挂起了询问；反复进入本阶段不会重复提问（Stage 在询问前已推进）。
-func (r *runner) askSanaeReroll(idx int, frame model.Frame) bool {
+// askSanaeHeal 询问早苗是否以等量回复替代本次普通攻击。
+func (r *runner) askSanaeHeal(idx int, frame model.Frame) bool {
 	if r.game.Pending != nil {
 		return true
 	}
-	attacker := playerByID(r.game, frame.Player)
-	if attacker == nil || !attacker.Alive || frame.Amount > 0 {
+	if frame.Mode != "" && frame.Mode != attackModeEquipmentAll {
 		return false
 	}
-	if !r.hasAbility(attacker, content.AbilitySanaeMiracleFruit) || !r.abilitiesUsable(attacker) {
+	attacker := playerByID(r.game, frame.Player)
+	if attacker == nil || !attacker.Alive ||
+		!r.hasAbility(attacker, content.AbilitySanaeMiracleFruit) ||
+		!r.abilitiesUsable(attacker) {
 		return false
 	}
 	spec, ok := r.engine.content.AbilitySpec(content.AbilitySanaeMiracleFruit)
@@ -227,9 +238,9 @@ func (r *runner) askSanaeReroll(idx int, frame model.Frame) bool {
 
 	r.setStage(idx, stageSanaeAsk)
 	if err := r.AskYesNo(attacker.ID, content.AbilitySanaeMiracleFruit, "",
-		"攻击失败或造成 0 伤害：是否重掷骰子并回复？"); err != nil {
-		r.engine.logger.Error("sanae reroll prompt failed", zap.Error(err))
-		r.setStage(idx, stageKomachi)
+		fmt.Sprintf("本次攻击伤害为 %d：是否改为回复一名玩家？", frame.Amount)); err != nil {
+		r.engine.logger.Error("sanae heal prompt failed", zap.Error(err))
+		r.setStage(idx, stageDeal)
 		return false
 	}
 	return true
@@ -242,7 +253,7 @@ func (r *runner) askKomachiSecondStrike(idx int, frame model.Frame) bool {
 	if r.game.Pending != nil {
 		return true
 	}
-	if frame.Mode == attackModeCounter {
+	if frame.Mode != "" {
 		return false
 	}
 	attacker := playerByID(r.game, frame.Player)
@@ -271,26 +282,6 @@ func (r *runner) askKomachiSecondStrike(idx int, frame model.Frame) bool {
 	return true
 }
 
-// rollAttackDamage 计算一次攻击的伤害与骰目。
-//
-// 规则依据：通常为 |d6 − d4|，两骰相同则攻击失败、完全不造成伤害；装备「伤害 +○」在此加算（Q1）。
-// 持有「不死『火の鳥 -鳳翼天翔-』」时改为掷四面骰，并以骰目加装备加算作为伤害（Q1 示例）。
-func (r *runner) rollAttackDamage(attacker *model.Player) (d4, d6, amount int) {
-	bonus := r.engine.content.EquipmentBonus(attacker)
-	if r.engine.content.EquipmentForcesAttack(attacker) {
-		d4 = r.RollFace(attackDiceFaces)
-		return d4, 0, rules.ApplyBonus(d4, bonus)
-	}
-
-	d4, d6 = r.RollDice()
-	base := rules.Damage(d4, d6)
-	if base == 0 {
-		// 攻击失败：完全不造成伤害，装备加算也不适用。
-		return d4, d6, 0
-	}
-	return d4, d6, rules.ApplyBonus(base, bonus)
-}
-
 // forcedToAttack 报告玩家是否必须宣言攻击。
 //
 // 来源：装备「不死『火の鳥 -鳳翼天翔-』」（Q1 / Q5：始终生效）与
@@ -304,11 +295,6 @@ func (r *runner) forcedToAttack(p *model.Player) bool {
 	}
 	return r.game.Ruleset.Abilities &&
 		r.hasAbility(p, content.AbilityCirnoDiamondBlizzard) && p.Revealed
-}
-
-// execForceAttack 报告玩家是否因装备（如「不死『火の鳥 -鳳翼天翔-』」）而必须攻击。
-func (r *runner) execForceAttack(p *model.Player) bool {
-	return r.engine.content.EquipmentForcesAttack(p)
 }
 
 // sameTargetSet 报告 targets 与 want 是否为同一集合（忽略顺序、不允许重复）。

@@ -12,6 +12,7 @@ const (
 	PromptChooseMode      PromptKind = "choose_mode"       // 永远亭：造成伤害 / 回复
 	PromptChooseEquipment PromptKind = "choose_equipment"  // 夺取装备 / 战利品：选一件
 	PromptChooseDice      PromptKind = "choose_dice"       // 灵梦改骰：选骰子与点数
+	PromptRollDice        PromptKind = "roll_dice"         // 必须由持有者确认后掷骰，不选择骰目
 	PromptYesNo           PromptKind = "yes_no"            // 是否发动可选能力
 	PromptKleinResolve    PromptKind = "klein_resolve"     // 命莲寺卡：遵从 / 宣言「什么都不会发生」
 )
@@ -34,7 +35,7 @@ type DiceChoice struct {
 type OptionValue struct {
 	Int  *int        `json:"int,omitempty"`  // choose_place / choose_place_card：场所格编号
 	Str  string      `json:"str,omitempty"`  // choose_player / choose_deck / choose_mode / choose_equipment / klein_resolve
-	Bool *bool       `json:"bool,omitempty"` // yes_no
+	Bool *bool       `json:"bool,omitempty"` // yes_no / roll_dice（只能为 true）
 	Dice *DiceChoice `json:"dice,omitempty"` // choose_dice
 }
 
@@ -44,20 +45,31 @@ type Option struct {
 	Label string      `json:"label"` // 面向玩家的显示文本
 }
 
-// PromptContext 是待处理选择的展示上下文。
-//
-// 注意事项：字段按各 prompt 的展示需要增补，全部可选；不使用 map[string]any（DESIGN 4.3）。
+// MoveRoll 把灵摆候选目的地与产生它的骰目绑定，供回应后记录正确的移动事件。
+type MoveRoll struct {
+	Slot int `json:"slot"`
+	D4   int `json:"d4"`
+	D6   int `json:"d6"`
+}
+
+// PromptContext 保存跨多步选择继续结算所需的强类型上下文。
 type PromptContext struct {
-	Ability    string   `json:"ability,omitempty"`    // yes_no：询问的能力 id
-	Card       *CardRef `json:"card,omitempty"`       // klein_resolve：卡面（仅当事人可见）
-	Player     string   `json:"player,omitempty"`     // 相关玩家 id
-	Candidates []string `json:"candidates,omitempty"` // 候选 id（玩家 id 或卡牌 id）
-	Place      string   `json:"place,omitempty"`      // 相关场所 id
-	Slot       *int     `json:"slot,omitempty"`       // 相关场所格（如当前所在格）
-	D4         int      `json:"d4,omitempty"`         // choose_dice：改骰前已掷出的四面骰
-	D6         int      `json:"d6,omitempty"`         // choose_dice：改骰前已掷出的六面骰
-	Reason     string   `json:"reason,omitempty"`     // 提问原因的简短标识（供前端本地化）
-	Handler    string   `json:"handler,omitempty"`    // card_effect：回应后要回到的卡牌 handler id
+	Ability    string            `json:"ability,omitempty"`
+	Card       *CardRef          `json:"card,omitempty"`
+	Owner      string            `json:"owner,omitempty"`  // 卡牌效果原始持有者；可与回答者不同
+	Player     string            `json:"player,omitempty"` // 相关玩家 id
+	Candidates []string          `json:"candidates,omitempty"`
+	Place      string            `json:"place,omitempty"`
+	Slot       *int              `json:"slot,omitempty"`
+	D4         int               `json:"d4,omitempty"`
+	D6         int               `json:"d6,omitempty"`
+	Amount     int               `json:"amount,omitempty"`
+	By         string            `json:"by,omitempty"`
+	Effect     string            `json:"effect,omitempty"`
+	Reason     string            `json:"reason,omitempty"`
+	Handler    string            `json:"handler,omitempty"`
+	Params     map[string]string `json:"params,omitempty"`     // 卡牌多步选择已收集的参数
+	MoveRolls  []MoveRoll        `json:"move_rolls,omitempty"` // 灵摆各目的地对应的骰目
 }
 
 // Pending 是当前阻塞等待的玩家选择；同一时刻最多 1 个（DESIGN 4.3）。

@@ -6,7 +6,7 @@ import (
 	"touranki-core/internal/model"
 )
 
-// handleParseeJealousy 实现帕露希「花咲爷『華やかなる仁者への嫉妬』」（规则 §四）。
+// handleParseeJealousy 实现帕露西「花咲爷『華やかなる仁者への嫉妬』」（规则 §四）。
 //
 // 效果：自己的伤害不是全体角色中最低时，在自己回合开始时回复 1 点伤害（每回合一次）。
 func handleParseeJealousy(effects Effects, owner string, _ map[string]string) error {
@@ -30,37 +30,36 @@ func handleEirinChuutenNoTenchi(effects Effects, owner string, _ map[string]stri
 	return nil
 }
 
-// handleEirinLifeGame 实现永琳「蘇活『生命遊戯 -ライフゲーム-』」（规则 §四）。
+// handleEirinLifeGame 实现永琳「苏活『生命游戏』」（1 次）。
 //
-// 效果：把 1 名角色的伤害变为 7（1 次）。目标通过 AskPlayer 选择。
+// 效果：在自己的回合内把 1 名角色的伤害值变为 7。
 func handleEirinLifeGame(effects Effects, owner string, params map[string]string) error {
 	target := params["target"]
 	if target == "" {
 		return effects.AskPlayer(owner, AbilityEirinLifeGame,
-			"选择 1 名角色，把其伤害变为 7", alivePlayerIDs(effects.Game()))
+			"选择 1 名角色，把其伤害值变为 7", alivePlayerIDs(effects.Game()))
 	}
-
 	player := effects.Player(target)
 	if player == nil || !player.Alive {
 		return fmt.Errorf("%w: eirin life game: target %q", ErrIllegalAbility, target)
 	}
 	effects.AddUse(AbilityEirinLifeGame)
+	return effects.SetDamage(target, lifeGameDamage, model.CauseAbility, owner)
+}
 
-	switch {
-	case player.Damage > lifeGameDamage:
-		return effects.Heal(target, player.Damage-lifeGameDamage, model.CauseAbility, owner)
-	case player.Damage < lifeGameDamage:
-		return effects.Damage(target, lifeGameDamage-player.Damage, model.CauseAbility, owner)
+// handleCirnoFreezeAtmosphere 公开琪露诺并把伤害值重置为 0。
+func handleCirnoFreezeAtmosphere(effects Effects, owner string, _ map[string]string) error {
+	player := effects.Player(owner)
+	if player == nil || !player.Alive || player.Damage < 9 {
+		return fmt.Errorf("%w: freeze atmosphere: owner %q", ErrIllegalAbility, owner)
 	}
-	// 伤害已经是 7：效果已使用但数值不变。
-	effects.Emit(model.EventHeal, model.EventData{
-		Player: target,
-		Amount: model.Ptr(0),
-		Cause:  model.CauseAbility,
-		By:     owner,
-		After:  model.Ptr(player.Damage),
-	})
-	return nil
+	effects.AddUse(AbilityCirnoFreezeAtmosphere)
+	if !player.Revealed {
+		if err := effects.Reveal(owner); err != nil {
+			return err
+		}
+	}
+	return effects.Heal(owner, player.Damage, model.CauseAbility, owner)
 }
 
 // handleKomachiHiganRetour 实现小町「死神『ヒガンル トゥール』」（规则 §四）。
@@ -99,7 +98,7 @@ func roleHPOf(roleID string) int {
 	return role.HP
 }
 
-// hasLowerDamage 报告除 self 之外是否有人伤害更低（帕露希的条件：自己的伤害不是全体最低）。
+// hasLowerDamage 报告除 self 之外是否有人伤害更低（帕露西的条件：自己的伤害不是全体最低）。
 func hasLowerDamage(game *model.Game, self *model.Player) bool {
 	if game == nil {
 		return false
@@ -115,7 +114,7 @@ func hasLowerDamage(game *model.Game, self *model.Player) bool {
 	return false
 }
 
-// parseeJealousyAvailable 是帕露希「嫉妒」的附加可用性：自己的伤害不是全体角色中最低。
+// parseeJealousyAvailable 是帕露西「嫉妒」的附加可用性：自己的伤害不是全体角色中最低。
 func parseeJealousyAvailable(game *model.Game, owner string) bool {
 	self := findPlayer(game, owner)
 	if self == nil {

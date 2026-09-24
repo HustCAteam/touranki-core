@@ -71,7 +71,7 @@ func (r *runner) runTurnStartCard(player, cardID string) error {
 	if !ok || card.Equip == nil || card.Equip.TurnStart == "" {
 		return nil
 	}
-	return r.applyCardHandler(card, card.Equip.TurnStart, player, "")
+	return r.applyCardHandler(card, card.Equip.TurnStart, player, nil)
 }
 
 func (r *runner) stepTurnStart(idx int, frame model.Frame) (frameStatus, error) {
@@ -83,7 +83,7 @@ func (r *runner) stepTurnStart(idx int, frame model.Frame) (frameStatus, error) 
 			Player: frame.Player,
 			Round:  r.game.Round,
 		})
-		// 每回合一次的能力计数在自己回合开始时重置（如帕露希「嫉妒」）。
+		// 每回合一次的能力计数在自己回合开始时重置（如帕露西「嫉妒」）。
 		if p := playerByID(r.game, frame.Player); p != nil {
 			r.resetTurnUses(p)
 		}
@@ -117,13 +117,16 @@ func (r *runner) stepTurnStart(idx int, frame model.Frame) (frameStatus, error) 
 
 // stepTurnEnd 处理回合结束：发出 turn_ended 后交给额外回合帧决定续接还是换人。
 func (r *runner) stepTurnEnd(frame model.Frame) (frameStatus, error) {
+	if player := playerByID(r.game, frame.Player); player != nil {
+		player.RevealPermission = false
+	}
 	r.emit(model.EventTurnEnded, model.VisibilityPublic, nil, model.EventData{Player: frame.Player})
 	r.popFrame()
 	r.pushFrame(model.Frame{Kind: model.FrameExtraTurn, Player: frame.Player})
 	return frameBusy, nil
 }
 
-// stepExtraTurn 处理回合切换：有待执行的额外回合时由同一玩家继续，否则轮到下一位存活玩家。
+// stepExtraTurn 先执行当前玩家自己的额外回合，再执行 Rising Game 插入的其他玩家回合。
 func (r *runner) stepExtraTurn() (frameStatus, error) {
 	frame := r.top()
 	r.popFrame()
@@ -137,7 +140,29 @@ func (r *runner) stepExtraTurn() (frameStatus, error) {
 		r.startTurn(frame.Player)
 		return frameBusy, nil
 	}
+	for len(r.game.Turn.ExtraTurnQueue) > 0 {
+		playerID := r.game.Turn.ExtraTurnQueue[0]
+		r.game.Turn.ExtraTurnQueue = r.game.Turn.ExtraTurnQueue[1:]
+		player := playerByID(r.game, playerID)
+		if player == nil || !player.Alive {
+			continue
+		}
+		if r.game.Turn.ExtraTurnResume == "" {
+			r.game.Turn.ExtraTurnResume = frame.Player
+		}
+		r.emit(model.EventExtraTurn, model.VisibilityPublic, nil, model.EventData{
+			Player: playerID,
+			Round:  r.game.Round,
+		})
+		r.startTurn(playerID)
+		return frameBusy, nil
+	}
 
+	if resume := r.game.Turn.ExtraTurnResume; resume != "" {
+		r.game.Turn.ExtraTurnResume = ""
+		r.advanceTurnFrom(resume)
+		return frameBusy, nil
+	}
 	r.advanceTurn()
 	return frameBusy, nil
 }
@@ -168,12 +193,14 @@ func (r *runner) startTurn(player string) {
 	r.pushFrame(model.Frame{Kind: model.FrameTurn, Player: player})
 }
 
-// advanceTurn 把回合交给下一位存活玩家；绕过一轮时推进轮次。
+// advanceTurn 把回合交给当前玩家之后的下一位存活玩家。
 func (r *runner) advanceTurn() {
-	current := r.game.Turn.Player
+	r.advanceTurnFrom(r.game.Turn.Player)
+}
+
+func (r *runner) advanceTurnFrom(current string) {
 	next := r.nextAlivePlayer(current)
 	if next == "" {
-		// 防御：只剩下自己时继续由自己行动；理论上胜负检查会先结束对局。
 		next = current
 	}
 	if seatOf(r.game, next) <= seatOf(r.game, current) {

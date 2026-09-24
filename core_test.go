@@ -34,6 +34,33 @@ func handle(t *testing.T, core *tourankicore.Core, request string) proto.Respons
 	return response
 }
 
+// settleStart 回应所有开局落位与回合开始询问，返回稳定的移动步骤状态。
+func settleStart(t *testing.T, core *tourankicore.Core, response proto.Response) proto.Response {
+	t.Helper()
+	for i := 0; response.Pending != nil; i++ {
+		if i > 16 {
+			t.Fatalf("start prompts did not settle: %+v", response.Pending)
+		}
+		pending := response.Pending
+		action := `{"type":"pass","prompt_id":"` + pending.PromptID + `"}`
+		if !pending.AllowPass {
+			if len(pending.Options) == 0 {
+				t.Fatalf("pending has no option: %+v", pending)
+			}
+			value, err := json.Marshal(pending.Options[0].Value)
+			if err != nil {
+				t.Fatalf("marshal pending option: %v", err)
+			}
+			action = `{"type":"respond","prompt_id":"` + pending.PromptID + `","value":` + string(value) + `}`
+		}
+		response = handle(t, core, `{"protocol":1,"request_id":"settle-`+string(rune('a'+i))+`","game_id":"g-1","from":"`+pending.Player+`","action":`+action+`}`)
+		if !response.OK {
+			t.Fatalf("settle start prompt: %+v", response.Error)
+		}
+	}
+	return response
+}
+
 // createRequest 是 Core README 4.3 的建局请求（seed 固定，便于复现）。
 const createRequest = `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create",
  "players":[{"id":"p-1","name":"A","seat":0},{"id":"p-2","name":"B","seat":1},{"id":"p-3","name":"C","seat":2}],
@@ -79,31 +106,24 @@ func TestHandle_CreateStartMove(t *testing.T) {
 
 	var turnPlayer string
 	t.Run("start", func(t *testing.T) {
-		response := handle(t, core, `{"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}`)
-		if !response.OK {
-			t.Fatalf("start failed: %+v", response.Error)
+		started := handle(t, core, `{"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}`)
+		if !started.OK {
+			t.Fatalf("start failed: %+v", started.Error)
 		}
-		if response.Seq != 1 {
-			t.Errorf("seq = %d, want 1", response.Seq)
+		if started.Seq != 1 {
+			t.Errorf("initial start seq = %d, want 1", started.Seq)
 		}
+		if len(started.Events) == 0 || started.Events[0].Type != "game_started" {
+			t.Errorf("events = %+v, want game_started first", started.Events)
+		}
+
+		response := settleStart(t, core, started)
 		if response.State == nil || response.State.Phase != "running" {
-			t.Fatalf("state = %+v, want running", response.State)
+			t.Fatalf("state = %+v, want phase running", response.State)
 		}
 		turnPlayer = response.State.Turn.Player
-		// 先手角色的能力在回合开始时询问（是否使用特殊能力？）；协议测试只关心「进入移动步骤」，
-		// 因此先把能力窗关掉，再看步骤。
-		if response.Pending != nil {
-			decline := handle(t, core, `{"protocol":1,"request_id":"r-2b","game_id":"g-1","from":"`+turnPlayer+`","action":{"type":"pass","prompt_id":"`+response.Pending.PromptID+`"}}`)
-			if !decline.OK {
-				t.Fatalf("decline ability: %+v", decline.Error)
-			}
-			response = decline
-		}
 		if response.State.Turn.Step != "move" {
 			t.Errorf("step = %q, want move", response.State.Turn.Step)
-		}
-		if len(response.Events) == 0 || response.Events[0].Type != "game_started" {
-			t.Errorf("events = %+v, want game_started first", response.Events)
 		}
 		for id, view := range response.Views {
 			if view.Private.RoleCard == nil {
@@ -154,50 +174,35 @@ func TestHandle_CreateStartMove(t *testing.T) {
 	})
 }
 
-// createRequestSeed 与 README 6 同形（同一种子）：
-// 该种子下先手为 p-3，且其第一次移动会掷出合计 7（回归用：需覆盖 JSON 往返后的 respond）。
-const createRequestSeed = `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create",
- "players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],
- "ruleset":{"mode":"normal","abilities":true},"seed":55}}`
-
+// TestHandle_ChoosePlaceRoundTrip 验证开局合计 7 的地点选择可以经过 JSON 编解码后提交。
 func TestHandle_ChoosePlaceRoundTrip(t *testing.T) {
 	core := newCore(t)
-
-	if response := handle(t, core, createRequestSeed); !response.OK {
+	if response := handle(t, core, createRequest); !response.OK {
 		t.Fatalf("create: %+v", response.Error)
 	}
-	start := handle(t, core, `{"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}`)
-	if !start.OK {
-		t.Fatalf("start: %+v", start.Error)
+	started := handle(t, core, `{"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}`)
+	if !started.OK {
+		t.Fatalf("start: %+v", started.Error)
 	}
-	turn := start.State.Turn.Player
-
-	moved := handle(t, core, `{"protocol":1,"request_id":"r-3","game_id":"g-1","from":"`+turn+`","action":{"type":"move","mode":"dice"}}`)
-	if !moved.OK {
-		t.Fatalf("move: %+v", moved.Error)
-	}
-	if moved.Pending == nil || moved.Pending.Kind != proto.PromptChoosePlace {
-		t.Fatalf("pending = %+v, want choose_place (seed 55 的第一次移动掷出 7)", moved.Pending)
+	if started.Pending == nil || started.Pending.Kind != proto.PromptChoosePlace {
+		t.Fatalf("pending = %+v, want opening choose_place", started.Pending)
 	}
 
-	// 回应的取值经过 JSON 编解码（与 Server / 前端一致），不得被误判为 INVALID_OPTION。
-	option := moved.Pending.Options[1]
-	raw, err := json.Marshal(option.Value)
+	pending := started.Pending
+	raw, err := json.Marshal(pending.Options[1].Value)
 	if err != nil {
 		t.Fatalf("marshal option: %v", err)
 	}
-	request := `{"protocol":1,"request_id":"r-4","game_id":"g-1","from":"` + turn +
-		`","action":{"type":"respond","prompt_id":"` + moved.Pending.PromptID + `","value":` + string(raw) + `}}`
-
+	request := `{"protocol":1,"request_id":"r-3","game_id":"g-1","from":"` + pending.Player +
+		`","action":{"type":"respond","prompt_id":"` + pending.PromptID + `","value":` + string(raw) + `}}`
 	response := handle(t, core, request)
 	if !response.OK {
 		t.Fatalf("respond: %+v", response.Error)
 	}
-	if response.Pending != nil {
-		t.Errorf("pending = %+v, want nil", response.Pending)
-	}
-	if response.State.Turn.Step != "area" {
-		t.Errorf("step = %q, want area", response.State.Turn.Step)
+
+	response = settleStart(t, core, response)
+	if response.State.Turn.Step != "move" {
+		t.Errorf("step = %q, want move", response.State.Turn.Step)
 	}
 }
 
@@ -223,14 +228,8 @@ func TestHandle_Errors(t *testing.T) {
 
 	handle(t, core, createRequest)
 	start := handle(t, core, `{"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}`)
+	start = settleStart(t, core, start)
 	turn := start.State.Turn.Player
-	// 先手角色可能带回合开始能力窗；关掉它，后续用例的「移动步骤」前提才成立。
-	if start.Pending != nil {
-		declined := handle(t, core, `{"protocol":1,"request_id":"r-2b","game_id":"g-1","from":"`+turn+`","action":{"type":"pass","prompt_id":"`+start.Pending.PromptID+`"}}`)
-		if !declined.OK {
-			t.Fatalf("decline ability: %+v", declined.Error)
-		}
-	}
 
 	t.Run("not_your_turn", func(t *testing.T) {
 		other := "p-1"

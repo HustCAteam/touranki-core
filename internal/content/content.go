@@ -84,7 +84,7 @@ func (s *Set) CardHandler(id string) (CardHandler, bool) {
 	return handler, ok
 }
 
-// EquipmentBonus 汇总玩家全部装备的伤害加算（Q1：多件叠加）；玩家为空时返回 0。
+// EquipmentBonus 汇总攻击伤害修正。冈格尼尔的 +2 仅对已公开的自机或蕾米莉亚生效。
 func (s *Set) EquipmentBonus(p *model.Player) int {
 	if p == nil {
 		return 0
@@ -96,20 +96,52 @@ func (s *Set) EquipmentBonus(p *model.Player) int {
 			continue
 		}
 		bonus += card.Equip.DamageBonus
+		if cardID == model.CardGungnir && p.Revealed && s.gungnirEligible(p) {
+			bonus += 2
+		}
 	}
 	return bonus
 }
 
-// EquipmentForcesAttack 报告玩家是否因装备（如「不死『火の鳥 -鳳翼天翔-』」）而必须攻击。
-//
-// 注意事项：琪露诺公开身份后的强制攻击属于能力，不在此处（Phase 7）。
+// EquipmentDamageTaken 汇总玩家受到攻击时的伤害修正。
+func (s *Set) EquipmentDamageTaken(p *model.Player) int {
+	modifier := 0
+	if p != nil {
+		for _, cardID := range p.Equipment {
+			if card, ok := s.Cards[cardID]; ok && card.Equip != nil {
+				modifier += card.Equip.DamageTaken
+			}
+		}
+	}
+	return modifier
+}
+
+func (s *Set) gungnirEligible(p *model.Player) bool {
+	if p.Role == model.RoleRemilia {
+		return true
+	}
+	role, ok := s.Roles[p.Role]
+	return ok && role.Camp == model.CampJiki
+}
+
 func (s *Set) EquipmentForcesAttack(p *model.Player) bool {
 	return s.anyEquipment(p, func(e *model.EquipEffect) bool { return e.ForceAttack })
 }
 
-// EquipmentAttacksAllInRange 报告玩家的攻击是否覆盖射程内的全体玩家（「歌仙与动物」）。
+func (s *Set) EquipmentUsesD4(p *model.Player) bool {
+	return s.anyEquipment(p, func(e *model.EquipEffect) bool { return e.AttackD4 })
+}
+
+func (s *Set) EquipmentInvertsRange(p *model.Player) bool {
+	return s.anyEquipment(p, func(e *model.EquipEffect) bool { return e.InvertRange })
+}
+
 func (s *Set) EquipmentAttacksAllInRange(p *model.Player) bool {
 	return s.anyEquipment(p, func(e *model.EquipEffect) bool { return e.AttackAll })
+}
+
+func (s *Set) EquipmentAllAttackHurtsSelf(p *model.Player) bool {
+	return s.anyEquipment(p, func(e *model.EquipEffect) bool { return e.AttackAllSelfDamage })
 }
 
 // OptionalEquipment 返回玩家持有的「可由自己决定是否发动」的装备 id 列表，按持有顺序排列（Q5：仅怀表）。

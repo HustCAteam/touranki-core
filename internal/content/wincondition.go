@@ -1,17 +1,21 @@
 package content
 
-import "touranki-core/internal/model"
+import (
+	"fmt"
+
+	"touranki-core/internal/model"
+)
 
 // winConditionTexts 是各角色胜利条件的玩家可见文本（来源：规则 §一 与 §四）。
 //
 // 注意事项：文本按角色 id 索引，与 model.Role.WinCond 的求值器 id 一一对应（G-6：面向玩家的文本集中在此）。
 var winConditionTexts = map[string]string{
 	model.RoleCirno:   "活到游戏结束",
-	model.RoleKaguya:  "持有 4 种以上的装备品",
-	model.RoleKomachi: "以自己的攻击使 3 名以上角色死亡",
+	model.RoleKaguya:  "持有 4 件以上装备品",
+	model.RoleKomachi: "至少三分之一玩家死亡后，以自己的攻击使任意角色死亡",
 	model.RoleEirin:   "你右手边的玩家获胜",
-	model.RoleKanako:  "以自己的攻击使 HP 13 以上的角色死亡",
-	model.RoleParsee:  "你最先死亡，或未死亡的角色只剩下你与另外 1 人",
+	model.RoleKanako:  "以自己的攻击使最大 HP 13 以上的角色死亡，或游戏结束时位于守矢神社",
+	model.RoleParsee:  "你最先死亡，或存活到场上只剩 2 人",
 	model.RoleReimu:   "消灭 BOSS 阵营的全部成员",
 	model.RoleMarisa:  "消灭 BOSS 阵营的全部成员",
 	model.RoleSakuya:  "消灭 BOSS 阵营的全部成员",
@@ -39,9 +43,7 @@ func WinConditionText(roleID string, rs model.Ruleset, playerCount int) string {
 			return "持有 3 种以上的装备品"
 		}
 	case model.RoleKomachi:
-		if rs.HimeKomeApplies(playerCount) {
-			return "以自己的攻击使 2 名以上角色死亡"
-		}
+		return fmt.Sprintf("至少 %d 名角色死亡后，以自己的攻击使任意角色死亡", playerCount/3)
 	}
 	return winConditionTexts[roleID]
 }

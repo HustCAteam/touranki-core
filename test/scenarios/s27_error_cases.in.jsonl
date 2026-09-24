@@ -1,13 +1,13 @@
 {"protocol": 1, "request_id": "s27-0", "game_id": null, "action": {"type": "state"}}
-{"protocol": 1, "request_id": "s27-1", "game_id": "g-1", "action": {"type": "create", "players": [{"id": "p-1", "name": "A"}, {"id": "p-2", "name": "B"}, {"id": "p-3", "name": "C"}], "ruleset": {"mode": "normal", "abilities": true}, "seed": 55}}
+{"protocol": 1, "request_id": "s27-1", "game_id": "g-1", "action": {"type": "create", "players": [{"id": "p-1", "name": "A"}, {"id": "p-2", "name": "B"}, {"id": "p-3", "name": "C"}], "ruleset": {"mode": "normal", "abilities": true}, "seed": 51}}
 {"protocol": 1, "request_id": "s27-2", "game_id": "g-404", "action": {"type": "state"}}
 {"protocol": 1, "request_id": "s27-3", "game_id": "g-1", "action": {"type": "start"}}
 {"protocol": 1, "request_id": "s27-4", "game_id": "g-1", "action": {"type": "move", "mode": "dice"}, "from": "p-1"}
 {"protocol": 1, "request_id": "s27-5", "game_id": "g-1", "action": {"type": "move", "mode": "dice"}, "from": "p-3"}
-{"protocol": 1, "request_id": "s27-6", "game_id": "g-1", "action": {"type": "respond", "prompt_id": "pr-99", "value": 0}, "from": "p-3"}
+{"action":{"prompt_id":"pr-99","type":"respond","value":0},"from":"p-3","game_id":"g-1","protocol":1,"request_id":"s27-6"}
 {"protocol": 1, "request_id": "s27-7", "game_id": "g-1", "action": {"type": "respond", "prompt_id": "pr-1", "value": 99}, "from": "p-3"}
-{"protocol": 1, "request_id": "s27-8", "game_id": "g-1", "action": {"type": "respond", "prompt_id": "pr-1", "value": 2}, "from": "p-3"}
+{"action":{"prompt_id":"pr-1","type":"respond","value":1},"from":"p-3","game_id":"g-1","protocol":1,"request_id":"s27-8"}
 {"protocol": 1, "request_id": "s27-9", "game_id": "g-1", "action": {"type": "state"}}
-{"protocol": 1, "request_id": "s27-10", "game_id": "g-1", "action": {"type": "respond", "prompt_id": "pr-1", "value": 0}, "from": "p-3"}
+{"action":{"prompt_id":"pr-1","type":"respond","value":0},"from":"p-3","game_id":"g-1","protocol":1,"request_id":"s27-10"}
 {"protocol": 1, "request_id": "s27-11", "game_id": "g-1", "action": {"type": "area", "place": "eientei", "target": "p-1", "mode": "damage"}, "from": "p-3"}
 {"protocol": 1, "request_id": "s27-12", "game_id": "g-1", "action": {"type": "teleport"}, "from": "p-3"}

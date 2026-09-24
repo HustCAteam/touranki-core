@@ -90,6 +90,12 @@ func TestMove_DiceMove(t *testing.T) {
 func TestMove_ChoosePlacePrompt(t *testing.T) {
 	e, g := findSeedForChoosePlace(t)
 	seqBeforeRespond := g.Seq
+	rngBeforeRespond := g.RNG
+	rolled := lastEventOf(g.Events, model.EventDiceRolled)
+	if rolled == nil || rolled.Seq != g.Seq || rolled.Data.Sum != 7 ||
+		rolled.Data.Player != g.Turn.Player || rolled.Data.Cause != model.CauseMove {
+		t.Fatalf("seven must already be public before choosing: %+v", rolled)
+	}
 
 	pending := g.Pending
 	if pending.Kind != model.PromptChoosePlace {
@@ -131,6 +137,10 @@ func TestMove_ChoosePlacePrompt(t *testing.T) {
 		PromptID: pending.ID,
 		Value:    pending.Options[0].Value,
 	})
+	if g.RNG != rngBeforeRespond {
+		t.Errorf("choosing a destination consumed RNG: before=%+v after=%+v", rngBeforeRespond, g.RNG)
+	}
+	assertEventCount(t, events, model.EventDiceRolled, 0)
 
 	if g.Pending != nil {
 		t.Errorf("pending = %+v, want nil after respond", g.Pending)

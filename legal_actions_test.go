@@ -294,15 +294,14 @@ func onlyTypes(t *testing.T, actions []tourankicore.LegalAction, allowed ...stri
 	}
 }
 
-// TestLegalActions_MoveStep 覆盖移动步骤：掷骰必给，相邻移动按角色能力给。
+// TestLegalActions_MoveStep 覆盖移动步骤：掷骰必给，灵梦的「梦想封印 瞬」提供相邻移动。
 func TestLegalActions_MoveStep(t *testing.T) {
 	fixture := newLegalFixture(t)
 
-	t.Run("有相邻移动能力时每个相邻场所格一条", func(t *testing.T) {
+	t.Run("灵梦未使用瞬时可移动到相邻场所", func(t *testing.T) {
 		game := fixture.patch(t, func(game *model.Game) {
 			settle(game)
-			// 八云紫「神隐」：公开后可用相邻移动（规则 §四）。
-			game.Players[0].Role = model.RoleYukari
+			game.Players[0].Role = model.RoleReimu
 			game.Players[0].Revealed = true
 			game.Players[0].Slot = 0
 		})
@@ -311,13 +310,13 @@ func TestLegalActions_MoveStep(t *testing.T) {
 		has(t, actions, tourankicore.LegalAction{Type: "move", Mode: "dice"})
 
 		partner := partnerSlot(t, game, 0)
-		has(t, actions, tourankicore.LegalAction{Type: "move", Mode: "adjacent", Slot: model.Ptr(partner)})
-		lacks(t, actions, tourankicore.LegalAction{Type: "move", Mode: "adjacent", Slot: model.Ptr(0)})
+		has(t, actions, tourankicore.LegalAction{Type: "move", Mode: "adjacent", Slot: new(partner)})
+		lacks(t, actions, tourankicore.LegalAction{Type: "move", Mode: "adjacent", Slot: new(0)})
 		for slot := range game.Board.Places {
 			if slot == partner {
 				continue
 			}
-			lacks(t, actions, tourankicore.LegalAction{Type: "move", Mode: "adjacent", Slot: model.Ptr(slot)})
+			lacks(t, actions, tourankicore.LegalAction{Type: "move", Mode: "adjacent", Slot: new(slot)})
 		}
 
 		// 移动是必须的；也不是场所行动步骤。
@@ -336,7 +335,7 @@ func TestLegalActions_MoveStep(t *testing.T) {
 
 		has(t, actions, tourankicore.LegalAction{Type: "move", Mode: "dice"})
 		for slot := range game.Board.Places {
-			lacks(t, actions, tourankicore.LegalAction{Type: "move", Mode: "adjacent", Slot: model.Ptr(slot)})
+			lacks(t, actions, tourankicore.LegalAction{Type: "move", Mode: "adjacent", Slot: new(slot)})
 		}
 		// 未公开且没有公开限制：可以公开自己的角色卡。
 		has(t, actions, tourankicore.LegalAction{Type: "reveal"})
@@ -454,17 +453,31 @@ func TestLegalActions_AttackStep(t *testing.T) {
 		has(t, actions, tourankicore.LegalAction{Type: "pass"})
 	})
 
-	t.Run("歌仙与动物：必须正好命中射程内全体", func(t *testing.T) {
+	t.Run("歌仙与动物：只能攻击通常射程外目标", func(t *testing.T) {
 		fixture.patch(t, func(game *model.Game) {
 			secondRound(game)
-			game.Players[2].Slot = 0
-			game.Players[0].Equipment = []string{"moriya_poet_and_animal"}
+			game.Players[0].Equipment = []string{model.CardPoetAndAnimal}
 		})
 		actions := fixture.enumerate(t, "p-1")
 
-		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2", "p-3"}})
+		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-3"}})
 		lacks(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2"}})
-		// 歌仙与动物只改目标集合，不强制攻击：仍可放弃。
+		has(t, actions, tourankicore.LegalAction{Type: "pass"})
+	})
+
+	t.Run("Master Spark：普通单目标与显式全体模式并存", func(t *testing.T) {
+		fixture.patch(t, func(game *model.Game) {
+			secondRound(game)
+			game.Players[2].Slot = 0
+			game.Players[0].Equipment = []string{model.CardMasterSpark}
+		})
+		actions := fixture.enumerate(t, "p-1")
+
+		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-2"}})
+		has(t, actions, tourankicore.LegalAction{Type: "attack", Targets: []string{"p-3"}})
+		has(t, actions, tourankicore.LegalAction{
+			Type: "attack", Targets: []string{"p-2", "p-3"}, AttackAll: true,
+		})
 		has(t, actions, tourankicore.LegalAction{Type: "pass"})
 	})
 
@@ -507,8 +520,8 @@ func TestLegalActions_Pending(t *testing.T) {
 			Kind:   model.PromptChoosePlace,
 			Text:   "骰目合计为 7：请选择移动目的地",
 			Options: []model.Option{
-				{Value: model.OptionValue{Int: model.Ptr(3)}, Label: "命莲寺"},
-				{Value: model.OptionValue{Int: model.Ptr(4)}, Label: "守矢神社"},
+				{Value: model.OptionValue{Int: new(3)}, Label: "命莲寺"},
+				{Value: model.OptionValue{Int: new(4)}, Label: "守矢神社"},
 			},
 			Context: model.PromptContext{D4: 3, D6: 4},
 		}
@@ -559,10 +572,8 @@ func TestLegalActions_Pending(t *testing.T) {
 	})
 }
 
-// TestLegalActions_AbilityStep 覆盖特殊能力：此刻可用的能力，每个合法参数各一条。
-//
-// 注意事项：回合开始是引擎接受 ability 动作的唯一窗口（其他步骤 validateAbility 一律拒绝），
-// 因此这里把步骤摆到 turn_start；能力参数的形状由 handler 自己在副本上试跑回答。
+// TestLegalActions_AbilityStep 覆盖回合开始与自己回合内的主动能力；
+// 带参数能力由 handler 在状态副本上展开为可直接提交的完整动作。
 func TestLegalActions_AbilityStep(t *testing.T) {
 	fixture := newLegalFixture(t)
 
@@ -580,13 +591,18 @@ func TestLegalActions_AbilityStep(t *testing.T) {
 		actions := fixture.enumerate(t, "p-1")
 
 		onlyTypes(t, actions, "ability")
-		for _, target := range []string{"p-1", "p-2", "p-3"} {
+		for _, target := range []string{"p-2", "p-3"} {
 			has(t, actions, tourankicore.LegalAction{
 				Type:    "ability",
 				Ability: "marisa_master_spark",
 				Params:  map[string]string{"target": target},
 			})
 		}
+		lacks(t, actions, tourankicore.LegalAction{
+			Type:    "ability",
+			Ability: "marisa_master_spark",
+			Params:  map[string]string{"target": "p-1"},
+		})
 		// 不带参数会被引擎追问目标，因此不是一条「完整」的候选。
 		lacks(t, actions, tourankicore.LegalAction{Type: "ability", Ability: "marisa_master_spark"})
 		// 不是自己的角色能力。
@@ -613,17 +629,17 @@ func TestLegalActions_AbilityStep(t *testing.T) {
 		})
 	})
 
-	t.Run("两级参数：目标 + 效果", func(t *testing.T) {
+	t.Run("鵺能力：自己回合内选择其他目标，首次可伤害或回复", func(t *testing.T) {
 		fixture.patch(t, func(game *model.Game) {
-			turnStart(game)
-			// 封兽鵺「正体不明之种」：未公开也能使用能力。
+			settle(game)
+			game.Turn.Step = model.StepMove
 			game.Players[0].Role = model.RoleNue
 			game.Players[0].Revealed = false
 		})
 		actions := fixture.enumerate(t, "p-1")
 
-		onlyTypes(t, actions, "ability", "reveal")
-		for _, target := range []string{"p-1", "p-2", "p-3"} {
+		onlyTypes(t, actions, "ability", "move", "reveal")
+		for _, target := range []string{"p-2", "p-3"} {
 			for _, option := range []string{"damage", "heal"} {
 				has(t, actions, tourankicore.LegalAction{
 					Type:    "ability",
@@ -631,12 +647,11 @@ func TestLegalActions_AbilityStep(t *testing.T) {
 					Params:  map[string]string{"target": target, "option": option},
 				})
 			}
-			// 只给了目标：引擎还会追问效果。
-			lacks(t, actions, tourankicore.LegalAction{
-				Type:    "ability",
-				Ability: "nue_ryuuji_bow",
-				Params:  map[string]string{"target": target},
-			})
 		}
+		lacks(t, actions, tourankicore.LegalAction{
+			Type:    "ability",
+			Ability: "nue_ryuuji_bow",
+			Params:  map[string]string{"target": "p-1", "option": "damage"},
+		})
 	})
 }

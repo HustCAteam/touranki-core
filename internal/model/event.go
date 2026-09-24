@@ -18,6 +18,7 @@ const (
 	EventGameStarted     EventType = "game_started"     // 准备阶段完成，进入第一回合
 	EventTurnStarted     EventType = "turn_started"     // 回合开始
 	EventTurnEnded       EventType = "turn_ended"       // 回合结束
+	EventDiceRolled      EventType = "dice_rolled"      // 实际掷骰完成，先于目的地选择或攻击反应
 	EventMove            EventType = "move"             // 移动：骰目与去向
 	EventReroll          EventType = "reroll"           // 重掷：骰目落回自己所在场所，本次作废
 	EventCardDrawn       EventType = "card_drawn"       // 从博丽 / 守矢 / 人类村落指定的卡组抽卡
@@ -37,8 +38,10 @@ const (
 	EventGameOver        EventType = "game_over"        // 终局
 )
 
-// 伤害与回复的原因取值。
+// 伤害、回复与掷骰的原因取值。
 const (
+	CauseMove    = "move"    // 移动掷骰（包括灵摆与重掷）
+	CauseSetup   = "setup"   // 开局落位掷骰
 	CauseAttack  = "attack"  // 攻击结算
 	CauseAbility = "ability" // 特殊能力
 	CausePlace   = "place"   // 场所行动（永远亭）
@@ -94,9 +97,4 @@ type Event struct {
 	Visibility Visibility `json:"visibility"`
 	To         []string   `json:"to,omitempty"`
 	Data       EventData  `json:"data"`
-}
-
-// Ptr 返回 v 的指针，用于给 EventData 中「0 也有意义」的字段赋值。
-func Ptr[T any](v T) *T {
-	return &v
 }

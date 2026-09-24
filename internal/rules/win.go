@@ -7,8 +7,6 @@ const (
 	BossYajiumaDeathThreshold = 3  // BOSS 阵营条件：野次马阵营死亡人数下限
 	KaguyaEquipmentNormal     = 4  // 辉夜：持有装备件数下限
 	KaguyaEquipmentAdjust     = 3  // 辉夜（hime_kome_adjust 开启）
-	KomachiKillsNormal        = 3  // 小町：以攻击击杀人数下限
-	KomachiKillsAdjust        = 2  // 小町（hime_kome_adjust 开启）
 	KanakoKillMinHP           = 13 // 神奈子：需要击杀的 HP 下限
 	KanakoForcedRevealMaxHP   = 12 // 神奈子：击杀该 HP 以下角色时被迫公开
 	RemiliaRevealMinDamage    = 10 // 蕾米莉亚：可以主动公开所需的伤害下限
@@ -38,7 +36,7 @@ type Outcome struct {
 //   - Outcome：胜者列表与结束原因。
 //   - bool：是否有玩家达成胜利条件；false 时 Outcome 为零值。
 //
-// 注意事项：本函数是纯函数；委托型条件（永琳）沿链迭代到不动点，因此同一检查点可能产生多名胜者。
+// 注意事项：每名玩家的胜利条件独立求值；结束原因的固定顺序不限制胜者集合。
 func Evaluate(g *model.Game, roles map[string]model.Role, gameEnd bool) (Outcome, bool) {
 	if g == nil {
 		return Outcome{}, false
@@ -47,15 +45,15 @@ func Evaluate(g *model.Game, roles map[string]model.Role, gameEnd bool) (Outcome
 	winners := make(map[string]bool)
 	reason := ""
 
-	// 第一层：阵营条件。BOSS 与自机即使本人已死亡，只要所属阵营获胜就算胜利。
+	// 阵营条件独立累加；同时成立时沿用自机全灭、BOSS 全灭、野次马死亡的原因顺序。
 	if cp.campWipedOut(model.CampJiki) {
 		cp.addCamp(winners, model.CampBoss)
-		reason = model.ReasonBossAllDead
+		reason = model.ReasonJikiAllDead
 	}
 	if cp.campWipedOut(model.CampBoss) {
 		cp.addCamp(winners, model.CampJiki)
 		if reason == "" {
-			reason = model.ReasonJikiAllDead
+			reason = model.ReasonBossAllDead
 		}
 	}
 	if cp.deadCount(model.CampYajiuma) >= BossYajiumaDeathThreshold {
@@ -65,7 +63,7 @@ func Evaluate(g *model.Game, roles map[string]model.Role, gameEnd bool) (Outcome
 		}
 	}
 
-	// 第二层：野次马个人条件。
+	// 个人条件与阵营条件可同时成立，且不自动授予其他野次马胜利。
 	for _, p := range g.Players {
 		if p == nil || !cp.personalWin(p) {
 			continue
@@ -76,7 +74,7 @@ func Evaluate(g *model.Game, roles map[string]model.Role, gameEnd bool) (Outcome
 		}
 	}
 
-	// 第三层：跟随型条件迭代到不动点。
+	// 跟随型条件在全部直接胜者确定后迭代到不动点。
 	cp.resolveFollow(winners)
 
 	if len(winners) == 0 {
@@ -105,6 +103,9 @@ func CanReveal(g *model.Game, roles map[string]model.Role, playerID string) bool
 	}
 	role, ok := roles[p.Role]
 	if !ok || role.Reveal == "" {
+		return true
+	}
+	if p.HasEquipment(model.CardGungnir) && (role.Camp == model.CampJiki || p.Role == model.RoleRemilia) {
 		return true
 	}
 	switch role.Reveal {
@@ -170,9 +171,9 @@ func (cp *checkpoint) personalWin(p *model.Player) bool {
 		// 「活到游戏结束」：只有终局检查点才成立。
 		return cp.gameEnd && p.Alive
 	case model.WinKaguyaEquipment:
-		return equipmentKinds(p) >= cp.kaguyaThreshold()
+		return len(p.Equipment) >= cp.kaguyaThreshold()
 	case model.WinKomachiKills:
-		return p.KillCount() >= cp.komachiThreshold()
+		return cp.komachiQualifiedKill(p)
 	case model.WinKanakoHpKill:
 		return cp.kanakoKilledTarget(p) || (cp.gameEnd && cp.kanakoAtShrine(p))
 	case model.WinParseeFirstOrTwo:
@@ -187,14 +188,6 @@ func (cp *checkpoint) kaguyaThreshold() int {
 		return KaguyaEquipmentAdjust
 	}
 	return KaguyaEquipmentNormal
-}
-
-// komachiThreshold 返回小町需要的击杀人数（受 hime_kome_adjust 影响）。
-func (cp *checkpoint) komachiThreshold() int {
-	if cp.game.Ruleset.HimeKomeApplies(len(cp.game.Players)) {
-		return KomachiKillsAdjust
-	}
-	return KomachiKillsNormal
 }
 
 // deadCount 返回某阵营的死亡人数。
@@ -279,26 +272,36 @@ func (cp *checkpoint) kanakoKilledTarget(p *model.Player) bool {
 	return false
 }
 
-// kanakoAtShrine 报告「游戏结束时」神奈子是否满足场所条件（规则 §四・筒粥「神の粥」）。
-//
-// 默认要求身处守矢神社；若她未因公开限制被迫公开、且装备着オンバシラ，
-// 则放宽为「守矢神社的射程内」。
-//
-// 注意事项：这条追加条件是「神の粥」的效果，因此要求 abilities 开启且角色能力表里登记了它；
-// 否则神奈子的胜利条件只有「以攻击击杀 HP 13 以上的角色」（基础规则）。
+// kanakoAtShrine 报告终局时神奈子是否满足守矢神社场所条件。
+// 位于神社本身是基础胜利条件；能力开启、未被强制公开且持有扩展御柱时，扩大到神社所在领域。
 func (cp *checkpoint) kanakoAtShrine(p *model.Player) bool {
-	role, ok := cp.roleOf(p)
-	if !ok || !cp.game.Ruleset.Abilities || !hasAbility(role, model.AbilityKanakoKamiNoKayu) {
-		return false
-	}
 	shrine, ok := cp.game.Board.SlotOf(model.PlaceMoriya)
 	if !ok {
 		return false
 	}
-	if !p.ForcedReveal && p.HasEquipment(model.CardExpandedOnbashira) {
-		return InRange(cp.game.Board, p.Slot, shrine)
+	if p.Slot == shrine {
+		return true
 	}
-	return p.Slot == shrine
+	role, ok := cp.roleOf(p)
+	if !ok ||
+		!cp.game.Ruleset.Abilities ||
+		!hasAbility(role, model.AbilityKanakoKamiNoKayu) ||
+		p.ForcedReveal ||
+		!p.HasEquipment(model.CardExpandedOnbashira) {
+		return false
+	}
+	return InRange(cp.game.Board, p.Slot, shrine)
+}
+
+// komachiQualifiedKill 报告小町是否在至少 floor(玩家数/3) 人已经死亡后，以攻击造成过击杀。
+func (cp *checkpoint) komachiQualifiedKill(p *model.Player) bool {
+	threshold := len(cp.game.Players) / 3
+	for _, kill := range p.Kills {
+		if kill.PriorDeaths >= threshold {
+			return true
+		}
+	}
+	return false
 }
 
 // hasAbility 报告角色能力表里是否登记了给定能力 id。
@@ -311,7 +314,7 @@ func hasAbility(role model.Role, abilityID string) bool {
 	return false
 }
 
-// parseeDiedFirst 报告帕露希是否为对局中第一个死亡的角色。
+// parseeDiedFirst 报告帕露西是否为对局中第一个死亡的角色。
 func (cp *checkpoint) parseeDiedFirst(p *model.Player) bool {
 	if p.Alive {
 		return false
@@ -324,7 +327,7 @@ func (cp *checkpoint) parseeDiedFirst(p *model.Player) bool {
 	return false
 }
 
-// parseeLastTwo 报告是否「未死亡的角色只剩下帕露希与另外 1 人」。
+// parseeLastTwo 报告是否「未死亡的角色只剩下帕露西与另外 1 人」。
 func (cp *checkpoint) parseeLastTwo(p *model.Player) bool {
 	return p.Alive && cp.aliveCount() == 2
 }
@@ -388,15 +391,6 @@ func (cp *checkpoint) chainReachesWinner(start int, winners map[string]bool) boo
 		cur = next
 	}
 	return false
-}
-
-// equipmentKinds 返回玩家持有装备的种类数（同 id 只计一次）。
-func equipmentKinds(p *model.Player) int {
-	seen := make(map[string]bool, len(p.Equipment))
-	for _, id := range p.Equipment {
-		seen[id] = true
-	}
-	return len(seen)
 }
 
 // youmuDamageAllowsReveal 报告妖梦的伤害是否属于可主动公开的集合 4,5,6,8,9。

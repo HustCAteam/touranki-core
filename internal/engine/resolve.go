@@ -30,8 +30,9 @@ const (
 	stageTurnStartCards = "turn_start_cards" // 回合开始：正在触发装备型卡（如法力经典）
 	stageApplied        = "applied"          // 本帧的主体效果已施加，等后续帧结算完再弹出
 	stageCounter        = "counter"          // 伤害帧：反击询问已答复，接下来处理死亡
-	stageSanae          = "sanae"            // 攻击帧：待考虑早苗的重掷
+	stageSanae          = "sanae"            // 攻击帧：待询问早苗是否以回复替代攻击
 	stageSanaeAsk       = "sanae_ask"
+	stageVampire        = "vampire" // 攻击帧：蕾米莉亚在本次攻击造成伤害后回复
 	stageKomachi        = "komachi" // 攻击帧：待考虑小町的再攻击
 	stageKomachiAsk     = "komachi_ask"
 	stageReimu          = "reimu" // 攻击帧：待考虑灵梦改骰
@@ -41,13 +42,24 @@ const (
 
 // 能力效果引用的数值与标记。
 const (
-	freezeAtmosphereMinDamage = 9         // 琪露诺「冻符」：伤害 9 以上而死亡时公开并归零
-	vampireFantasyHeal        = 2         // 蕾米莉亚「吸血鬼幻想」：造成伤害时自回 2 点
-	attackModeCounter         = "counter" // 攻击帧标记：由反击 / 再攻击产生，不做射程校验
+	freezeAtmosphereMinDamage = 9              // 琪露诺「冻符」的发动阈值
+	vampireFantasyHeal        = 2              // 蕾米莉亚「吸血鬼幻想」的回复量
+	attackModeCounter         = "counter"      // 小町的再次攻击：保留装备效果
+	attackModeBareCounter     = "bare_counter" // 妖梦的反击：不使用装备效果
+	attackModeSanaeHeal       = "sanae_heal"   // 早苗以回复替代普通攻击
+	attackModeEquipmentAll    = "equipment_all"
 )
 
 // maxRunSteps 是调度循环的保险丝，防止帧逻辑写错时死循环；正常对局远达不到。
 const maxRunSteps = 100000
+
+type mirroredEffect struct {
+	kind   string
+	amount int
+	by     string
+	cause  string
+	player string
+}
 
 // runner 是一次 Do 调用的执行上下文：持有引擎、对局与本次操作的随机源。
 //
@@ -59,14 +71,19 @@ type runner struct {
 	steps  int
 
 	// useOwner 是当前正在执行的能力拥有者：handler 调用 AddUse 时用记次。
-	useOwner string
+	useOwner      string
+	abilityID     string
+	abilityParams map[string]string
 
-	// handlerID 是当前正在执行的卡牌 handler id：卡牌 handler 挂起询问（AskCardPlayer /
-	// AskCardEquipment）时记进 prompt 上下文，回应后据此回到同一个 handler。
-	//
-	// 注意事项：装备卡的「回合开始」效果（EquipEffect.TurnStart）与卡牌主效果是不同的
-	// handler，因此不能靠 Context.Card 里的 id 反查卡牌主 handler。
-	handlerID string
+	// handlerID / cardID / cardParams 保存当前卡牌 handler 的续接上下文。
+	// handler 挂起多步选择时，这些值会复制到 Pending；下一次请求由 Pending 恢复。
+	handlerID      string
+	cardID         string
+	cardOwner      string
+	cardParams     map[string]string
+	mirror         *mirroredEffect
+	bypassEirin    bool
+	suppressMirror bool
 }
 
 // newRunner 构造一次操作的执行上下文。
@@ -174,7 +191,7 @@ func (r *runner) setAmount(i, amount int) {
 	}
 }
 
-// setDice 设置第 i 帧记录的骰目（灵梦改骰 / 早苗重掷会改写）。
+// setDice 设置第 i 帧记录的攻击骰目（初次掷骰与灵梦改骰都会写入）。
 func (r *runner) setDice(i, d4, d6 int) {
 	if i >= 0 && i < len(r.game.Stack) {
 		r.game.Stack[i].D4 = d4
@@ -304,26 +321,21 @@ func (r *runner) damageWith(target string, amount int, cause, by string, d4, d6 
 	return nil
 }
 
-// applyDamage 施加伤害并记录事件，返回「是否达到死亡条件」；**不**压入死亡帧。
-//
-// 注意事项：分开的理由是攻击路径要在死亡处理之前插入「受到攻击伤害时」的反应能力（规则 §四・妖梦）；
-// 琪露诺的濒死归零也在这里处理，因此归零后不再算致死。
-func (r *runner) applyDamage(target string, amount int, cause, by string, d4, d6 int) (bool, error) {
+// applyDamage 施加伤害并记录事件，返回实际造成的伤害；不压入死亡帧。
+func (r *runner) applyDamage(target string, amount int, cause, by string, d4, d6 int) (int, error) {
 	p := playerByID(r.game, target)
 	if p == nil {
-		return false, fmt.Errorf("engine: damage %q: %w", target, ErrIllegalAction)
+		return 0, fmt.Errorf("engine: damage %q: %w", target, ErrIllegalAction)
 	}
-	if amount < 0 {
-		amount = 0
-	}
+	amount = r.effectiveDamage(p, amount, cause)
 
 	p.Damage += amount
 	data := model.EventData{
 		Player: target,
-		Amount: model.Ptr(amount),
+		Amount: new(amount),
 		Cause:  cause,
 		By:     by,
-		After:  model.Ptr(p.Damage),
+		After:  new(p.Damage),
 		D4:     d4,
 		D6:     d6,
 	}
@@ -331,12 +343,37 @@ func (r *runner) applyDamage(target string, amount int, cause, by string, d4, d6
 		data.Sum = d4 + d6
 	}
 	r.emit(model.EventDamage, model.VisibilityPublic, nil, data)
-
-	hp := r.roleHP(p)
-	if hp <= 0 || !p.Alive || p.Damage < hp {
-		return false, nil
+	r.recordEirinMirror("damage", target, amount, by, cause)
+	if cause == model.CauseAttack && amount > 0 {
+		r.markAttackDamage(by)
 	}
-	return !r.applyFreezeAtmosphere(p), nil
+	r.checkForcedReveal()
+	return amount, nil
+}
+
+// effectiveDamage 应用攻击减伤与按卡组免疫；返回最终记录到伤害值上的点数。
+func (r *runner) effectiveDamage(target *model.Player, amount int, cause string) int {
+	if amount < 0 {
+		amount = 0
+	}
+	if r.eirinImmune(target, cause) {
+		return 0
+	}
+	if cause == model.CauseAttack {
+		if target.AttackImmuneUntilMove {
+			return 0
+		}
+		amount += r.engine.content.EquipmentDamageTaken(target)
+	}
+	if cause == model.CauseCard && target.HasEquipment(model.CardOfferingBox) {
+		if card, ok := r.engine.content.Card(r.cardID); ok && card.Deck == model.DeckMoriya {
+			return 0
+		}
+	}
+	if amount < 0 {
+		return 0
+	}
+	return amount
 }
 
 // pushDeathIfNeeded 在伤害达到角色 HP 时压入死亡帧。
@@ -348,38 +385,6 @@ func (r *runner) pushDeathIfNeeded(target, by, cause string) {
 	if hp := r.roleHP(p); hp > 0 && p.Damage >= hp {
 		r.pushFrame(model.Frame{Kind: model.FrameDeath, Player: target, By: by, Cause: cause})
 	}
-}
-
-// applyFreezeAtmosphere 处理琪露诺「冻符『フリーズアトモスフェア』」（规则 §四）。
-//
-// 效果：伤害达到 9 以上而死亡时，公开自己的真实身份并立刻把伤害改为 0（GRAZE）。
-// 返回值：是否因此免于死亡。
-func (r *runner) applyFreezeAtmosphere(p *model.Player) bool {
-	if !r.game.Ruleset.Abilities || !r.hasAbility(p, content.AbilityCirnoFreezeAtmosphere) {
-		return false
-	}
-	if p.Damage < freezeAtmosphereMinDamage {
-		return false
-	}
-
-	cleared := p.Damage
-	p.Damage = 0
-	if !p.Revealed {
-		p.Revealed = true
-		r.emit(model.EventRevealed, model.VisibilityPublic, nil, model.EventData{Player: p.ID})
-	}
-	r.emit(model.EventHeal, model.VisibilityPublic, nil, model.EventData{
-		Player: p.ID,
-		Amount: model.Ptr(cleared),
-		Cause:  model.CauseAbility,
-		By:     p.ID,
-		After:  model.Ptr(0),
-	})
-	r.engine.logger.Info("freeze atmosphere saved a player",
-		zap.String("game_id", r.game.ID),
-		zap.String("player_id", p.ID),
-	)
-	return true
 }
 
 // stepDamage 处理伤害帧：施加伤害 → 触发反应能力 → 死亡结算。
@@ -400,14 +405,14 @@ func (r *runner) stepDamage() (frameStatus, error) {
 		return frameBusy, nil
 	}
 
-	if _, err := r.applyDamage(frame.Player, frame.Amount, frame.Cause, frame.By, frame.D4, frame.D6); err != nil {
+	dealt, err := r.applyDamage(frame.Player, frame.Amount, frame.Cause, frame.By, frame.D4, frame.D6)
+	if err != nil {
 		return frameWaiting, err
 	}
 	r.checkForcedReveal()
-	r.hookDamageDealt(frame)
 
-	// 受到攻击伤害时先给反应能力机会（妖梦的反击）：致死时它仍然先于死亡处理（规则 §四・妖梦）。
-	if frame.Amount > 0 && r.canCounter(frame) {
+	// 妖梦只有在实际受到攻击伤害且未进入濒死状态时才能反击。
+	if dealt > 0 && r.canCounter(frame) {
 		if err := r.AskYesNo(frame.Player, content.AbilityYoumuSatelliteSlash, frame.By,
 			"受到攻击伤害：是否对攻击者反击？"); err != nil {
 			return frameWaiting, err
@@ -421,19 +426,28 @@ func (r *runner) stepDamage() (frameStatus, error) {
 	return frameBusy, nil
 }
 
-// hookDamageDealt 处理「以攻击造成伤害时」的被动能力：蕾米莉亚「吸血鬼幻想」自回 2 点。
-func (r *runner) hookDamageDealt(frame model.Frame) {
-	if frame.Cause != model.CauseAttack || frame.By == "" || frame.Amount <= 0 {
+// markAttackDamage 标记最近一层对应攻击帧实际造成过伤害。
+func (r *runner) markAttackDamage(attacker string) {
+	for i := len(r.game.Stack) - 1; i >= 0; i-- {
+		frame := &r.game.Stack[i]
+		if frame.Kind == model.FrameAttack && frame.Player == attacker {
+			frame.Triggered = true
+			return
+		}
+	}
+}
+
+// applyVampireFantasy 在整次攻击至少造成一次伤害后回复一次。
+func (r *runner) applyVampireFantasy(frame model.Frame) {
+	if !frame.Triggered {
 		return
 	}
-	attacker := playerByID(r.game, frame.By)
-	if attacker == nil || !attacker.Alive {
+	attacker := playerByID(r.game, frame.Player)
+	if attacker == nil || !attacker.Alive ||
+		!r.hasAbility(attacker, content.AbilityRemiliaVampireFantasy) ||
+		!r.abilitiesUsable(attacker) {
 		return
 	}
-	if !r.hasAbility(attacker, content.AbilityRemiliaVampireFantasy) || !r.abilitiesUsable(attacker) {
-		return
-	}
-	attacker.AddUse(content.AbilityRemiliaVampireFantasy)
 	if err := r.Heal(attacker.ID, vampireFantasyHeal, model.CauseAbility, attacker.ID); err != nil {
 		r.engine.logger.Error("vampire fantasy heal failed",
 			zap.String("game_id", r.game.ID),
@@ -450,6 +464,9 @@ func (r *runner) canCounter(frame model.Frame) bool {
 	}
 	victim := playerByID(r.game, frame.Player)
 	if victim == nil || !victim.Alive {
+		return false
+	}
+	if hp := r.roleHP(victim); hp > 0 && victim.Damage >= hp {
 		return false
 	}
 	attacker := playerByID(r.game, frame.By)
@@ -471,16 +488,195 @@ func (r *runner) Heal(target string, amount int, cause, by string) error {
 	if p == nil {
 		return fmt.Errorf("engine: heal %q: %w", target, ErrIllegalAction)
 	}
+	if r.eirinImmune(p, cause) {
+		amount = 0
+	}
 
 	p.Damage = rules.Heal(p.Damage, amount)
 	r.emit(model.EventHeal, model.VisibilityPublic, nil, model.EventData{
 		Player: target,
-		Amount: model.Ptr(amount),
+		Amount: new(amount),
 		Cause:  cause,
 		By:     by,
-		After:  model.Ptr(p.Damage),
+		After:  new(p.Damage),
 	})
+	r.recordEirinMirror("heal", target, amount, by, cause)
 	return nil
+}
+
+// SetDamage 把目标伤害值调整到指定值，并保留“同一效果”的语义供永琳复制。
+func (r *runner) SetDamage(target string, value int, cause, by string) error {
+	p := playerByID(r.game, target)
+	if p == nil {
+		return fmt.Errorf("engine: set damage %q: %w", target, ErrIllegalAction)
+	}
+	if value < 0 {
+		value = 0
+	}
+	if r.eirinImmune(p, cause) {
+		return nil
+	}
+
+	increased := value >= p.Damage
+	oldSuppress := r.suppressMirror
+	r.suppressMirror = true
+	var err error
+	if increased {
+		_, err = r.applyDamage(target, value-p.Damage, cause, by, 0, 0)
+	} else {
+		err = r.Heal(target, p.Damage-value, cause, by)
+	}
+	r.suppressMirror = oldSuppress
+	if err == nil {
+		r.recordEirinMirror("set_damage", target, value, by, cause)
+		if increased {
+			r.pushDeathIfNeeded(target, by, cause)
+		}
+	}
+	return err
+}
+
+// ResetDamage 把目标伤害值重置为 0，并保留复制造成的“重置”语义。
+func (r *runner) ResetDamage(target string, cause, by string) error {
+	player := playerByID(r.game, target)
+	if player == nil {
+		return fmt.Errorf("engine: reset damage %q: %w", target, ErrIllegalAction)
+	}
+	if r.eirinImmune(player, cause) {
+		return nil
+	}
+	oldSuppress := r.suppressMirror
+	r.suppressMirror = true
+	err := r.Heal(target, player.Damage, cause, by)
+	r.suppressMirror = oldSuppress
+	if err == nil {
+		r.recordEirinMirror("reset_damage", target, 0, by, cause)
+	}
+	return err
+}
+
+// GrantAttackImmunity 授予「三月精的隐蔽处」状态。
+func (r *runner) GrantAttackImmunity(player string) {
+	if p := playerByID(r.game, player); p != nil && !r.eirinImmune(p, model.CauseCard) {
+		p.AttackImmuneUntilMove = true
+		r.recordEirinMirror("attack_immunity", player, 0, "", model.CauseCard)
+	}
+}
+
+// ImmuneToCurrentCard 报告玩家是否因永琳「Rising Game」不受当前博丽神社卡影响。
+func (r *runner) ImmuneToCurrentCard(player string) bool {
+	return r.eirinImmune(playerByID(r.game, player), model.CauseCard)
+}
+
+func (r *runner) eirinEffectSource(cause string) bool {
+	if r.bypassEirin {
+		return false
+	}
+	if cause == model.CausePlace {
+		return true
+	}
+	if cause != model.CauseCard || r.cardID == "" {
+		return false
+	}
+	card, ok := r.engine.content.Card(r.cardID)
+	return ok && card.Deck == model.DeckHakurei
+}
+
+func (r *runner) eirinImmune(player *model.Player, cause string) bool {
+	return player != nil &&
+		player.Role == model.RoleEirin &&
+		r.hasAbility(player, content.AbilityEirinRisingGame) &&
+		r.abilitiesUsable(player) &&
+		r.eirinEffectSource(cause)
+}
+
+func (r *runner) recordEirinMirror(kind, player string, amount int, by, cause string) {
+	if r.suppressMirror || r.mirror != nil || amount < 0 || !r.eirinEffectSource(cause) {
+		return
+	}
+	if kind != "attack_immunity" && kind != "reset_damage" && amount == 0 {
+		return
+	}
+	p := playerByID(r.game, player)
+	if p == nil || (p.Role == model.RoleEirin && r.abilitiesUsable(p)) {
+		return
+	}
+	r.mirror = &mirroredEffect{kind: kind, amount: amount, by: by, cause: cause, player: player}
+}
+
+func (r *runner) offerEirinMirror() {
+	effect := r.mirror
+	r.mirror = nil
+	if effect == nil || r.game.Pending != nil {
+		return
+	}
+	var eirin *model.Player
+	for _, player := range r.game.Players {
+		if player.Alive &&
+			player.Role == model.RoleEirin &&
+			r.hasAbility(player, content.AbilityEirinRisingGame) &&
+			r.abilitiesUsable(player) {
+			eirin = player
+			break
+		}
+	}
+	if eirin == nil || eirin.ID == effect.player {
+		return
+	}
+
+	ctx := model.PromptContext{
+		Ability: content.AbilityEirinRisingGame,
+		Player:  effect.player,
+		Amount:  effect.amount,
+		By:      effect.by,
+		Effect:  effect.kind,
+		Reason:  "eirin_mirror",
+	}
+	if r.cardID != "" {
+		ctx.Card = &model.CardRef{ID: r.cardID}
+	}
+	r.pushPrompt(model.PromptYesNo, eirin.ID, "是否受到相同的效果？",
+		[]model.Option{boolOption(true, "受到相同效果"), boolOption(false, "不使用")},
+		ctx)
+}
+
+func (r *runner) applyEirinMirror(pending *model.Pending, option model.Option) error {
+	if option.Value.Bool == nil || !*option.Value.Bool {
+		return nil
+	}
+
+	oldCardID, oldBypass := r.cardID, r.bypassEirin
+	if pending.Context.Card != nil {
+		r.cardID = pending.Context.Card.ID
+	}
+	r.bypassEirin = true
+	defer func() {
+		r.cardID = oldCardID
+		r.bypassEirin = oldBypass
+	}()
+	cause := model.CausePlace
+	if pending.Context.Card != nil {
+		cause = model.CauseCard
+	}
+
+	switch pending.Context.Effect {
+	case "damage":
+		return r.Damage(pending.Player, pending.Context.Amount, cause, pending.Context.By)
+	case "heal":
+		return r.Heal(pending.Player, pending.Context.Amount, cause, pending.Context.By)
+	case "set_damage":
+		return r.SetDamage(pending.Player, pending.Context.Amount, cause, pending.Context.By)
+	case "reset_damage":
+		return r.ResetDamage(pending.Player, cause, pending.Context.By)
+	case "attack_immunity":
+		r.GrantAttackImmunity(pending.Player)
+		return nil
+	case "extra_turn":
+		r.queueExtraTurns(pending.Player, pending.Context.Amount)
+		return nil
+	default:
+		return fmt.Errorf("engine: unknown mirrored effect %q: %w", pending.Context.Effect, ErrIllegalAction)
+	}
 }
 
 // Move 把玩家移动到指定场所格并记录事件（能力驱动的移动）。
@@ -499,8 +695,8 @@ func (r *runner) Move(player string, slot int) error {
 	p.Slot = slot
 	r.emit(model.EventMove, model.VisibilityPublic, nil, model.EventData{
 		Player:   player,
-		FromSlot: model.Ptr(from),
-		ToSlot:   model.Ptr(slot),
+		FromSlot: new(from),
+		ToSlot:   new(slot),
 	})
 	return nil
 }
@@ -598,10 +794,24 @@ func (r *runner) PushPrompt(pending *model.Pending) error {
 	return nil
 }
 
-// AddExtraTurns 追加额外回合数（幽幽子「開花」）。
+// AddExtraTurns 为当前玩家追加额外回合；博丽神社卡造成的追加回合也可被永琳复制。
 func (r *runner) AddExtraTurns(count int) {
-	if count > 0 {
-		r.game.Turn.ExtraTurns += count
+	if count <= 0 {
+		return
+	}
+	r.game.Turn.ExtraTurns += count
+	if r.eirinEffectSource(model.CauseCard) {
+		player := r.cardOwner
+		if player == "" {
+			player = r.game.Turn.Player
+		}
+		r.recordEirinMirror("extra_turn", player, count, player, model.CauseCard)
+	}
+}
+
+func (r *runner) queueExtraTurns(player string, count int) {
+	for range count {
+		r.game.Turn.ExtraTurnQueue = append(r.game.Turn.ExtraTurnQueue, player)
 	}
 }
 
@@ -678,7 +888,7 @@ func (r *runner) role(p *model.Player) (model.Role, bool) {
 
 // intOption 构造取值为场所格编号的选项。
 func intOption(value int, label string) model.Option {
-	return model.Option{Value: model.OptionValue{Int: model.Ptr(value)}, Label: label}
+	return model.Option{Value: model.OptionValue{Int: new(value)}, Label: label}
 }
 
 // strOption 构造取值为字符串的选项。
@@ -688,7 +898,7 @@ func strOption(value, label string) model.Option {
 
 // boolOption 构造取值为布尔的选项。
 func boolOption(value bool, label string) model.Option {
-	return model.Option{Value: model.OptionValue{Bool: model.Ptr(value)}, Label: label}
+	return model.Option{Value: model.OptionValue{Bool: new(value)}, Label: label}
 }
 
 // diceOption 构造「选骰子与点数」的选项。
@@ -706,7 +916,10 @@ func (r *runner) AskYesNo(owner, abilityID, target, text string) error {
 	if r.game.Pending != nil {
 		return fmt.Errorf("engine: ask %q: pending exists: %w", abilityID, ErrIllegalAction)
 	}
-	ctx := model.PromptContext{Ability: abilityID}
+	ctx := model.PromptContext{
+		Ability: abilityID,
+		Params:  cloneStringMap(r.abilityParams),
+	}
 	if target != "" {
 		ctx.Player = target
 	}
@@ -732,26 +945,78 @@ func (r *runner) AskPlayer(owner, abilityID, text string, candidates []string) e
 	}
 	r.pushPrompt(model.PromptChoosePlayer, owner, text, options, model.PromptContext{
 		Ability:    abilityID,
+		Params:     cloneStringMap(r.abilityParams),
 		Candidates: candidates,
 	})
 	return nil
 }
 
-// AskCardPlayer 挂起卡牌效果的目标询问；回应后由 applyChoosePlayer 交回卡牌 handler。
-func (r *runner) AskCardPlayer(owner, cardID, text string, candidates []string) error {
-	return r.askCard(model.PromptChoosePlayer, owner, cardID, text, candidates)
+// AskEquipment 挂起能力的装备选择。
+func (r *runner) AskEquipment(owner, abilityID, text string, candidates []string) error {
+	if r.game.Pending != nil {
+		return fmt.Errorf("engine: ask %q: pending exists: %w", abilityID, ErrIllegalAction)
+	}
+	if len(candidates) == 0 {
+		return fmt.Errorf("engine: ask %q: no equipment: %w", abilityID, ErrIllegalAction)
+	}
+	options := make([]model.Option, 0, len(candidates))
+	for _, cardID := range candidates {
+		options = append(options, strOption(cardID, r.choiceLabel(cardID)))
+	}
+	r.pushPrompt(model.PromptChooseEquipment, owner, text, options, model.PromptContext{
+		Ability:    abilityID,
+		Params:     cloneStringMap(r.abilityParams),
+		Candidates: candidates,
+	})
+	return nil
 }
 
-// AskCardEquipment 挂起卡牌效果的装备询问；回应后由 applyChooseEquipment 交回卡牌 handler。
-func (r *runner) AskCardEquipment(owner, cardID, text string, candidates []string) error {
-	return r.askCard(model.PromptChooseEquipment, owner, cardID, text, candidates)
+// AskCardPlayer 挂起卡牌效果的目标询问。
+func (r *runner) AskCardPlayer(answerer, cardID, text string, candidates []string) error {
+	return r.askCard(model.PromptChoosePlayer, answerer, cardID, text, candidates)
 }
 
-// askCard 是卡牌询问的公共实现。
-//
-// 注意事项：上下文只记卡牌 id（Context.Card）；效果发起者就是回答者（pending.Player），
-// 因此不占用 PromptContext.Player —— 那个字段在能力询问里表示「目标」。
-func (r *runner) askCard(kind model.PromptKind, owner, cardID, text string, candidates []string) error {
+// AskCardEquipment 挂起卡牌效果的装备询问。
+func (r *runner) AskCardEquipment(answerer, cardID, text string, candidates []string) error {
+	return r.askCard(model.PromptChooseEquipment, answerer, cardID, text, candidates)
+}
+
+// AskCardYesNo 挂起卡牌可选效果的确认询问。
+func (r *runner) AskCardYesNo(answerer, cardID, text string) error {
+	if r.game.Pending != nil {
+		return fmt.Errorf("engine: ask card %q: pending exists: %w", cardID, ErrIllegalAction)
+	}
+	r.pushPrompt(model.PromptYesNo, answerer, text,
+		[]model.Option{boolOption(true, "使用"), boolOption(false, "不使用")},
+		model.PromptContext{
+			Card:    &model.CardRef{ID: cardID},
+			Owner:   r.cardOwner,
+			Handler: r.handlerID,
+			Params:  cloneStringMap(r.cardParams),
+			Reason:  "card_effect",
+		})
+	return nil
+}
+
+// AskCardRollDice 挂起不可跳过的卡牌掷骰询问；这里只等待，不消耗随机数。
+func (r *runner) AskCardRollDice(owner, cardID, text string) error {
+	if r.game.Pending != nil {
+		return fmt.Errorf("engine: ask card %q: pending exists: %w", cardID, ErrIllegalAction)
+	}
+	r.pushPrompt(model.PromptRollDice, owner, text,
+		[]model.Option{boolOption(true, "掷骰")},
+		model.PromptContext{
+			Card:    &model.CardRef{ID: cardID},
+			Owner:   r.cardOwner,
+			Handler: r.handlerID,
+			Params:  cloneStringMap(r.cardParams),
+			Reason:  "card_effect",
+		})
+	return nil
+}
+
+// askCard 是卡牌玩家 / 装备询问的公共实现。
+func (r *runner) askCard(kind model.PromptKind, answerer, cardID, text string, candidates []string) error {
 	if r.game.Pending != nil {
 		return fmt.Errorf("engine: ask card %q: pending exists: %w", cardID, ErrIllegalAction)
 	}
@@ -762,9 +1027,11 @@ func (r *runner) askCard(kind model.PromptKind, owner, cardID, text string, cand
 	for _, candidate := range candidates {
 		options = append(options, strOption(candidate, r.choiceLabel(candidate)))
 	}
-	r.pushPrompt(kind, owner, text, options, model.PromptContext{
+	r.pushPrompt(kind, answerer, text, options, model.PromptContext{
 		Card:       &model.CardRef{ID: cardID},
+		Owner:      r.cardOwner,
 		Handler:    r.handlerID,
+		Params:     cloneStringMap(r.cardParams),
 		Candidates: candidates,
 		Reason:     "card_effect",
 	})
@@ -812,32 +1079,25 @@ func (r *runner) AddUse(abilityID string) {
 	p.AddUse(abilityID)
 }
 
-// RerollAttack 用给定骰目重算当前攻击的伤害，并对同一批目标结算（早苗「ミラクルフルーツ」）。
-func (r *runner) RerollAttack(d4, d6 int) error {
-	idx, frame, ok := r.currentAttackFrame()
-	if !ok {
-		return fmt.Errorf("engine: reroll attack: no attack frame: %w", ErrIllegalAction)
+// AddProgress 累加当前能力拥有者的跨回合进度。
+func (r *runner) AddProgress(abilityID string, amount int) {
+	if p := playerByID(r.game, r.useOwner); p != nil {
+		p.AddProgress(abilityID, amount)
 	}
-	attacker := playerByID(r.game, frame.Player)
-	if attacker == nil {
-		return fmt.Errorf("engine: reroll attack: attacker %q: %w", frame.Player, ErrIllegalAction)
-	}
+}
 
-	amount := r.attackAmount(attacker, d4, d6)
-	r.setDice(idx, d4, d6)
-	r.setAmount(idx, amount)
-	for _, target := range frame.Targets {
-		r.pushFrame(model.Frame{
-			Kind:   model.FrameDamage,
-			Player: target,
-			By:     frame.Player,
-			Cause:  model.CauseAttack,
-			Amount: amount,
-			D4:     d4,
-			D6:     d6,
-		})
+// HealAttackDamage 用当前攻击的最终伤害值回复目标，并把该攻击标记为被早苗的能力替代。
+func (r *runner) HealAttackDamage(target string) error {
+	idx, frame, ok := r.currentAttackFrame()
+	if !ok || frame.Player != r.useOwner {
+		return fmt.Errorf("engine: heal attack damage: no owned attack frame: %w", ErrIllegalAction)
 	}
-	return nil
+	player := playerByID(r.game, target)
+	if player == nil || !player.Alive {
+		return fmt.Errorf("engine: heal attack damage target %q: %w", target, ErrIllegalAction)
+	}
+	r.game.Stack[idx].Mode = attackModeSanaeHeal
+	return r.Heal(target, frame.Amount, model.CauseAbility, frame.Player)
 }
 
 // AskPlaceCard 挂起「指定一张场所卡」的询问；回应后以 params["slot"] 再次调用 handler。
@@ -850,7 +1110,10 @@ func (r *runner) AskPlaceCard(owner, abilityID, text string, slots []int) error 
 	for _, slot := range slots {
 		options = append(options, intOption(slot, r.game.Board.PlaceAt(slot).Name))
 	}
-	r.pushPrompt(model.PromptChoosePlaceCard, owner, text, options, model.PromptContext{Ability: abilityID})
+	r.pushPrompt(model.PromptChoosePlaceCard, owner, text, options, model.PromptContext{
+		Ability: abilityID,
+		Params:  cloneStringMap(r.abilityParams),
+	})
 	return nil
 }
 
@@ -870,7 +1133,20 @@ func (r *runner) AskOption(owner, abilityID, target, text string, choices []cont
 	for _, choice := range choices {
 		options = append(options, strOption(choice.Value, choice.Label))
 	}
-	r.pushPrompt(model.PromptChooseMode, owner, text, options, model.PromptContext{Ability: abilityID, Player: target})
+	r.pushPrompt(model.PromptChooseMode, owner, text, options, model.PromptContext{
+		Ability: abilityID,
+		Player:  target,
+		Params:  cloneStringMap(r.abilityParams),
+	})
+	return nil
+}
+
+// AskPostRollOption 挂起掷骰后的效果选择；合法动作探测只公开发动入口，不展开随机结果。
+func (r *runner) AskPostRollOption(owner, abilityID, text string, choices []content.AbilityOption) error {
+	if err := r.AskOption(owner, abilityID, "", text, choices); err != nil {
+		return err
+	}
+	r.game.Pending.Context.Reason = "post_roll"
 	return nil
 }
 
@@ -884,11 +1160,18 @@ func (r *runner) AskDice(owner, abilityID string, d4, d6 int) error {
 	for face := 1; face <= 4; face++ {
 		options = append(options, diceOption(model.DieD4, face, fmt.Sprintf("把四面骰改为 %d", face)))
 	}
-	for face := 1; face <= 6; face++ {
-		options = append(options, diceOption(model.DieD6, face, fmt.Sprintf("把六面骰改为 %d", face)))
+	if d6 > 0 {
+		for face := 1; face <= 6; face++ {
+			options = append(options, diceOption(model.DieD6, face, fmt.Sprintf("把六面骰改为 %d", face)))
+		}
 	}
 	r.pushPrompt(model.PromptChooseDice, owner, "选择一颗骰子与目标点数", options,
-		model.PromptContext{Ability: abilityID, D4: d4, D6: d6})
+		model.PromptContext{
+			Ability: abilityID,
+			Params:  cloneStringMap(r.abilityParams),
+			D4:      d4,
+			D6:      d6,
+		})
 	return nil
 }
 
@@ -913,7 +1196,7 @@ func (r *runner) ModifyAttackDice(die string, face int) error {
 		return fmt.Errorf("engine: modify dice %q: %w", die, ErrIllegalAction)
 	}
 	r.setDice(idx, d4, d6)
-	r.setAmount(idx, r.attackAmount(attacker, d4, d6))
+	r.setAmount(idx, r.attackAmount(attacker, d4, d6, frame.Mode != attackModeBareCounter))
 	return nil
 }
 
@@ -926,8 +1209,17 @@ func (r *runner) GrantRevealPermission(player string) {
 	p.RevealPermission = true
 }
 
-// CounterAttack 对目标再进行一次攻击（可越射程：妖梦的反击 / 小町的再攻击）。
+// CounterAttack 对目标再进行一次可越射程、保留装备效果的攻击。
 func (r *runner) CounterAttack(by, target string) error {
+	return r.pushCounterAttack(by, target, attackModeCounter)
+}
+
+// CounterAttackBare 对目标再进行一次可越射程、禁用攻击者装备效果的攻击。
+func (r *runner) CounterAttackBare(by, target string) error {
+	return r.pushCounterAttack(by, target, attackModeBareCounter)
+}
+
+func (r *runner) pushCounterAttack(by, target, mode string) error {
 	attacker := playerByID(r.game, by)
 	victim := playerByID(r.game, target)
 	if attacker == nil || !attacker.Alive || victim == nil || !victim.Alive {
@@ -938,7 +1230,7 @@ func (r *runner) CounterAttack(by, target string) error {
 		Kind:    model.FrameAttack,
 		Player:  by,
 		Targets: []string{target},
-		Mode:    attackModeCounter,
+		Mode:    mode,
 	})
 	return nil
 }

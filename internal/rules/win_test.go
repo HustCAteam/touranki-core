@@ -22,7 +22,7 @@ func TestEvaluate_CampConditions(t *testing.T) {
 				kill(g, "p-2")
 			},
 			wantIDs:    []string{"p-1"},
-			wantReason: model.ReasonBossAllDead,
+			wantReason: model.ReasonJikiAllDead,
 		},
 		{
 			name: "jiki_wins_boss_all_dead",
@@ -30,6 +30,15 @@ func TestEvaluate_CampConditions(t *testing.T) {
 				kill(g, "p-1")
 			},
 			wantIDs:    []string{"p-2"},
+			wantReason: model.ReasonBossAllDead,
+		},
+		{
+			name: "both_camps_satisfy_conditions",
+			setup: func(g *model.Game) {
+				kill(g, "p-1")
+				kill(g, "p-2")
+			},
+			wantIDs:    []string{"p-1", "p-2"},
 			wantReason: model.ReasonJikiAllDead,
 		},
 		{
@@ -98,6 +107,69 @@ func TestEvaluate_BossWinsByYajiumaDeaths(t *testing.T) {
 	}
 }
 
+func TestEvaluate_IndependentWinners(t *testing.T) {
+	tests := []struct {
+		name       string
+		campWins   bool
+		gameEnd    bool
+		wantIDs    []string
+		wantReason string
+	}{
+		{
+			name:       "individual_triggers_without_awarding_camps",
+			wantIDs:    []string{"p-1"},
+			wantReason: model.ReasonYajiumaWin,
+		},
+		{
+			name:       "individual_terminal_adds_survivor",
+			gameEnd:    true,
+			wantIDs:    []string{"p-1", "p-4"},
+			wantReason: model.ReasonYajiumaWin,
+		},
+		{
+			name:       "camp_and_individual_trigger_together",
+			campWins:   true,
+			wantIDs:    []string{"p-1", "p-2"},
+			wantReason: model.ReasonBossAllDead,
+		},
+		{
+			name:       "camp_terminal_adds_all_satisfied_individuals",
+			campWins:   true,
+			gameEnd:    true,
+			wantIDs:    []string{"p-1", "p-2", "p-4"},
+			wantReason: model.ReasonBossAllDead,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			kaguya := newPlayer("p-1", model.RoleKaguya, 0, 0)
+			kaguya.Equipment = []string{"a", "b", "c", "d"}
+			game := newGame(
+				kaguya,
+				newPlayer("p-2", model.RoleReimu, 1, 1),
+				newPlayer("p-3", model.RoleRemilia, 2, 2),
+				newPlayer("p-4", model.RoleCirno, 3, 3),
+				newPlayer("p-5", model.RoleKomachi, 4, 4),
+				newPlayer("p-6", model.RoleCirno, 5, 5),
+			)
+			kill(game, "p-6") // 死亡琪露诺与未完成击杀条件的小町都不能自动获胜。
+			if tt.campWins {
+				kill(game, "p-3")
+			}
+			outcome, ok := rules.Evaluate(game, fixedRoles(), tt.gameEnd)
+			if !ok {
+				t.Fatal("expected winners")
+			}
+			if got := winnerIDs(outcome); !reflect.DeepEqual(got, tt.wantIDs) {
+				t.Errorf("winners = %v, want %v", got, tt.wantIDs)
+			}
+			if outcome.Reason != tt.wantReason {
+				t.Errorf("reason = %q, want %q", outcome.Reason, tt.wantReason)
+			}
+		})
+	}
+}
+
 func TestEvaluate_AllRoles(t *testing.T) {
 	// 每个角色一条正例（触发后获胜）与一条反例（触发前未获胜）。
 	// 座位固定为：被测角色 p-1、自机 p-2、BOSS p-3、野次马 p-4、自机 p-5。
@@ -148,12 +220,16 @@ func TestEvaluate_AllRoles(t *testing.T) {
 		{
 			name: "komachi", role: model.RoleKomachi,
 			trigger: func(g *model.Game, p *model.Player) {
-				p.Kills = []model.KillRecord{{Player: "p-4", HP: 9}, {Player: "p-3", HP: 13}, {Player: "p-2", HP: 11}}
+				p.Kills = []model.KillRecord{{Player: "p-4", HP: 9, PriorDeaths: 1}}
 			},
 		},
 		{
 			name: "eirin", role: model.RoleEirin,
-			trigger: func(g *model.Game, p *model.Player) { killCondition(g) },
+			trigger: func(g *model.Game, p *model.Player) {
+				right := g.Players[len(g.Players)-1]
+				right.Role = model.RoleKaguya
+				right.Equipment = []string{"a", "b", "c", "d"}
+			},
 		},
 		{
 			name: "kanako", role: model.RoleKanako,
@@ -244,7 +320,7 @@ func TestEvaluate_KaguyaEquipmentThreshold(t *testing.T) {
 		{name: "three_normal", count: 3, want: false},
 		{name: "three_adjusted", count: 3, adjust: true, want: true},
 		{name: "two_adjusted", count: 2, adjust: true, want: false},
-		{name: "duplicates_count_once", count: 4, want: false},
+		{name: "duplicate_instances_count", count: 4, want: true},
 		// 规则 §三：该选择规则限定 3~5 人，6 人局不生效。
 		{name: "three_adjusted_six_players", count: 3, adjust: true, players: 6, want: false},
 	}
@@ -254,7 +330,7 @@ func TestEvaluate_KaguyaEquipmentThreshold(t *testing.T) {
 			kaguya := newPlayer("p-1", model.RoleKaguya, 0, 0)
 			for i := 0; i < tt.count; i++ {
 				id := string(rune('a' + i))
-				if tt.name == "duplicates_count_once" {
+				if tt.name == "duplicate_instances_count" {
 					id = "a"
 				}
 				kaguya.Equipment = append(kaguya.Equipment, id)
@@ -273,38 +349,27 @@ func TestEvaluate_KaguyaEquipmentThreshold(t *testing.T) {
 	}
 }
 
-func TestEvaluate_KomachiKillsThreshold(t *testing.T) {
-	killRecord := model.KillRecord{Player: "p-x", HP: 11}
-
+func TestEvaluate_KomachiKillsAfterRequiredDeaths(t *testing.T) {
 	tests := []struct {
-		name    string
-		count   int
-		adjust  bool
-		players int
-		want    bool
+		name        string
+		players     int
+		priorDeaths int
+		want        bool
 	}{
-		{name: "three_normal", count: 3, want: true},
-		{name: "two_normal", count: 2, want: false},
-		{name: "two_adjusted", count: 2, adjust: true, want: true},
-		{name: "one_adjusted", count: 1, adjust: true, want: false},
-		// 规则 §三：该选择规则限定 3~5 人，6 人局不生效。
-		{name: "two_adjusted_six_players", count: 2, adjust: true, players: 6, want: false},
+		{name: "three_players_none_before_kill", players: 3, priorDeaths: 0, want: false},
+		{name: "three_players_one_before_kill", players: 3, priorDeaths: 1, want: true},
+		{name: "six_players_one_before_kill", players: 6, priorDeaths: 1, want: false},
+		{name: "six_players_two_before_kill", players: 6, priorDeaths: 2, want: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			komachi := newPlayer("p-1", model.RoleKomachi, 0, 0)
-			for i := 0; i < tt.count; i++ {
-				komachi.Kills = append(komachi.Kills, killRecord)
-			}
+			komachi.Kills = []model.KillRecord{{Player: "p-x", HP: 11, PriorDeaths: tt.priorDeaths}}
 			game := newGame(komachi, newPlayer("p-2", model.RoleRemilia, 1, 1), newPlayer("p-3", model.RoleReimu, 2, 2))
-			// Komachi 的用例只关心「击杀数 → 阈值」，这里补足到 6 人以覆盖「6 人局不生效」。
-			if tt.players > 3 {
-				for index := 3; index < tt.players; index++ {
-					game.Players = append(game.Players, newPlayer("p-"+string(rune('0'+index)), model.RoleReimu, index, 2))
-				}
+			for index := 3; index < tt.players; index++ {
+				game.Players = append(game.Players, newPlayer("p-"+string(rune('0'+index)), model.RoleReimu, index, 2))
 			}
-			game.Ruleset = model.Ruleset{Mode: model.ModeNormal, HimeKomeAdjust: tt.adjust}
 
 			_, ok := rules.Evaluate(game, fixedRoles(), false)
 			if ok != tt.want {
@@ -315,56 +380,57 @@ func TestEvaluate_KomachiKillsThreshold(t *testing.T) {
 }
 
 func TestEvaluate_EirinFollow(t *testing.T) {
-	// 座位 0 永琳、1 自机、2 BOSS、3 自机：永琳右手边（座位 3）是自机，右手边获胜则永琳同胜。
-	build := func() (*model.Game, *model.Player) {
+	// 座位 0 永琳；右手边是最后一席，使用壶中天地后改为左手边（座位 1）。
+	build := func(rightRole string) (*model.Game, *model.Player) {
 		eirin := newPlayer("p-1", model.RoleEirin, 0, 0)
 		return newGame(
 			eirin,
 			newPlayer("p-2", model.RoleReimu, 1, 1),
 			newPlayer("p-3", model.RoleRemilia, 2, 2),
-			newPlayer("p-4", model.RoleMarisa, 3, 3),
+			newPlayer("p-4", rightRole, 3, 3),
 		), eirin
 	}
 
-	t.Run("right_hand_winner", func(t *testing.T) {
-		game, _ := build()
-		kill(game, "p-3") // BOSS 全灭 → 自机（座位 1、3）获胜 → 永琳跟随座位 3 获胜
+	t.Run("right_hand_yajiuma_winner", func(t *testing.T) {
+		game, _ := build(model.RoleKaguya)
+		game.Players[3].Equipment = []string{"a", "b", "c", "d"}
 
 		outcome, ok := rules.Evaluate(game, fixedRoles(), false)
 		if !ok {
 			t.Fatal("expected winners")
 		}
-		want := []string{"p-1", "p-2", "p-4"}
+		want := []string{"p-1", "p-4"}
 		if got := winnerIDs(outcome); !reflect.DeepEqual(got, want) {
 			t.Errorf("winners = %v, want %v", got, want)
 		}
 	})
 
 	t.Run("left_hand_after_chuuten", func(t *testing.T) {
-		game, eirin := build()
+		game, eirin := build(model.RoleCirno)
 		eirin.AbilityUses = map[string]int{model.AbilityEirinChuutenNoTenchi: 1}
-		kill(game, "p-3") // 自机获胜；左手边（座位 1）获胜 → 永琳同胜
+		left := game.Players[1]
+		left.Role = model.RoleKaguya
+		left.Equipment = []string{"a", "b", "c", "d"}
+
+		outcome, ok := rules.Evaluate(game, fixedRoles(), false)
+		if !ok {
+			t.Fatal("expected winners")
+		}
+		want := []string{"p-1", "p-2"}
+		if got := winnerIDs(outcome); !reflect.DeepEqual(got, want) {
+			t.Errorf("winners = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("camp_win_includes_eirin", func(t *testing.T) {
+		game, _ := build(model.RoleMarisa)
+		kill(game, "p-3") // BOSS 全灭；右手边自机获胜，因此永琳也满足胜利条件。
 
 		outcome, ok := rules.Evaluate(game, fixedRoles(), false)
 		if !ok {
 			t.Fatal("expected winners")
 		}
 		want := []string{"p-1", "p-2", "p-4"}
-		if got := winnerIDs(outcome); !reflect.DeepEqual(got, want) {
-			t.Errorf("winners = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("eirin_does_not_follow_losing_right_hand", func(t *testing.T) {
-		game, _ := build()
-		kill(game, "p-2")
-		kill(game, "p-4") // BOSS 阵营获胜；永琳的右手边（座位 3 的自机）未获胜 → 永琳不胜
-
-		outcome, ok := rules.Evaluate(game, fixedRoles(), false)
-		if !ok {
-			t.Fatal("expected winners")
-		}
-		want := []string{"p-3"}
 		if got := winnerIDs(outcome); !reflect.DeepEqual(got, want) {
 			t.Errorf("winners = %v, want %v", got, want)
 		}
@@ -424,7 +490,7 @@ func TestEvaluate_Kanako(t *testing.T) {
 				g.Ruleset = model.Ruleset{Mode: model.ModeBasic}
 			},
 			gameEnd: true,
-			want:    false,
+			want:    true,
 		},
 		{
 			name: "at_shrine_mid_game",

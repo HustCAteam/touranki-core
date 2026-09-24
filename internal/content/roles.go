@@ -14,55 +14,57 @@ import (
 const (
 	// 野次马。
 	AbilityCirnoDiamondBlizzard  = "cirno_diamond_blizzard"          // 灵符「ダイアモンドブリザード」：公开后只要有可能就必须攻击
-	AbilityCirnoFreezeAtmosphere = "cirno_freeze_atmosphere"         // 冻符「フリーズアトモスフェア」：伤害 9 以上致死时公开并归零
-	AbilityKaguyaKinkakuji       = "kaguya_kinkakuji"                // 新难题「金阁寺的一枚天井」：击杀时夺走全部装备
-	AbilityKomachiHiganRetour    = "komachi_higan_retour"            // 死神「ヒガンルトゥール」：攻击后自伤 2 再攻同一目标
-	AbilityEirinLifeGame         = "eirin_life_game"                 // 苏活「生命遊戯」：把一名角色的伤害变为 7
-	AbilityEirinRisingGame       = "eirin_rising_game"               // 苏生「ライジングゲーム」：不受「永遠亭」影响，或与他人同受
-	AbilityEirinChuutenNoTenchi  = model.AbilityEirinChuutenNoTenchi // 天丸「壺中の天地」：胜利条件改为左手边玩家获胜
-	AbilityKanakoKamiNoKayu      = model.AbilityKanakoKamiNoKayu     // 筒粥「神の粥」：胜利条件追加守矢神社所在场所
-	AbilityParseeJealousy        = "parsee_jealousy"                 // 花咲爷「華やかなる仁者への嫉妬」：回合开始回复 1 点
+	AbilityCirnoFreezeAtmosphere = "cirno_freeze_atmosphere"         // 冻符：伤害 9 以上时可公开并归零
+	AbilityKaguyaKinkakuji       = "kaguya_kinkakuji"                // 新难题：有人死亡时可取一件装备，自己击杀可全取
+	AbilityKomachiHiganRetour    = "komachi_higan_retour"            // 死神「彼岸归航」：攻击后自伤 2 再攻同一目标
+	AbilityEirinLifeGame         = "eirin_life_game"                 // 苏活「生命游戏」：把一名角色的伤害变为 7
+	AbilityEirinRisingGame       = "eirin_rising_game"               // 苏生「Rising Game」：免疫并可复制博丽卡 / 永远亭效果
+	AbilityEirinChuutenNoTenchi  = model.AbilityEirinChuutenNoTenchi // 天丸「壶中天地」：胜利条件改为左手边玩家获胜
+	AbilityKanakoKamiNoKayu      = model.AbilityKanakoKamiNoKayu     // 筒粥「神之粥」：扩展守矢神社终局范围
+	AbilityParseeJealousy        = "parsee_jealousy"                 // 花开爷爷：回合开始回复 1 点
 
 	// 自机。
-	AbilityReimuDreamSeal      = "reimu_dream_seal"       // 灵符「夢想封印」：攻击公开的 BOSS 时改一颗骰子
-	AbilityReimuDreamSealFlash = "reimu_dream_seal_flash" // 神灵「夢想封印 瞬」：移动时改为移动到相邻场所
-	AbilityMarisaMasterSpark   = "marisa_master_spark"    // 恋符「マスタースパーク」：指定一人造成 d6 伤害
-	AbilitySakuyaEternalMeek   = "sakuya_eternal_meek"    // 奇术「エターナルミーク」：指定一人造成 d4 伤害或夺装备
-	AbilityYoumuSatelliteSlash = "youmu_satellite_slash"  // 待宵反射卫星斩：受击时立刻反击（可越射程）
-	AbilitySanaeMiracleFruit   = "sanae_miracle_fruit"    // 奇迹「ミラクルフルーツ」：攻击失败或 0 伤害时重掷并回复
+	AbilityReimuDreamSeal      = "reimu_dream_seal"       // 灵符「梦想封印」：攻击时调整一颗骰子
+	AbilityReimuDreamSealFlash = "reimu_dream_seal_flash" // 神灵「梦想封印 瞬」：移动时改为移动到相邻场所
+	AbilityMarisaMasterSpark   = "marisa_master_spark"    // 恋符「Master Spark」：累计骰目伤害直到超过 6
+	AbilitySakuyaEternalMeek   = "sakuya_eternal_meek"    // 奇术「Eternal Meek」：1d4 伤害或获得场上一件装备
+	AbilityYoumuSatelliteSlash = "youmu_satellite_slash"  // 待宵反射卫星斩：受击后无装备反击
+	AbilitySanaeMiracleFruit   = "sanae_miracle_fruit"    // 奇迹「Miracle Fruit」：以等量回复替代攻击
 
 	// BOSS。
-	AbilityRemiliaVampireFantasy = "remilia_vampire_fantasy" // 神术「吸血鬼幻想」：造成伤害的同时自回 2 点
-	AbilityYuyukoBloom           = "yuyuko_bloom"            // 樱符「完全墨染的樱花 -开花-」：按死亡人数追加回合
-	AbilityYukariShinobi         = "yukari_shinobi"          // 罔两「八云紫的神隐」：移动时改为移动到相邻场所
-	AbilityUtsuhoMegaFlare       = "utsuho_mega_flare"       // 爆符「メガフレア」：指定场所对全场造成 1 点伤害
-	AbilityUtsuhoNuclearRampage  = "utsuho_nuclear_rampage"  // 核热「核反应失控」：对骰目对应场所全场造成 3 点伤害
-	AbilityNueUnknownSeed        = "nue_unknown_seed"        // 「正体不明之种」：命莲寺卡可以任意撒谎
-	AbilityNueRyuujiBow          = "nue_ryuuji_bow"          // 恨弓「源三位赖政之弓」：指定一人造成 1 点伤害或回复 1 点
+	AbilityRemiliaVampireFantasy = "remilia_vampire_fantasy" // 神术「吸血鬼幻想」：攻击造成伤害后回复 2
+	AbilityYuyukoBloom           = "yuyuko_bloom"            // 樱符「完全墨染的樱花」：按死亡人数追加回合
+	AbilityYukariShinobi         = "yukari_shinobi"          // 罔两「八云紫的神隐」：攻击无视领域
+	AbilityUtsuhoMegaFlare       = "utsuho_mega_flare"       // 爆符「千兆耀斑」：指定场所全员受 1
+	AbilityUtsuhoNuclearRampage  = "utsuho_nuclear_rampage"  // 核热「核反应失控」：骰目场所全员受 3
+	AbilityNueUnknownSeed        = "nue_unknown_seed"        // 通常能力：可不遵循命莲寺卡
+	AbilityNueRyuujiBow          = "nue_ryuuji_bow"          // 恨弓：其他玩家受 1，首次可改为回复
 )
 
 // 一次性卡牌与复杂装备的效果 handler id。
 const (
-	HandlerHakureiSake           = "hakurei_sake"             // 酒：回复 2 点伤害值
-	HandlerHakureiLastJudgement  = "hakurei_last_judgement"   // 审判：除自己以外的玩家受到 2 点伤害
-	HandlerHakureiPocketWatch    = "hakurei_pocket_watch"     // 咲夜的怀表：本回合结束后立即追加一个回合
-	HandlerHakureiShavedIce      = "hakurei_shaved_ice"       // 琪露诺的刨冰：公开身份并把伤害值置 0
-	HandlerHakureiSatoriEye      = "hakurei_satori_third_eye" // 觉的第三只眼睛：BOSS（封兽鵺除外）必须立即公开
-	HandlerMoriyaUndergroundRose = "moriya_underground_rose"  // 地底蔷薇：骰目对应场所的全体玩家受到 3 点伤害
-	HandlerMoriyaIncidentOccurs  = "moriya_incident_occurs"   // 异变发生：BOSS 公开身份并把伤害值置 0
-	HandlerKleinjiDamageOne      = "kleinji_damage_one"       // 迁移期夹具卡：命莲寺文本示例（Core README 5.4）
-	HandlerKleinjiInstruction    = "kleinji_instruction"      // 命莲寺卡：按卡面判定给出伤害 / 回复（A/B/C/D 系列）
-	HandlerKleinjiEquipment      = "kleinji_equipment"        // 命莲寺卡：装备转移（E 系列）
-	HandlerKleinjiReveal         = "kleinji_reveal"           // 命莲寺卡：把角色卡交给递卡者（南无三）
-	HandlerKleinjiNoEffect       = "kleinji_no_effect"        // 命莲寺卡：交给他人时无效果（法力经典）
-	HandlerKleinjiHourin         = "kleinji_hourin"           // 法力经典：回合开始抽一张命莲寺卡并使用
-	HandlerHakureiEienteiHeal    = "hakurei_eientei_heal"     // 永远亭的治疗：给一名其他玩家回复 1d6
-	HandlerHakureiEienteiBad     = "hakurei_eientei_bad"      // 永远亭的医疗事故：把一名玩家的伤害值调至 7
-	HandlerMoriyaServantFlier    = "moriya_servant_flier"     // Servant flier：对一名玩家 2 点伤害并回复自己 1 点
-	HandlerMoriyaLittleDevil     = "moriya_little_devil"      // 出现失误的小恶魔：交出一件装备或自己受 1 点
-	HandlerMoriyaPatchouliMagic  = "moriya_patchouli_magic"   // 帕秋莉的大魔法：自己与目标各受 2 点
-	HandlerMoriyaCursedDoll      = "moriya_cursed_doll"       // 诅咒的毒人偶：六面骰决定谁受 3 点
-	HandlerMoriyaKaguyaTreasure  = "moriya_kaguya_treasure"   // 辉夜的宝物收集：获得场上的一件装备
+	HandlerHakureiSake             = "hakurei_sake"              // 酒：回复 2 点伤害值
+	HandlerHakureiLastJudgement    = "hakurei_last_judgement"    // 审判：除自己以外的玩家受到 2 点伤害
+	HandlerHakureiPocketWatch      = "hakurei_pocket_watch"      // 咲夜的怀表：本回合结束后立即追加一个回合
+	HandlerHakureiShavedIce        = "hakurei_shaved_ice"        // 琪露诺的刨冰：公开身份并把伤害值置 0
+	HandlerHakureiSangetsu         = "hakurei_sangetsu_hideout"  // 三月精的隐蔽处：免疫攻击伤害至下次移动
+	HandlerHakureiIncidentResolved = "hakurei_incident_resolved" // 异变解决：自机公开身份并把伤害值置 0
+	HandlerHakureiSatoriEye        = "hakurei_satori_third_eye"  // 觉的第三只眼睛：BOSS（封兽鵺除外）必须立即公开
+	HandlerMoriyaUndergroundRose   = "moriya_underground_rose"   // 地底蔷薇：骰目对应场所的全体玩家受到 3 点伤害
+	HandlerMoriyaIncidentOccurs    = "moriya_incident_occurs"    // 异变发生：BOSS 公开身份并把伤害值置 0
+	HandlerKleinjiDamageOne        = "kleinji_damage_one"        // 迁移期夹具卡：命莲寺文本示例（Core README 5.4）
+	HandlerKleinjiInstruction      = "kleinji_instruction"       // 命莲寺卡：按卡面判定给出伤害 / 回复（A/B/C/D 系列）
+	HandlerKleinjiEquipment        = "kleinji_equipment"         // 命莲寺卡：装备转移（E 系列）
+	HandlerKleinjiReveal           = "kleinji_reveal"            // 命莲寺卡：把角色卡交给递卡者（南无三）
+	HandlerKleinjiNoEffect         = "kleinji_no_effect"         // 命莲寺卡：交给他人时无效果（法力经典）
+	HandlerKleinjiHourin           = "kleinji_hourin"            // 法力经典：回合开始抽一张命莲寺卡并使用
+	HandlerHakureiEienteiHeal      = "hakurei_eientei_heal"      // 永远亭的治疗：给一名其他玩家回复 1d6
+	HandlerHakureiEienteiBad       = "hakurei_eientei_bad"       // 永远亭的医疗事故：把一名玩家的伤害值调至 7
+	HandlerMoriyaServantFlier      = "moriya_servant_flier"      // Servant flier：对一名玩家 2 点伤害并回复自己 1 点
+	HandlerMoriyaLittleDevil       = "moriya_little_devil"       // 出现失误的小恶魔：交出一件装备或自己受 1 点
+	HandlerMoriyaPatchouliMagic    = "moriya_patchouli_magic"    // 帕秋莉的大魔法：自己与目标各受 2 点
+	HandlerMoriyaCursedDoll        = "moriya_cursed_doll"        // 诅咒的毒人偶：六面骰决定谁受 3 点
+	HandlerMoriyaKaguyaTreasure    = "moriya_kaguya_treasure"    // 辉夜的宝物收集：获得场上的一件装备
 )
 
 // Roles 返回 16 名角色的数据表，按规则 §四 逐项抄录。
@@ -86,7 +88,7 @@ func Roles() map[string]model.Role {
 			Abilities: []string{AbilityKaguyaKinkakuji},
 		},
 		model.RoleKomachi: {
-			ID: model.RoleKomachi, Name: "小野塚小町", Camp: model.CampYajiuma, HP: 11,
+			ID: model.RoleKomachi, Name: "小野冢小町", Camp: model.CampYajiuma, HP: 11,
 			WinCond:   model.WinKomachiKills,
 			Abilities: []string{AbilityKomachiHiganRetour},
 		},
@@ -106,7 +108,7 @@ func Roles() map[string]model.Role {
 			Abilities: []string{AbilityKanakoKamiNoKayu},
 		},
 		model.RoleParsee: {
-			ID: model.RoleParsee, Name: "水桥帕露希", Camp: model.CampYajiuma, HP: 11,
+			ID: model.RoleParsee, Name: "水桥帕露西", Camp: model.CampYajiuma, HP: 11,
 			WinCond:   model.WinParseeFirstOrTwo,
 			Abilities: []string{AbilityParseeJealousy},
 		},
@@ -144,7 +146,7 @@ func Roles() map[string]model.Role {
 
 		// BOSS 阵营。
 		model.RoleRemilia: {
-			ID: model.RoleRemilia, Name: "蕾米莉亚・斯卡蕾特", Camp: model.CampBoss, HP: 13,
+			ID: model.RoleRemilia, Name: "蕾米莉亚", Camp: model.CampBoss, HP: 13,
 			WinCond:   model.WinBossCamp,
 			Reveal:    model.RevealRemiliaDamage,
 			Abilities: []string{AbilityRemiliaVampireFantasy},

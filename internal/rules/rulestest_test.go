@@ -28,10 +28,10 @@ func fixedRoles() map[string]model.Role {
 	return map[string]model.Role{
 		model.RoleCirno:   {ID: model.RoleCirno, Name: "琪露诺", Camp: model.CampYajiuma, HP: 9, WinCond: model.WinCirnoSurvive},
 		model.RoleKaguya:  {ID: model.RoleKaguya, Name: "蓬莱山辉夜", Camp: model.CampYajiuma, HP: 10, WinCond: model.WinKaguyaEquipment},
-		model.RoleKomachi: {ID: model.RoleKomachi, Name: "小野塚小町", Camp: model.CampYajiuma, HP: 11, WinCond: model.WinKomachiKills},
+		model.RoleKomachi: {ID: model.RoleKomachi, Name: "小野冢小町", Camp: model.CampYajiuma, HP: 11, WinCond: model.WinKomachiKills},
 		model.RoleEirin:   {ID: model.RoleEirin, Name: "八意永琳", Camp: model.CampYajiuma, HP: 8, WinCond: model.WinEirinFollow},
 		model.RoleKanako:  {ID: model.RoleKanako, Name: "八坂神奈子", Camp: model.CampYajiuma, HP: 12, WinCond: model.WinKanakoHpKill, Reveal: model.RevealKanakoLimit, Abilities: []string{model.AbilityKanakoKamiNoKayu}},
-		model.RoleParsee:  {ID: model.RoleParsee, Name: "水桥帕露希", Camp: model.CampYajiuma, HP: 11, WinCond: model.WinParseeFirstOrTwo},
+		model.RoleParsee:  {ID: model.RoleParsee, Name: "水桥帕露西", Camp: model.CampYajiuma, HP: 11, WinCond: model.WinParseeFirstOrTwo},
 
 		model.RoleReimu:  {ID: model.RoleReimu, Name: "博丽灵梦", Camp: model.CampJiki, HP: 11, WinCond: model.WinJikiCamp},
 		model.RoleMarisa: {ID: model.RoleMarisa, Name: "雾雨魔理沙", Camp: model.CampJiki, HP: 12, WinCond: model.WinJikiCamp},
@@ -39,7 +39,7 @@ func fixedRoles() map[string]model.Role {
 		model.RoleYoumu:  {ID: model.RoleYoumu, Name: "魂魄妖梦", Camp: model.CampJiki, HP: 13, WinCond: model.WinJikiCamp, Reveal: model.RevealYoumuDamage},
 		model.RoleSanae:  {ID: model.RoleSanae, Name: "东风谷早苗", Camp: model.CampJiki, HP: 11, WinCond: model.WinJikiCamp},
 
-		model.RoleRemilia: {ID: model.RoleRemilia, Name: "蕾米莉亚・斯卡蕾特", Camp: model.CampBoss, HP: 13, WinCond: model.WinBossCamp, Reveal: model.RevealRemiliaDamage},
+		model.RoleRemilia: {ID: model.RoleRemilia, Name: "蕾米莉亚", Camp: model.CampBoss, HP: 13, WinCond: model.WinBossCamp, Reveal: model.RevealRemiliaDamage},
 		model.RoleYuyuko:  {ID: model.RoleYuyuko, Name: "西行寺幽幽子", Camp: model.CampBoss, HP: 14, WinCond: model.WinBossCamp},
 		model.RoleYukari:  {ID: model.RoleYukari, Name: "八云紫", Camp: model.CampBoss, HP: 12, WinCond: model.WinBossCamp, Reveal: model.RevealYukariDamage},
 		model.RoleUtsuho:  {ID: model.RoleUtsuho, Name: "灵乌路空", Camp: model.CampBoss, HP: 11, WinCond: model.WinBossCamp},
@@ -63,7 +63,7 @@ func newPlayer(id, role string, seat, slot int) *model.Player {
 	return &model.Player{ID: id, Name: id, Seat: seat, Alive: true, Role: role, Slot: slot}
 }
 
-// kill 把玩家标记为退场，并追加一条 died 事件（帕露希的「最先死亡」依据事件顺序判定）。
+// kill 把玩家标记为退场，并追加一条 died 事件（帕露西的「最先死亡」依据事件顺序判定）。
 func kill(g *model.Game, id string) {
 	for _, p := range g.Players {
 		if p.ID == id {

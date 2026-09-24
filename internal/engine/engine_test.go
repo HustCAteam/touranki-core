@@ -165,12 +165,19 @@ func TestStart_EntersFirstTurn(t *testing.T) {
 	g := newGame(t, e, 12345)
 
 	events := doOK(t, e, g, engine.Action{Type: engine.ActionStart})
+	for g.Pending != nil && g.Pending.Kind == model.PromptChoosePlace {
+		pending := g.Pending
+		events = append(events, doOK(t, e, g, engine.Action{
+			Type: engine.ActionRespond, From: pending.Player,
+			PromptID: pending.ID, Value: pending.Options[0].Value,
+		})...)
+	}
 
 	if g.Phase != model.PhaseRunning {
 		t.Errorf("phase = %q, want %q", g.Phase, model.PhaseRunning)
 	}
-	if g.Seq != 1 {
-		t.Errorf("seq = %d, want 1", g.Seq)
+	if g.Seq < 1 {
+		t.Errorf("seq = %d, want a committed start", g.Seq)
 	}
 	if !containsPlayer(g, g.Turn.Player) {
 		t.Errorf("turn player = %q, want one of the players", g.Turn.Player)
@@ -182,13 +189,14 @@ func TestStart_EntersFirstTurn(t *testing.T) {
 		t.Errorf("turn frame player = %q, want %q", g.Stack[0].Player, g.Turn.Player)
 	}
 
-	// 回合开始可能先询问「是否使用特殊能力？」（先手角色的回合开始能力），也可能直接进入移动；
-	// 两种情况下都要保证：能力窗属于回合玩家，拒绝之后停在移动步骤、没有等待中的选择。
-	if g.Pending != nil {
+	// 回合开始能力若出现，放弃后应进入移动步骤。
+	for g.Pending != nil {
 		if g.Pending.Kind != model.PromptYesNo || g.Pending.Player != g.Turn.Player {
 			t.Fatalf("pending = %+v, want the turn player's ability window", g.Pending)
 		}
-		doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: g.Turn.Player, PromptID: g.Pending.ID})
+		events = append(events, doOK(t, e, g, engine.Action{
+			Type: engine.ActionPass, From: g.Turn.Player, PromptID: g.Pending.ID,
+		})...)
 	}
 	if g.Turn.Step != model.StepMove {
 		t.Errorf("step = %q, want %q (能力窗处理完后进入移动)", g.Turn.Step, model.StepMove)
@@ -197,10 +205,10 @@ func TestStart_EntersFirstTurn(t *testing.T) {
 		t.Errorf("pending = %+v, want nil", g.Pending)
 	}
 
-	// 同一次操作产生的事件共享同一个状态版本号：game_started → 开局落位（每人一条 move）→ turn_started。
+	// 完成所有开局选择后，每名玩家先公开骰目再落位。
 	want := []model.EventType{model.EventGameStarted}
 	for range len(g.Players) {
-		want = append(want, model.EventMove)
+		want = append(want, model.EventDiceRolled, model.EventMove)
 	}
 	want = append(want, model.EventTurnStarted)
 	if len(events) != len(want) {
@@ -212,7 +220,7 @@ func TestStart_EntersFirstTurn(t *testing.T) {
 		}
 	}
 	if len(events) > 0 && events[0].Seq != 1 {
-		t.Errorf("event seq = %d, want 1", events[0].Seq)
+		t.Errorf("game_started seq = %d, want 1", events[0].Seq)
 	}
 }
 

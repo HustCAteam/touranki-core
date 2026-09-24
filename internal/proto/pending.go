@@ -16,6 +16,7 @@ const (
 	PromptChooseMode      = "choose_mode"
 	PromptChooseEquipment = "choose_equipment"
 	PromptChooseDice      = "choose_dice"
+	PromptRollDice        = "roll_dice"
 	PromptYesNo           = "yes_no"
 	PromptKleinResolve    = "klein_resolve"
 )
@@ -29,15 +30,25 @@ const (
 //   - Text：面向玩家的提示文本。
 //   - Options：合法选项（取值由引擎预计算）。
 //   - AllowPass：是否允许用 pass 放弃。
-//   - PrivateInfo：只在该玩家有权限看到时出现（如命莲寺卡内容）。
+//   - Context：仅答复者可见的能力来源与骰目，用于在实体符卡/场地绑定操作。
+//   - PrivateInfo：答复者才可见的卡牌信息。
 type Pending struct {
-	PromptID    string       `json:"prompt_id"`
-	Player      string       `json:"player"`
-	Kind        string       `json:"kind"`
-	Text        string       `json:"text"`
-	Options     []Option     `json:"options"`
-	AllowPass   bool         `json:"allow_pass"`
-	PrivateInfo *PrivateInfo `json:"private_info,omitempty"`
+	PromptID    string          `json:"prompt_id"`
+	Player      string          `json:"player"`
+	Kind        string          `json:"kind"`
+	Text        string          `json:"text"`
+	Options     []Option        `json:"options"`
+	AllowPass   bool            `json:"allow_pass"`
+	Context     *PendingContext `json:"context,omitempty"`
+	PrivateInfo *PrivateInfo    `json:"private_info,omitempty"`
+}
+
+// PendingContext 只投影前端定位交互对象所需的信息，不传内部结算参数。
+type PendingContext struct {
+	Ability   string           `json:"ability,omitempty"`
+	D4        int              `json:"d4,omitempty"`
+	D6        int              `json:"d6,omitempty"`
+	MoveRolls []model.MoveRoll `json:"move_rolls,omitempty"`
 }
 
 // Option 是一个合法选项；Value 的 JSON 类型与 prompt kind 对应（数字 / 字符串 / 布尔 / 对象）。
@@ -55,8 +66,8 @@ type PrivateInfo struct {
 //
 // 参数：
 //   - pending *model.Pending：模型层的待处理选择。
-//   - viewer string：视角玩家 id；为空（广播模式）时保留 private_info，由 Server 只把
-//     pending 发给 pending.player；非空且不等于 pending.player 时省略 private_info
+//   - viewer string：视角玩家 id；为空（广播模式）时保留 context / private_info，由 Server 只把
+//     pending 发给 pending.player；非空且不等于 pending.player 时省略这两项
 //     （响应直接面向该玩家，不得泄漏他人私有信息，README 5.4）。
 func BuildPending(pending *model.Pending, viewer string) *Pending {
 	if pending == nil {
@@ -73,6 +84,17 @@ func BuildPending(pending *model.Pending, viewer string) *Pending {
 	}
 	for _, option := range pending.Options {
 		built.Options = append(built.Options, Option{Value: optionValue(option.Value), Label: option.Label})
+	}
+	if viewer == "" || viewer == pending.Player {
+		context := pending.Context
+		if context.Ability != "" || context.D4 != 0 || context.D6 != 0 || len(context.MoveRolls) > 0 {
+			built.Context = &PendingContext{
+				Ability:   context.Ability,
+				D4:        context.D4,
+				D6:        context.D6,
+				MoveRolls: context.MoveRolls,
+			}
+		}
 	}
 	if pending.Context.Card != nil && (viewer == "" || viewer == pending.Player) {
 		built.PrivateInfo = &PrivateInfo{

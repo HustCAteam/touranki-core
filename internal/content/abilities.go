@@ -13,19 +13,16 @@ var ErrIllegalAbility = errors.New("content: illegal ability")
 const (
 	lifeGameDamage       = 7 // 永琳「生命遊戯」：把目标的伤害变为 7
 	higanSelfDamage      = 2 // 小町「ヒガンル トゥール」：追加自伤 2
-	parseeHealAmount     = 1 // 帕露希「嫉妒」：回复 1 点
+	parseeHealAmount     = 1 // 帕露西「嫉妒」：回复 1 点
 	megaFlareDamage      = 1 // 空「メガフレア」：对场所上全体造成 1 点伤害
 	nuclearRampageDamage = 3 // 空「核反应失控」：对场所上全体造成 3 点伤害
 	ryuujiBowAmount      = 1 // 鵺「源三位赖政之弓」：造成或回复 1 点
-	freeChoiceSum        = 7 // 移动 / 核反应失控里「合计为 7」的特殊值
 )
 
 // Abilities 返回能力注册表：能力 id → 登记信息（G-2 / DESIGN §5.1 的触发器一览）。
 //
 // 注意事项：被动能力的生效点在引擎与 rules 的对应位置；这里登记它们只是为了让
 // 「角色是否拥有该能力」可被查询（例如琪露诺的强制攻击、辉夜的全拿）。
-//
-// TODO(Phase 7B): 自机 5 人与 BOSS 5 人的主动能力在 abilities_jiki.go / abilities_boss.go 里登记。
 func Abilities() map[string]AbilitySpec {
 	return map[string]AbilitySpec{
 		// 野次马。
@@ -35,20 +32,20 @@ func Abilities() map[string]AbilitySpec {
 		},
 		AbilityCirnoFreezeAtmosphere: {
 			Usage:   UsageUnlimited,
-			Passive: true, // 受到致命伤害且伤害 >= 9 时自动公开并归零（引擎伤害路径）
+			Handler: handleCirnoFreezeAtmosphere, // 达到 9 点伤害时由死亡帧询问
 		},
 		AbilityKaguyaKinkakuji: {
 			Usage:   UsageUnlimited,
-			Passive: true, // 击杀时全拿装备（引擎死亡结算）
+			Passive: true, // 任何玩家死亡时可取一件装备；自己击杀时可全取（引擎死亡结算）
 		},
 		AbilityKomachiHiganRetour: {
 			Usage:   UsageUnlimited,
 			Handler: handleKomachiHiganRetour, // 攻击后由引擎询问
 		},
 		AbilityEirinLifeGame: {
-			Usage:     UsageOnce,
-			TurnStart: true,
-			Handler:   handleEirinLifeGame,
+			Usage:   UsageOnce,
+			OwnTurn: true,
+			Handler: handleEirinLifeGame,
 		},
 		AbilityEirinRisingGame: {
 			Usage:   UsageUnlimited,
@@ -76,9 +73,10 @@ func Abilities() map[string]AbilitySpec {
 			Handler: handleReimuDreamSeal, // 攻击帧的掷骰后钩子询问
 		},
 		AbilityMarisaMasterSpark: {
-			Usage:     UsageOnce,
+			Usage:     UsagePerTurn,
 			TurnStart: true,
 			Handler:   handleMarisaMasterSpark,
+			Available: marisaMasterSparkAvailable,
 		},
 		AbilitySakuyaEternalMeek: {
 			Usage:     UsageOnce,
@@ -91,7 +89,7 @@ func Abilities() map[string]AbilitySpec {
 		},
 		AbilitySanaeMiracleFruit: {
 			Usage:   UsageUnlimited,
-			Handler: handleSanaeMiracleFruit, // 攻击帧的 0 伤害钩子询问
+			Handler: handleSanaeMiracleFruit, // 攻击结算中以等量回复替代普通攻击
 		},
 		AbilityReimuDreamSealFlash: {
 			Usage:   UsageOnce,
@@ -100,25 +98,25 @@ func Abilities() map[string]AbilitySpec {
 
 		// BOSS（主动部分）。
 		AbilityYuyukoBloom: {
-			Usage:     UsageOnce,
-			TurnStart: true,
+			Usage:     UsagePerTurn,
+			OwnTurn:   true,
 			Handler:   handleYuyukoBloom,
 			Available: anyPlayerDead,
 		},
 		AbilityUtsuhoMegaFlare: {
-			Usage:     UsagePerTurn,
-			TurnStart: true,
-			Handler:   handleUtsuhoMegaFlare,
+			Usage:   UsagePerTurn,
+			OwnTurn: true,
+			Handler: handleUtsuhoMegaFlare,
 		},
 		AbilityUtsuhoNuclearRampage: {
-			Usage:     UsageOnce,
-			TurnStart: true,
-			Handler:   handleUtsuhoNuclearRampage,
+			Usage:   UsageOnce,
+			OwnTurn: true,
+			Handler: handleUtsuhoNuclearRampage,
 		},
 		AbilityNueRyuujiBow: {
-			Usage:     UsageOnce,
-			TurnStart: true,
-			Handler:   handleNueRyuujiBow,
+			Usage:   UsagePerTurn,
+			OwnTurn: true,
+			Handler: handleNueRyuujiBow,
 		},
 
 		// BOSS（被动部分）。
@@ -128,11 +126,11 @@ func Abilities() map[string]AbilitySpec {
 		},
 		AbilityYukariShinobi: {
 			Usage:   UsageUnlimited,
-			Passive: true, // 移动时可换成相邻移动
+			Passive: true, // 攻击无视领域与射程
 		},
 		AbilityNueUnknownSeed: {
 			Usage:   UsageUnlimited,
-			Passive: true, // 命莲寺卡可任意撒谎；未公开也可使用能力
+			Passive: true, // 可不遵循命莲寺卡；未公开也可使用能力
 		},
 	}
 }
@@ -175,11 +173,16 @@ func AbilityUsableNow(g *model.Game, set *Set, playerID, abilityID string) bool 
 		return false
 	}
 	spec, ok := set.AbilitySpec(abilityID)
-	if !ok || spec.Handler == nil || !spec.TurnStart {
+	if !ok || spec.Handler == nil || (!spec.TurnStart && !spec.OwnTurn) {
 		return false
 	}
-	// 「在自己回合开始时使用」的窗口（规则 §四 各能力）。
-	if g.Turn.Player != playerID || g.Turn.Step != model.StepTurnStart {
+	if g.Turn.Player != playerID {
+		return false
+	}
+	if spec.TurnStart && g.Turn.Step != model.StepTurnStart {
+		return false
+	}
+	if spec.OwnTurn && (g.Turn.Step == model.StepTurnStart || g.Turn.Step == model.StepTurnEnd) {
 		return false
 	}
 	if spec.Usage == UsageOnce || spec.Usage == UsagePerTurn {

@@ -3,7 +3,6 @@ package proto
 import (
 	"touranki-core/internal/content"
 	"touranki-core/internal/model"
-	"touranki-core/internal/rules"
 )
 
 // State 是公开状态（Core README 5.2）。
@@ -28,15 +27,11 @@ type State struct {
 
 // TurnState 是当前回合的公开信息。
 type TurnState struct {
-	Player     string `json:"player"`
-	Step       string `json:"step"`
-	ExtraTurns int    `json:"extra_turns"`
-	// LegalAttackTargets 是当前回合玩家此刻可以攻击的玩家 id（射程内的存活玩家）。
-	//
-	// 用途：攻击规则不是「任选一个」—— 持有「歌仙与动物」时必须正好命中射程内全体，
-	// 因此调用方（前端提示、Server 的超时代打）需要知道这一组人是谁。全部是公开信息
-	// （位置与射程对着所有人的状态都是可见的），不涉及隐藏信息。
-	LegalAttackTargets []string `json:"legal_attack_targets,omitempty"`
+	Player          string   `json:"player"`
+	Step            string   `json:"step"`
+	ExtraTurns      int      `json:"extra_turns"`
+	ExtraTurnQueue  []string `json:"extra_turn_queue,omitempty"`
+	ExtraTurnResume string   `json:"extra_turn_resume,omitempty"`
 }
 
 // BoardState 是棋盘公开信息。
@@ -59,17 +54,18 @@ type PlaceState struct {
 // 注意事项：HP 属于角色卡信息，只在公开身份或死亡后出现（DESIGN §9 歧义 2）；
 // Damage 始终公开。Slot 为 -1 表示玩家棋子尚未落位。
 type PlayerState struct {
-	ID        string     `json:"id"`
-	Seat      int        `json:"seat"`
-	Name      string     `json:"name"`
-	Alive     bool       `json:"alive"`
-	Slot      int        `json:"slot"`
-	Damage    int        `json:"damage"`
-	Revealed  bool       `json:"revealed"`
-	Role      *RoleBrief `json:"role"`
-	HP        *int       `json:"hp,omitempty"`
-	Equipment []string   `json:"equipment"`
-	IsJudge   bool       `json:"is_judge"`
+	ID           string     `json:"id"`
+	Seat         int        `json:"seat"`
+	Name         string     `json:"name"`
+	Alive        bool       `json:"alive"`
+	Slot         int        `json:"slot"`
+	Damage       int        `json:"damage"`
+	Revealed     bool       `json:"revealed"`
+	Role         *RoleBrief `json:"role"`
+	HP           *int       `json:"hp,omitempty"`
+	Equipment    []string   `json:"equipment"`
+	IsJudge      bool       `json:"is_judge"`
+	AttackImmune bool       `json:"attack_immune_until_move,omitempty"`
 }
 
 // RoleBrief 是公开后的角色基本信息。
@@ -121,10 +117,11 @@ func BuildState(g *model.Game, set *content.Set, debug bool) State {
 		Mode:  string(g.Ruleset.Mode),
 		Round: g.Round,
 		Turn: TurnState{
-			Player:             g.Turn.Player,
-			Step:               string(g.Turn.Step),
-			ExtraTurns:         g.Turn.ExtraTurns,
-			LegalAttackTargets: legalAttackTargets(g),
+			Player:          g.Turn.Player,
+			Step:            string(g.Turn.Step),
+			ExtraTurns:      g.Turn.ExtraTurns,
+			ExtraTurnQueue:  append([]string(nil), g.Turn.ExtraTurnQueue...),
+			ExtraTurnResume: g.Turn.ExtraTurnResume,
 		},
 		Board:   buildBoard(g),
 		Players: buildPlayers(g, set, debug),
@@ -167,35 +164,27 @@ func buildBoard(g *model.Game) BoardState {
 	return board
 }
 
-// legalAttackTargets 返回当前攻击步骤里回合玩家射程内的目标。
-//
-// 注意事项：消费者（前端提示、Server 超时代打）直接据此组动作，不复制步骤与射程规则。
-func legalAttackTargets(g *model.Game) []string {
-	if g.Turn.Step != model.StepAttack {
-		return nil
-	}
-	return rules.LegalAttackTargets(g, g.Turn.Player)
-}
-
 // buildPlayers 组装玩家公开信息。
 func buildPlayers(g *model.Game, set *content.Set, debug bool) []PlayerState {
 	players := make([]PlayerState, 0, len(g.Players))
+	revealAll := g.Phase == model.PhaseFinished
 	for _, p := range g.Players {
 		if p == nil {
 			continue
 		}
 		state := PlayerState{
-			ID:        p.ID,
-			Seat:      p.Seat,
-			Name:      p.Name,
-			Alive:     p.Alive,
-			Slot:      p.Slot,
-			Damage:    p.Damage,
-			Revealed:  p.Revealed,
-			Equipment: append([]string{}, p.Equipment...),
-			IsJudge:   p.IsJudge,
+			ID:           p.ID,
+			Seat:         p.Seat,
+			Name:         p.Name,
+			Alive:        p.Alive,
+			Slot:         p.Slot,
+			Damage:       p.Damage,
+			Revealed:     p.Revealed || revealAll,
+			Equipment:    append([]string{}, p.Equipment...),
+			IsJudge:      p.IsJudge,
+			AttackImmune: p.AttackImmuneUntilMove,
 		}
-		if p.Revealed || !p.Alive || debug {
+		if state.Revealed || !p.Alive || debug {
 			state.Role = roleBrief(set, p.Role)
 			if hp := roleHP(set, p.Role); hp > 0 {
 				state.HP = &hp

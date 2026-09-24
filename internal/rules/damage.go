@@ -11,21 +11,15 @@ func Damage(d4, d6 int) int {
 	return d6 - d4
 }
 
-// ApplyBonus 在已经算出的伤害上叠加装备加成（Q1：多件装备的「伤害 +○」依次累加）。
+// ApplyBonus 在已经算出的伤害上叠加装备修正，并把最终值钳制到 0。
 //
-// 参数：
-//   - damage int：骰差伤害（或「掷一颗骰子造成等量伤害」类效果的骰目）。
-//   - bonus int：装备加成之和，负数按 0 处理。
-//
-// 返回值：加成后的伤害。
-//
-// 注意事项：攻击失败（骰差为 0）时调用方不应调用本函数——规则书写明「攻击失败，完全不造成伤害」，
-// 因此失败不享受装备加成。
+// 注意事项：攻击失败（骰差为 0）时调用方不应调用本函数；失败不受任何装备修正影响。
 func ApplyBonus(damage, bonus int) int {
-	if bonus < 0 {
-		bonus = 0
+	damage += bonus
+	if damage < 0 {
+		return 0
 	}
-	return damage + bonus
+	return damage
 }
 
 // Heal 返回回复后的伤害计数，钳制到 0（GRAZE）。
@@ -45,13 +39,4 @@ func Heal(damage, amount int) int {
 		return 0
 	}
 	return damage - amount
-}
-
-// RerollHeal 计算早苗「ミラクルフルーツ」重掷后的回复量：|d6 − d4| − 1，最小 0。
-func RerollHeal(d4, d6 int) int {
-	diff := Damage(d4, d6)
-	if diff <= 0 {
-		return 0
-	}
-	return diff - 1
 }

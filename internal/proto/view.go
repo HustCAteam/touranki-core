@@ -41,9 +41,11 @@ type KleinMemoryEntry struct {
 // 注意事项：usable 表示「此刻能否主动使用」（含公开要求、次数与时机窗口）；引擎钩子型
 // 与纯被动型恒为 false（README 5.3），求值见 content.AbilityUsableNow。
 type AbilityState struct {
-	ID     string `json:"id"`
-	Usable bool   `json:"usable"`
-	Used   bool   `json:"used"`
+	ID       string `json:"id"`
+	Usable   bool   `json:"usable"`
+	Used     bool   `json:"used"`
+	Uses     int    `json:"uses,omitempty"`
+	Progress int    `json:"progress,omitempty"`
 }
 
 // ViewOptions 控制一次响应构造。
@@ -142,9 +144,11 @@ func buildPrivate(g *model.Game, set *content.Set, p *model.Player) Private {
 	if role, ok := set.Role(p.Role); ok {
 		for _, abilityID := range role.Abilities {
 			private.Abilities = append(private.Abilities, AbilityState{
-				ID:     abilityID,
-				Usable: content.AbilityUsableNow(g, set, p.ID, abilityID),
-				Used:   p.Uses(abilityID) > 0,
+				ID:       abilityID,
+				Usable:   content.AbilityUsableNow(g, set, p.ID, abilityID),
+				Used:     p.Uses(abilityID) > 0,
+				Uses:     p.Uses(abilityID),
+				Progress: p.Progress(abilityID),
 			})
 		}
 	}

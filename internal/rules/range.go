@@ -42,16 +42,9 @@ func Adjacent(board model.Board, fromSlot, toSlot int) bool {
 	return false
 }
 
-// LegalAttackTargets 返回攻击者此刻可选的攻击目标，按座位顺序排列。
+// LegalAttackTargets 返回攻击者当前攻击范围内的存活目标，按座位顺序排列。
 //
-// 参数：
-//   - g *model.Game：对局状态，只读。
-//   - attacker string：攻击者玩家 id。
-//
-// 返回值：射程内两个场所（含攻击者所在场所）中的其他存活玩家 id；攻击者不存在或已死亡时返回 nil。
-//
-// 注意事项：装备「歌仙与动物」时要求攻击上述全部目标，属于攻击结算的强制多目标要求（Q1），
-// 目标集合本身与本函数返回值一致，由引擎决定是否全部命中。
+// 「歌仙和动物」把范围反转为领域外；公开的八云紫在能力开启时无视领域，能攻击任意目标。
 func LegalAttackTargets(g *model.Game, attacker string) []string {
 	if g == nil {
 		return nil
@@ -61,12 +54,15 @@ func LegalAttackTargets(g *model.Game, attacker string) []string {
 		return nil
 	}
 
+	ignoreRange := g.Ruleset.Abilities && attackerPlayer.Revealed && attackerPlayer.Role == model.RoleYukari
+	invertRange := !ignoreRange && attackerPlayer.HasEquipment(model.CardPoetAndAnimal)
 	targets := make([]string, 0, len(g.Players))
 	for _, p := range g.Players {
 		if p == nil || p.ID == attacker || !p.Alive {
 			continue
 		}
-		if InRange(g.Board, attackerPlayer.Slot, p.Slot) {
+		inRange := InRange(g.Board, attackerPlayer.Slot, p.Slot)
+		if ignoreRange || (invertRange && !inRange) || (!invertRange && inRange) {
 			targets = append(targets, p.ID)
 		}
 	}

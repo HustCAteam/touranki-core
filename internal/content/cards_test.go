@@ -33,7 +33,7 @@ func TestCards_AllEntriesWellFormed(t *testing.T) {
 		}
 		if card.Dealable() {
 			// 可发牌的卡必须真的有效果可言，否则会出现「抽到但无效果」。
-			if card.Handler == "" && card.Equip == nil && card.Klein == nil && card.Partial == "" {
+			if card.Handler == "" && card.Equip == nil && card.Klein == nil {
 				t.Errorf("%s: dealable but has no handler / equip / klein effect", id)
 			}
 			if card.Pending != "" {
@@ -41,7 +41,7 @@ func TestCards_AllEntriesWellFormed(t *testing.T) {
 			}
 			continue
 		}
-		if card.Pending == "" && card.Partial == "" {
+		if card.Pending == "" {
 			t.Errorf("%s: not dealable but no reason recorded", id)
 		}
 	}
@@ -130,8 +130,8 @@ func TestDeckCards_ComposeFromCardData(t *testing.T) {
 			if card.Deck != deck {
 				t.Errorf("%s: card %q belongs to %q", deck, id, card.Deck)
 			}
-			if card.Pending != "" && card.Partial == "" && card.Handler == "" && card.Equip == nil && card.Klein == nil {
-				t.Errorf("%s: card %q is pending and has no implemented part", deck, id)
+			if card.Pending != "" {
+				t.Errorf("%s: pending card %q entered the dealable deck", deck, id)
 			}
 		}
 	}
@@ -147,14 +147,19 @@ func TestDeckCards_ComposeFromCardData(t *testing.T) {
 		t.Errorf("酒 appears %d times, want 2（卡面标注 ×2）", count)
 	}
 
-	// 待实现的卡不得进入发牌。
-	inDeck := map[string]bool{}
-	for _, id := range content.DeckCards(cards, model.DeckMoriya) {
-		inDeck[id] = true
-	}
-	for _, pending := range []string{"moriya_master_spark", "hakurei_pendulum", "hakurei_offering_box", "moriya_pocket_watch"} {
-		if inDeck[pending] {
-			t.Errorf("pending card %q must not be dealt", pending)
+	// 已审核卡牌必须进入对应牌库；仅迁移期夹具可保持 Pending。
+	for _, cardID := range []string{
+		model.CardMasterSpark,
+		model.CardPendulum,
+		model.CardOfferingBox,
+		model.CardSangetsuHideout,
+		model.CardHakurouken,
+		model.CardGungnir,
+		model.CardFrogSnakeOrnament,
+	} {
+		card := cards[cardID]
+		if !card.Dealable() {
+			t.Errorf("reviewed card %q must be dealable", cardID)
 		}
 	}
 }
@@ -183,8 +188,11 @@ func TestSet_EquipmentEffects(t *testing.T) {
 	if !set.EquipmentForcesAttack(&model.Player{Equipment: []string{"moriya_phoenix"}}) {
 		t.Error("凤翼天翔 must force attacks")
 	}
-	if !set.EquipmentAttacksAllInRange(&model.Player{Equipment: []string{"moriya_poet_and_animal"}}) {
-		t.Error("歌仙与动物 currently approximates 攻击射程内全体")
+	if !set.EquipmentInvertsRange(&model.Player{Equipment: []string{model.CardPoetAndAnimal}}) {
+		t.Error("歌仙与动物 must restrict attacks to targets outside normal range")
+	}
+	if !set.EquipmentAttacksAllInRange(&model.Player{Equipment: []string{model.CardMasterSpark}}) {
+		t.Error("Master Spark must enable the explicit all-target attack mode")
 	}
 	if bonus := set.EquipmentBonus(&model.Player{Equipment: []string{"unknown_card"}}); bonus != 0 {
 		t.Errorf("unknown equipment must contribute 0, got %d", bonus)

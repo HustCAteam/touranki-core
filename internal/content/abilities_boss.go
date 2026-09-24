@@ -9,7 +9,7 @@ import (
 
 // BOSS 5 人的特殊能力实现（规则 §四）。蕾米莉亚 / 八云紫 / 封兽鵺的被动能力在引擎侧生效。
 
-// handleYuyukoBloom 实现幽幽子「樱符『完全墨染的樱花 -開花-』」（1 次，回合开始）。
+// handleYuyukoBloom 实现幽幽子「樱符『完全墨染的樱花』」。
 //
 // 效果：按已经死亡的角色数量，追加进行相应次数的回合。
 func handleYuyukoBloom(effects Effects, owner string, _ map[string]string) error {
@@ -22,7 +22,7 @@ func handleYuyukoBloom(effects Effects, owner string, _ map[string]string) error
 	effects.AddExtraTurns(count)
 	effects.Emit(model.EventExtraTurn, model.EventData{
 		Player: owner,
-		Amount: model.Ptr(count),
+		Amount: new(count),
 		Round:  effects.Game().Round,
 	})
 	return nil
@@ -47,30 +47,57 @@ func handleUtsuhoMegaFlare(effects Effects, owner string, params map[string]stri
 	return damageOccupants(effects, slot, megaFlareDamage, owner)
 }
 
-// handleUtsuhoNuclearRampage 实现空「核热『核反应失控』」（1 次，回合开始）。
+// handleUtsuhoNuclearRampage 实现空「核热『核反应失控』」（1 次）。
 //
-// 效果：掷四面骰与六面骰，对合计值对应的场所卡上的所有角色（包括自己）造成 3 点伤害；
-// 合计为 7 时不产生伤害。
-func handleUtsuhoNuclearRampage(effects Effects, owner string, _ map[string]string) error {
-	d4, d6 := effects.RollDice()
-	effects.AddUse(AbilityUtsuhoNuclearRampage)
+// 掷骰后由空选择结算或防止伤害；合计 7 没有对应场所，因此不造成伤害。
+func handleUtsuhoNuclearRampage(effects Effects, owner string, params map[string]string) error {
+	if params["d4"] == "" || params["d6"] == "" {
+		d4, d6 := effects.RollDice()
+		params["d4"] = strconv.Itoa(d4)
+		params["d6"] = strconv.Itoa(d6)
+		effects.AddUse(AbilityUtsuhoNuclearRampage)
+		return effects.AskPostRollOption(owner, AbilityUtsuhoNuclearRampage,
+			fmt.Sprintf("骰目为 %d 与 %d：是否防止这次伤害？", d4, d6),
+			[]AbilityOption{
+				{Value: "apply", Label: "造成伤害"},
+				{Value: "prevent", Label: "防止伤害"},
+			})
+	}
 
-	sum := d4 + d6
-	slot, ok := effects.Game().Board.DiceMap[sum]
-	if sum == freeChoiceSum || !ok {
-		// 合计 7（自由选择）时不造成伤害；骰目仍然记入事件（R-3）。
+	d4, err4 := strconv.Atoi(params["d4"])
+	d6, err6 := strconv.Atoi(params["d6"])
+	if err4 != nil || err6 != nil || d4 < 1 || d4 > 4 || d6 < 1 || d6 > 6 {
+		return fmt.Errorf("%w: nuclear rampage: invalid dice", ErrIllegalAbility)
+	}
+	if params["option"] == "prevent" {
 		effects.Emit(model.EventDamage, model.EventData{
 			Player: owner,
-			Amount: model.Ptr(0),
+			Amount: new(0),
 			Cause:  model.CauseAbility,
 			By:     owner,
 			D4:     d4,
 			D6:     d6,
-			Sum:    sum,
+			Sum:    d4 + d6,
 		})
 		return nil
 	}
+	if params["option"] != "apply" {
+		return fmt.Errorf("%w: nuclear rampage: missing choice", ErrIllegalAbility)
+	}
 
+	slot, ok := effects.Game().Board.DiceMap[d4+d6]
+	if !ok {
+		effects.Emit(model.EventDamage, model.EventData{
+			Player: owner,
+			Amount: new(0),
+			Cause:  model.CauseAbility,
+			By:     owner,
+			D4:     d4,
+			D6:     d6,
+			Sum:    d4 + d6,
+		})
+		return nil
+	}
 	for _, id := range effects.Game().PlayerIDsAt(slot) {
 		if err := effects.DamageWithDice(id, nuclearRampageDamage, model.CauseAbility, owner, d4, d6); err != nil {
 			return err
@@ -79,28 +106,32 @@ func handleUtsuhoNuclearRampage(effects Effects, owner string, _ map[string]stri
 	return nil
 }
 
-// handleNueRyuujiBow 实现鵺「恨弓『源三位赖政之弓』」（1 次，回合开始）。
+// handleNueRyuujiBow 实现鵺「恨弓『源三位赖政之弓』」。
 //
-// 效果：指定 1 名对象，对其造成 1 点伤害或回复 1 点伤害；模式由 params["mode"] 指定。
+// 每个自己的回合可对一名其他玩家造成 1 点伤害；本局首次发动时可改为回复 1 点。
 func handleNueRyuujiBow(effects Effects, owner string, params map[string]string) error {
 	target := params["target"]
 	if target == "" {
 		return effects.AskPlayer(owner, AbilityNueRyuujiBow,
-			"指定 1 名对象：造成 1 点伤害或回复 1 点", alivePlayerIDs(effects.Game()))
+			"指定 1 名其他玩家", otherAliveIDs(effects, owner))
 	}
-	if p := effects.Player(target); p == nil || !p.Alive {
+	if player := effects.Player(target); player == nil || !player.Alive || target == owner {
 		return fmt.Errorf("%w: ryuuji bow: target %q", ErrIllegalAbility, target)
 	}
 
-	effects.AddUse(AbilityNueRyuujiBow)
-	if params["option"] == "" && params["mode"] == "" {
-		return effects.AskOption(owner, AbilityNueRyuujiBow, target, "选择效果：造成 1 点伤害，或回复 1 点伤害",
+	firstUse := effects.Player(owner).Progress(AbilityNueRyuujiBow) == 0
+	if firstUse && params["option"] == "" {
+		return effects.AskOption(owner, AbilityNueRyuujiBow, target,
+			"本局第一次发动：选择造成 1 点伤害或回复 1 点",
 			[]AbilityOption{
 				{Value: "damage", Label: "造成 1 点伤害"},
 				{Value: "heal", Label: "回复 1 点伤害"},
 			})
 	}
-	if params["option"] == "heal" || params["mode"] == "heal" {
+
+	effects.AddUse(AbilityNueRyuujiBow)
+	effects.AddProgress(AbilityNueRyuujiBow, 1)
+	if firstUse && params["option"] == "heal" {
 		return effects.Heal(target, ryuujiBowAmount, model.CauseAbility, owner)
 	}
 	return effects.Damage(target, ryuujiBowAmount, model.CauseAbility, owner)
@@ -119,7 +150,7 @@ func damageOccupants(effects Effects, slot, amount int, by string) error {
 // allSlots 返回全部场所格编号。
 func allSlots() []int {
 	slots := make([]int, 0, placeSlotCount)
-	for slot := 0; slot < placeSlotCount; slot++ {
+	for slot := range placeSlotCount {
 		slots = append(slots, slot)
 	}
 	return slots

@@ -81,13 +81,14 @@ func TestAbilityUsableNow(t *testing.T) {
 		ability string
 		want    bool
 	}{
-		{name: "ok_revealed_at_turn_start", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: true},
-		{name: "not_turn_start_step", rs: turnStart, reveal: true, step: model.StepMove, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
+		{name: "marisa_ok_at_turn_start", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: true},
+		{name: "marisa_not_after_turn_start", rs: turnStart, reveal: true, step: model.StepMove, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
 		{name: "not_own_turn", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-2", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
 		{name: "hidden_role", rs: turnStart, reveal: false, step: model.StepTurnStart, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
 		{name: "abilities_disabled", rs: model.Ruleset{Mode: model.ModeBasic}, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
-		{name: "already_used", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", uses: 1, role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
-		{name: "nue_exception_hidden", rs: turnStart, reveal: false, step: model.StepTurnStart, turn: "p-1", role: model.RoleNue, ability: content.AbilityNueRyuujiBow, want: true},
+		{name: "per_turn_use_consumed", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", uses: 1, role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
+		{name: "nue_hidden_during_own_turn", rs: turnStart, reveal: false, step: model.StepMove, turn: "p-1", role: model.RoleNue, ability: content.AbilityNueRyuujiBow, want: true},
+		{name: "nue_not_at_turn_start", rs: turnStart, reveal: false, step: model.StepTurnStart, turn: "p-1", role: model.RoleNue, ability: content.AbilityNueRyuujiBow, want: false},
 		{name: "passive_never_usable", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleYukari, ability: content.AbilityYukariShinobi, want: false},
 		{name: "hook_ability_never_usable", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleYoumu, ability: content.AbilityYoumuSatelliteSlash, want: false},
 		{name: "not_owned", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityNueRyuujiBow, want: false},

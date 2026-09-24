@@ -166,22 +166,27 @@ func TestArea_MagicForest(t *testing.T) {
 	})
 }
 
-func TestArea_KleinjiObeyAndNothing(t *testing.T) {
+func TestArea_KleinjiObeyAndNueIgnore(t *testing.T) {
 	tests := []struct {
 		name     string
 		declared string
+		nue      bool
 	}{
 		{name: "obey", declared: "obey"},
-		{name: "nothing", declared: "nothing"},
+		{name: "nue_ignores", declared: "nothing", nue: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEngine()
-			g := prepareTurn(t, e, 4, 3, model.PlaceKleinji, model.Ruleset{Mode: model.ModeNormal})
+			g := prepareTurn(t, e, 4, 3, model.PlaceKleinji, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
 
 			turn := g.Turn.Player
 			target := otherPlayer(g)
+			if tt.nue {
+				playerByID(g, target).Role = model.RoleNue
+				playerByID(g, target).Revealed = false
+			}
 			before := playerByID(g, target).Damage
 
 			drawEvents := doOK(t, e, g, engine.Action{
@@ -216,21 +221,8 @@ func TestArea_KleinjiObeyAndNothing(t *testing.T) {
 				t.Errorf("missing klein_resolved in %v", eventTypes(events))
 			}
 			after := playerByID(g, target).Damage
-			if tt.declared == "obey" {
-				// 遵从指示时按卡面结算：伤害 / 回复 / 装备转移都可能发生（具体卡面效果见
-				// card_test.go 与 kleinhandlers.go），这里只要求「确实产生了某种效果」。
-				affected := after != before
-				for _, event := range events {
-					switch event.Type {
-					case model.EventHeal, model.EventEquipmentGained, model.EventEquipmentLost, model.EventRevealed:
-						affected = true
-					}
-				}
-				if !affected {
-					t.Errorf("obey 没有产生任何卡面效果：damage %d→%d, events=%v", before, after, eventTypes(events))
-				}
-			} else if after != before {
-				t.Errorf("damage after nothing = %d, want %d", after, before)
+			if tt.declared == "nothing" && after != before {
+				t.Errorf("damage after Nue ignores instruction = %d, want %d", after, before)
 			}
 			if g.Pending != nil {
 				t.Errorf("pending = %+v, want nil", g.Pending)

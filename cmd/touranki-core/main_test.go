@@ -8,15 +8,13 @@ import (
 	"testing"
 )
 
-// session 是覆盖建局 → 开始 → 查询 → 移动的最小会话（seed 固定，便于断言）。
+// session 覆盖建局 → 开始 → 查询 → 移动；关闭角色能力以保持 CLI 流程只验证协议。
 //
-// 注意事项：seed 55 下先手为 p-3，且其第一次移动掷出合计 7（需要选择目的地）；换种子会换先手与落位。
-//
-// 注意事项：CLI 是逐行处理的，因此每条请求必须写在同一行里。
-const session = `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create","players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],"ruleset":{"mode":"normal","abilities":true},"seed":55}}
+// seed 41 下先手为 p-1，第一次移动直接进入场所行动步骤。
+const session = `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create","players":[{"id":"p-1","name":"A"},{"id":"p-2","name":"B"},{"id":"p-3","name":"C"}],"ruleset":{"mode":"normal","abilities":false},"seed":41}}
 {"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"start"}}
 {"protocol":1,"request_id":"r-3","game_id":"g-1","action":{"type":"state","viewer":"p-2"}}
-{"protocol":1,"request_id":"r-4","game_id":"g-1","from":"p-3","action":{"type":"move","mode":"dice"}}
+{"protocol":1,"request_id":"r-4","game_id":"g-1","from":"p-1","action":{"type":"move","mode":"dice"}}
 `
 
 // responseLine 是 CLI 输出里的一行响应。
@@ -95,12 +93,11 @@ func TestRun_Session(t *testing.T) {
 	if lines[2].Seq != lines[1].Seq {
 		t.Errorf("state query changed seq: %d → %d", lines[1].Seq, lines[2].Seq)
 	}
-	// seed 55 的第一次移动掷出合计 7 → 需要选择目的地。
-	if lines[3].Pending == nil || lines[3].Pending.Kind != "choose_place" {
-		t.Errorf("move: pending = %+v, want choose_place", lines[3].Pending)
+	if lines[3].Pending != nil {
+		t.Errorf("move: pending = %+v, want nil", lines[3].Pending)
 	}
-	if lines[3].Pending != nil && lines[3].Pending.Player != lines[1].State.Turn.Player {
-		t.Errorf("pending player = %q, want the turn player %q", lines[3].Pending.Player, lines[1].State.Turn.Player)
+	if lines[3].State.Turn.Step != "area" {
+		t.Errorf("move step = %q, want area", lines[3].State.Turn.Step)
 	}
 }
 

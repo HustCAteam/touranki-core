@@ -28,6 +28,10 @@ func TestAbilityCirnoFreezeAtmosphere(t *testing.T) {
 	setSlot(t, g, victim, 0)
 
 	events := doOK(t, e, g, engine.Action{Type: engine.ActionAttack, From: attacker, Targets: []string{victim}})
+	if g.Pending == nil || g.Pending.Context.Ability != content.AbilityCirnoFreezeAtmosphere {
+		t.Fatalf("pending = %+v, want optional Cirno rescue", g.Pending)
+	}
+	events = append(events, respondOK(t, e, g, 0)...)
 	requiredEvents(t, events, model.EventDamage, model.EventRevealed, model.EventHeal)
 
 	player := playerIn(g, victim)
@@ -134,7 +138,7 @@ func TestAbilityKomachiHiganRetour_DeathFirst(t *testing.T) {
 	}
 }
 
-// TestAbilityEirinLifeGame 验证永琳「蘇活『生命遊戯』」：把目标伤害变为 7（1 次）。
+// TestAbilityEirinLifeGame 验证永琳可在自己的回合把一名玩家的伤害值调到 7（整局 1 次）。
 func TestAbilityEirinLifeGame(t *testing.T) {
 	e, g := newAbilityGame(t, 105, 3)
 	next := otherIDs(g, g.Turn.Player)[0]
@@ -143,55 +147,38 @@ func TestAbilityEirinLifeGame(t *testing.T) {
 	target := g.Turn.Player
 	setDamage(t, g, target, 2)
 	advanceTurnTo(t, e, g, next)
-
-	// 回合开始会先问「生命遊戯」，再问「壺中の天地」。
-	if g.Pending == nil || g.Pending.Context.Ability != content.AbilityEirinLifeGame {
-		t.Fatalf("pending = %+v, want the life game prompt", g.Pending)
+	if g.Pending == nil || g.Pending.Context.Ability != content.AbilityEirinChuutenNoTenchi {
+		t.Fatalf("pending = %+v, want the turn-start Chuuten choice", g.Pending)
 	}
-	if g.Pending.Player != next {
-		t.Fatalf("prompt player = %q, want %q", g.Pending.Player, next)
-	}
-	respondOK(t, e, g, 0)
+	respondOK(t, e, g, 1)
 
+	doOK(t, e, g, engine.Action{
+		Type: engine.ActionAbility, From: next, Ability: content.AbilityEirinLifeGame,
+	})
 	if g.Pending == nil || g.Pending.Kind != model.PromptChoosePlayer {
 		t.Fatalf("pending = %+v, want choose_player", g.Pending)
 	}
-	chosen := false
-	for i, option := range g.Pending.Options {
-		if option.Value.Str == target {
-			respondOK(t, e, g, i)
-			chosen = true
-			break
-		}
-	}
-	if !chosen {
-		t.Fatalf("target %q not among options", target)
-	}
+	respondAbilityTarget(t, e, g, target)
 
 	if got := playerIn(g, target).Damage; got != 7 {
 		t.Errorf("target damage = %d, want 7", got)
 	}
-	if playerIn(g, next).Uses(content.AbilityEirinLifeGame) == 0 {
+	if playerIn(g, next).Uses(content.AbilityEirinLifeGame) != 1 {
 		t.Error("life game use was not recorded")
 	}
 }
 
-// TestAbilityEirinChuutenNoTenchi 验证永琳「天丸『壺中の天地』」：整局 1 次，改用左手边判断胜负。
+// TestAbilityEirinChuutenNoTenchi 验证永琳在回合开始可把跟随目标从右邻改为左邻（整局 1 次）。
 func TestAbilityEirinChuutenNoTenchi(t *testing.T) {
 	e, g := newAbilityGame(t, 106, 3)
 	next := otherIDs(g, g.Turn.Player)[0]
 	forceRole(t, g, next, model.RoleEirin, true)
 	advanceTurnTo(t, e, g, next)
 
-	// 回合开始：先放弃「生命遊戯」，再使用「壺中の天地」。
-	if g.Pending == nil || g.Pending.Context.Ability != content.AbilityEirinLifeGame {
-		t.Fatalf("pending = %+v, want the life game prompt", g.Pending)
-	}
-	respondOK(t, e, g, 1) // 不使用能力
 	if g.Pending == nil || g.Pending.Context.Ability != content.AbilityEirinChuutenNoTenchi {
-		t.Fatalf("pending = %+v, want the chuuten prompt", g.Pending)
+		t.Fatalf("pending = %+v, want the Chuuten prompt", g.Pending)
 	}
-	respondOK(t, e, g, 0) // 使用
+	respondOK(t, e, g, 0)
 
 	if got := playerIn(g, next).Uses(model.AbilityEirinChuutenNoTenchi); got != 1 {
 		t.Errorf("chuuten uses = %d, want 1", got)
@@ -201,7 +188,116 @@ func TestAbilityEirinChuutenNoTenchi(t *testing.T) {
 	}
 }
 
-// TestAbilityParseeJealousy 验证帕露希「嫉妒」：伤害不是最低时回合开始回复 1 点。
+// TestAbilityEirinRisingGame 验证永琳免疫永远亭 / 博丽神社效果，并可选择复制其他玩家受到的效果。
+func TestAbilityEirinRisingGame(t *testing.T) {
+	slotOf := func(t *testing.T, g *model.Game, place model.PlaceID) int {
+		t.Helper()
+		for slot, candidate := range g.Board.Places {
+			if candidate.ID == place {
+				return slot
+			}
+		}
+		t.Fatalf("place %q not found", place)
+		return -1
+	}
+
+	t.Run("immune_to_eientei", func(t *testing.T) {
+		e, g := newAbilityGame(t, 109, 3)
+		clearTurnStartPrompts(t, e, g, "")
+		actor := turnPlayerID(g)
+		eirin := otherIDs(g, actor)[0]
+		forceRole(t, g, actor, model.RoleReimu, false)
+		forceRole(t, g, eirin, model.RoleEirin, true)
+		setSlot(t, g, actor, slotOf(t, g, model.PlaceEientei))
+		g.Turn.Step = model.StepArea
+
+		doOK(t, e, g, engine.Action{
+			Type: engine.ActionArea, From: actor, Place: model.PlaceEientei,
+			AreaMode: engine.AreaDamage, Target: eirin,
+		})
+		if got := playerIn(g, eirin).Damage; got != 0 {
+			t.Errorf("Eirin damage = %d, want 0", got)
+		}
+	})
+
+	t.Run("copies_eientei_damage", func(t *testing.T) {
+		e, g := newAbilityGame(t, 110, 3)
+		clearTurnStartPrompts(t, e, g, "")
+		actor := turnPlayerID(g)
+		others := otherIDs(g, actor)
+		eirin, target := others[0], others[1]
+		forceRole(t, g, actor, model.RoleReimu, false)
+		forceRole(t, g, eirin, model.RoleEirin, true)
+		setSlot(t, g, actor, slotOf(t, g, model.PlaceEientei))
+		g.Turn.Step = model.StepArea
+
+		doOK(t, e, g, engine.Action{
+			Type: engine.ActionArea, From: actor, Place: model.PlaceEientei,
+			AreaMode: engine.AreaDamage, Target: target,
+		})
+		if g.Pending == nil || g.Pending.Context.Ability != content.AbilityEirinRisingGame {
+			t.Fatalf("pending = %+v, want Rising Game choice", g.Pending)
+		}
+		respondOK(t, e, g, 0)
+		if got := playerIn(g, eirin).Damage; got != 2 {
+			t.Errorf("Eirin damage = %d, want copied 2", got)
+		}
+	})
+
+	t.Run("copies_incident_reset", func(t *testing.T) {
+		e, g := newAbilityGame(t, 111, 3)
+		clearTurnStartPrompts(t, e, g, "")
+		actor := turnPlayerID(g)
+		eirin := otherIDs(g, actor)[0]
+		forceRole(t, g, actor, model.RoleReimu, false)
+		forceRole(t, g, eirin, model.RoleEirin, true)
+		setDamage(t, g, actor, 3)
+		setDamage(t, g, eirin, 5)
+		setSlot(t, g, actor, slotOf(t, g, model.PlaceHakurei))
+		g.Decks[model.DeckHakurei].Cards = []string{"hakurei_incident_resolved"}
+		g.Turn.Step = model.StepArea
+
+		doOK(t, e, g, engine.Action{
+			Type: engine.ActionArea, From: actor, Place: model.PlaceHakurei,
+		})
+		respondOK(t, e, g, 0)
+		if g.Pending == nil || g.Pending.Context.Ability != content.AbilityEirinRisingGame {
+			t.Fatalf("pending = %+v, want Rising Game reset choice", g.Pending)
+		}
+		respondOK(t, e, g, 0)
+		if playerIn(g, actor).Damage != 0 || playerIn(g, eirin).Damage != 0 {
+			t.Errorf("damage after copied reset = actor %d, Eirin %d", playerIn(g, actor).Damage, playerIn(g, eirin).Damage)
+		}
+	})
+
+	t.Run("copies_extra_turn", func(t *testing.T) {
+		e, g := newAbilityGame(t, 112, 3)
+		clearTurnStartPrompts(t, e, g, "")
+		actor := turnPlayerID(g)
+		eirin := otherIDs(g, actor)[0]
+		forceRole(t, g, actor, model.RoleReimu, false)
+		forceRole(t, g, eirin, model.RoleEirin, true)
+		setSlot(t, g, actor, slotOf(t, g, model.PlaceHakurei))
+		g.Decks[model.DeckHakurei].Cards = []string{"hakurei_pocket_watch"}
+		g.Turn.Step = model.StepArea
+
+		doOK(t, e, g, engine.Action{
+			Type: engine.ActionArea, From: actor, Place: model.PlaceHakurei,
+		})
+		if g.Pending == nil || g.Pending.Context.Ability != content.AbilityEirinRisingGame {
+			t.Fatalf("pending = %+v, want Rising Game extra-turn choice", g.Pending)
+		}
+		respondOK(t, e, g, 0)
+		if g.Turn.ExtraTurns != 1 {
+			t.Errorf("actor extra turns = %d, want 1", g.Turn.ExtraTurns)
+		}
+		if len(g.Turn.ExtraTurnQueue) != 1 || g.Turn.ExtraTurnQueue[0] != eirin {
+			t.Errorf("extra-turn queue = %v, want [%s]", g.Turn.ExtraTurnQueue, eirin)
+		}
+	})
+}
+
+// TestAbilityParseeJealousy 验证帕露西「嫉妒」：伤害不是最低时回合开始回复 1 点。
 func TestAbilityParseeJealousy(t *testing.T) {
 	e, g := newAbilityGame(t, 107, 3)
 	next := otherIDs(g, g.Turn.Player)[0]
@@ -221,7 +317,7 @@ func TestAbilityParseeJealousy(t *testing.T) {
 	requiredEvents(t, events, model.EventHeal)
 }
 
-// TestAbilityParseeJealousy_NotOffered 验证帕露希伤害最低时不会被询问。
+// TestAbilityParseeJealousy_NotOffered 验证帕露西伤害最低时不会被询问。
 func TestAbilityParseeJealousy_NotOffered(t *testing.T) {
 	e, g := newAbilityGame(t, 108, 3)
 	next := otherIDs(g, g.Turn.Player)[0]

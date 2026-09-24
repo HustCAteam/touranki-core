@@ -12,12 +12,6 @@ import (
 // 分工：本文件负责「是否可用、何时询问、记次」这些横切规则；能力的具体效果在 content 的
 // handler 里实现（G-2），且只能通过 content.Effects 端口改变世界（G-3 / D-5）。
 
-// adjacentMoveAbilities 是提供相邻移动的能力 id（规则 §四：八云紫「神隐」、博丽灵梦「夢想封印 瞬」）。
-var adjacentMoveAbilities = []string{
-	content.AbilityYukariShinobi,
-	content.AbilityReimuDreamSealFlash,
-}
-
 // hasAbility 报告玩家角色是否拥有给定能力中的任意一个。
 func (r *runner) hasAbility(p *model.Player, abilityIDs ...string) bool {
 	role, ok := r.role(p)
@@ -130,9 +124,20 @@ func (r *runner) validateAbility(action Action) error {
 	if !r.usageAvailable(p, action.Ability, spec) {
 		return fmt.Errorf("engine: ability %q: no uses left: %w", action.Ability, ErrIllegalAction)
 	}
-	// 标为「回合开始」的能力只能在自己回合开始时使用（规则 §四 的「在自己回合开始时使用」窗口）。
 	if spec.TurnStart && r.game.Turn.Step != model.StepTurnStart {
 		return fmt.Errorf("engine: ability %q: only usable at turn start: %w", action.Ability, ErrIllegalAction)
+	}
+	if spec.OwnTurn &&
+		(r.game.Turn.Player != action.From ||
+			r.game.Turn.Step == model.StepTurnStart ||
+			r.game.Turn.Step == model.StepTurnEnd) {
+		return fmt.Errorf("engine: ability %q: only usable during own turn: %w", action.Ability, ErrIllegalAction)
+	}
+	if !spec.TurnStart && !spec.OwnTurn {
+		return fmt.Errorf("engine: ability %q: only usable through its reaction window: %w", action.Ability, ErrIllegalAction)
+	}
+	if spec.Available != nil && !spec.Available(r.game, action.From) {
+		return fmt.Errorf("engine: ability %q: currently unavailable: %w", action.Ability, ErrIllegalAction)
 	}
 	return nil
 }
@@ -147,11 +152,14 @@ func (r *runner) execAbility(action Action) error {
 		return fmt.Errorf("engine: ability %q: not implemented: %w", action.Ability, ErrIllegalAction)
 	}
 
-	previous := r.useOwner
-	r.useOwner = action.From
-	defer func() { r.useOwner = previous }()
+	previousOwner, previousAbility, previousParams := r.useOwner, r.abilityID, r.abilityParams
+	params := cloneStringMap(action.Params)
+	r.useOwner, r.abilityID, r.abilityParams = action.From, action.Ability, params
+	defer func() {
+		r.useOwner, r.abilityID, r.abilityParams = previousOwner, previousAbility, previousParams
+	}()
 
-	return handler(r, action.From, action.Params)
+	return handler(r, action.From, params)
 }
 
 // applyYesNo 处理 yes_no 的回应：为 true 时再次调用询问对应的能力。
@@ -193,15 +201,7 @@ func (r *runner) applyChoosePlayer(pending *model.Pending, option model.Option) 
 			}
 			return r.kleinDeliver(pending.Player, option.Value.Str, card)
 		}
-		return r.applyCardChoice(pending, option.Value.Str)
+		return r.applyCardChoice(pending, "target", option.Value.Str)
 	}
 	return r.execAbilityParams(pending, option)
-}
-
-// targetParams 从待处理选择的上下文里取出目标玩家，作为能力参数交回 handler。
-func targetParams(pending *model.Pending) map[string]string {
-	if pending.Context.Player == "" {
-		return nil
-	}
-	return map[string]string{"target": pending.Context.Player}
 }

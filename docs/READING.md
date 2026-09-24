@@ -17,23 +17,23 @@
 
 ## 1. 第一遍：只读协议，不读代码（约 20 分钟）
 
-`README.md` 的第 3–6 节就是契约，按这个顺序读：
+`README.md` 的「协议」与「可见性不变量」两节就是契约，按这个顺序读：
 
 | 读什么 | 记住什么 |
 | :--- | :--- |
-| §3 协议总则 | `protocol: 1`、snake_case、`seq` 单调、每次全量返回 |
-| §4 请求 | 信封字段；`from` 由 Server 保证真实；`action` 一览（create / start / move / area / attack / ability / reveal / respond / pass / state / abort） |
-| §5 响应 | `state`（公开）+ `views[player]`（自包含视图）+ `pending`（待处理选择）+ `events`（可见性 + `to`） |
-| §5.4 pending | **同一时刻最多一个**；`prompt_id` 是 `pr-<N>`；`options[].value` 的 JSON 类型按 kind 定 |
-| §6 示例会话 | 可直接运行：把 6.1 的请求存成 `session.jsonl` 喂给 CLI，逐行对照 6.2 |
+| 「协议」节：总则 | `protocol: 1`、snake_case、`seq` 单调、每次全量返回 |
+| 「协议」节：请求信封与动作表 | 信封字段；`from` 由 Server 保证真实；`action` 一览（create / start / move / area / attack / ability / reveal / respond / pass / state / abort） |
+| 「协议」节：响应字段表 | `state`（公开）+ `views[player]`（自包含视图）+ `pending`（待处理选择）+ `events`（可见性 + `to`） |
+| `internal/proto/pending.go` | **同一时刻最多一个** pending；`prompt_id` 是 `pr-<N>`；`options[].value` 的 JSON 类型按 kind 定 |
+| 可复现会话 | `test/scenarios/s02_readme_walkthrough.in.jsonl`：骰目 7 → `choose_place` → 命莲寺交付链 |
 
 ```bash
-# 把 README 6.1 的请求存成 /tmp/session.jsonl 后
-go run ./cmd/touranki-core < /tmp/session.jsonl
+# 逐行回放一段真实输入会话
+go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl
 ```
 
 > 这一步的目的是：先知道"长什么样"，再去看"怎么长出来的"。
-> 顺便体会一下：**示例能逐行复现**（`readme_example_test.go` 就是它的回归测试）。
+> 顺便体会一下：**同一段输入完全可复现**（`TestScenarioDeterminism` 会用三个全新 Core 重放并逐响应对照）。
 
 ---
 
@@ -80,9 +80,9 @@ core.go                       ← 入口：New / Handle
 | 文件 | 内容 |
 | :--- | :--- |
 | `internal/content/roles.go` | 16 名角色（id / 阵营 / HP / 胜利条件 / 能力 id） |
-| `internal/content/cards.go` | 卡表（卡面原文、种类、张数、`Pending`/`Partial` 标注） |
-| `internal/content/deck.go` | 发牌组合（按张数、只发已实现效果的卡、迁移期占位补足） |
-| `internal/content/cardhandlers.go` | 一次性卡的效果实现 |
+| `internal/content/cards.go` | 已审核卡表（卡面原文、种类、张数、效果与两张不可发牌的历史夹具） |
+| `internal/content/deck.go` | 发牌组合（按 `Copies` 展开，只发 `Dealable()` 卡，不补占位卡） |
+| `internal/content/cardhandlers.go` / `kleinhandlers.go` | 普通卡与命莲寺卡效果实现 |
 | `internal/content/abilities_*.go` | 各阵营能力的实现 |
 | `internal/content/deal.go` / `places.go` | 角色分配表 / 场所卡与骰目分布 |
 | `internal/rules/*.go` | 胜负、射程、伤害、公开限制的求值（纯函数） |
@@ -110,18 +110,18 @@ core.go                       ← 入口：New / Handle
 | :--- | :--- | :--- |
 | 单元 | 各包 `*_test.go` | 规则、能力、卡效果、步骤机 |
 | 协议级 | `core_test.go` | 信封、错误码、视角与隐私 |
-| 黄金剧本 | `core_e2e_test.go` + `test/scenarios/*.jsonl`（14 组） | 逐行回放 + 结构化对照 |
-| 文档回放 | `readme_example_test.go` | README 示例必须逐行可复现 |
+| 输入剧本 | `core_e2e_test.go` + `test/scenarios/*.in.jsonl`（14 组） | 同输入多实例确定性重放 |
+| 剧本意图 | `scenario_intents_test.go` | 重放当前 Core 后断言剧本名声明的可观察事实 |
 | 引擎级 | `internal/engine/card_test.go` 等 | 抽牌 → 询问 → 回应 → 效果 这类完整链路 |
 
 ```bash
 go test -race ./...                                  # 全量
-go test -run TestScenarios -v .                      # 剧本
-go test -run "TestScenarios/s06_area_human_village" -count=1 .   # 单个剧本
+go test -run TestScenarioDeterminism -v .            # 全部输入剧本的确定性
+go test -run "TestScenarioIntents/s06_area_human_village" -count=1 . # 单个行为剧本
 ```
 
-**固化规矩**：剧本输出变化时必须逐路径人工核对语义后再写回 `.out.jsonl`
-（`test/README.md` 有流程；`docs/PROGRESS.md` §8 有评审要点）。
+**维护规矩**：剧本只保存输入；规则变化时重放当前 Core，并在 `scenario_intents_test.go`
+中更新或新增可观察行为断言。不要把完整响应快照重新固化为测试契约。
 
 ---
 
@@ -141,21 +141,17 @@ echo '{"protocol":1,"request_id":"r","game_id":"g","action":{"type":"create","pl
 #    （把 §1 里的 ruleset 换成 {"mode":"basic","abilities":true} 再看 pending 是否为空）
 
 # 4) 隐藏信息只到本人
-go test -run TestScenarios/s25_privacy_views -v .
+go test -run 'TestScenarioIntents/s25_privacy_views' -v .
 ```
 
 ---
 
 ## 8. 已知的坑（读代码时别被误导）
 
-- 卡组张数**完全由卡面的 `Copies` 决定**，不会再补占位卡（迁移期的 `migrationDeckSize` 已删除，
-  见 `docs/PROGRESS.md` §4.6）。所以博丽卡组只有 8 张、守矢 15 张：这是「只发能结算的卡」的结果，
-  不是 bug；剩余卡面效果落地后张数会自然长回来（届时剧本种子会漂移一次，处理办法见 §4.5.3）。
-- 卡表里的 `Pending`（不可发牌）与 `Partial`（部分实现）是**刻意保留的状态标记**，
-  不是遗留垃圾：`Pending` 的卡绝不会被发出，避免"抽到但无效果"（卡组因此可能不足 16 张）。
-- `moriya_pocket_watch`（夹具）与 `kleinji-07`（历史协议示例）不参与发牌，只服务单元测试；
-  README 的示例会话已经改用真卡 `kleinji_a2`。
-- 命莲寺卡的 handler 只在收卡者宣言「遵从指示」时被调用：**引擎不校验宣言与真值是否一致**
-  （否则会泄露阵营，封兽鵺的撒谎就无法表达）。
+- 基础版三副牌库使用已人工审核的 45 张卡；张数由卡面的 `Copies` 决定，不补占位卡。
+- `Pending` 只保留在 `kleinji-07` 与 `moriya_pocket_watch` 两张历史测试夹具上；它们不参与发牌。
+  新增真实卡若不能完整结算，必须明确标记为不可发牌，不能产生「抽到但无效果」的路径。
+- 命莲寺卡的公开宣言不是真值来源：引擎始终按隐藏阵营与当前 HP 结算卡面条件。
+  只有封兽鵺拥有「正体不明之种」且宣言「什么都不会发生」时可以忽略指示。
 - 命名：`kleinji` = 命莲寺卡组；`hakurei` / `moriya` = 博丽神社 / 守矢神社卡组；
   `jiki` / `boss` / `yajiuma` = 自机 / BOSS / 野次马阵营。

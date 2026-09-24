@@ -38,7 +38,7 @@ const (
 	RoleKomachi = "komachi" // 小野塚小町
 	RoleEirin   = "eirin"   // 八意永琳
 	RoleKanako  = "kanako"  // 八坂神奈子
-	RoleParsee  = "parsee"  // 水桥帕露希
+	RoleParsee  = "parsee"  // 水桥帕露西
 	RoleReimu   = "reimu"   // 博丽灵梦
 	RoleMarisa  = "marisa"  // 雾雨魔理沙
 	RoleSakuya  = "sakuya"  // 十六夜咲夜
@@ -60,7 +60,7 @@ const (
 	WinKomachiKills     = "komachi_kills"       // 小町：以攻击击杀 3 人以上
 	WinEirinFollow      = "eirin_follow"        // 永琳：右手边的玩家获胜
 	WinKanakoHpKill     = "kanako_hp_kill"      // 神奈子：以攻击击杀 HP 13 以上的角色
-	WinParseeFirstOrTwo = "parsee_first_or_two" // 帕露希：最先死亡，或场上只剩 2 人
+	WinParseeFirstOrTwo = "parsee_first_or_two" // 帕露西：最先死亡，或场上只剩 2 人
 )
 
 // 公开限制 id（仅在 reveal_condition 开关开启时生效），对应 rules/win.go 的求值分支。

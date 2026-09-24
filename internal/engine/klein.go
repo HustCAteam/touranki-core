@@ -6,6 +6,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"touranki-core/internal/content"
 	"touranki-core/internal/model"
 )
 
@@ -140,10 +141,10 @@ func (r *runner) rememberKlein(player, direction string, card model.Card) {
 	})
 }
 
-// applyKleinResolve 处理命莲寺卡的处理宣言。
+// applyKleinResolve 处理命莲寺卡的公开宣言。
 //
-// 规则依据：遵从指示时按卡面效果结算；宣言「什么都不会发生」时无效果（规则 §二・命莲寺卡）。
-// 无论宣言如何，卡牌都进入弃牌堆；宣言公开（歧义 3）。
+// 引擎按卡面真实条件结算，不信任宣言；只有拥有「正体不明之种」的鵺宣言
+// 「什么都不会发生」时忽略指示。无论是否忽略，卡牌都进入弃牌堆。
 func (r *runner) applyKleinResolve(pending *model.Pending, option model.Option) error {
 	declared := option.Value.Str
 	if declared != "obey" && declared != "nothing" {
@@ -170,12 +171,15 @@ func (r *runner) applyKleinResolve(pending *model.Pending, option model.Option) 
 		Direction: declared,
 	})
 
-	if declared == "obey" {
+	ignore := declared == "nothing" &&
+		r.hasAbility(receiver, content.AbilityNueUnknownSeed) &&
+		r.abilitiesUsable(receiver)
+	if !ignore {
 		giver := pending.Context.Player
 		if giver == "" {
 			giver = receiver.ID
 		}
-		// 注意事项：owner 是递卡者（卡面上「交给我」「拿走我的装备」都指他），target 是收卡者。
+		// owner 是递卡者（卡面中的「我」），target 是收卡者。
 		if err := r.applyCardEffect(card, giver, receiver.ID); err != nil {
 			return err
 		}
@@ -185,22 +189,20 @@ func (r *runner) applyKleinResolve(pending *model.Pending, option model.Option) 
 }
 
 // applyCardEffect 结算一张卡的指示效果。
-//
-// 返回错误：卡面效果未登记（Phase 7 补齐）时只记日志、不报错——此时视为「无效果」，
-// 保证流程可继续（TODO(Phase 7)：酒 / 永遠亭 / サーヴァントフライ / 电锯 / 怀表的具体语义）。
 func (r *runner) applyCardEffect(card model.Card, owner, target string) error {
-	return r.applyCardHandler(card, card.Handler, owner, target)
+	params := map[string]string{}
+	if target != "" {
+		params["target"] = target
+	}
+	return r.applyCardHandler(card, card.Handler, owner, params)
 }
 
-// applyCardHandler 用指定的 handler id 结算卡牌效果。
-//
-// 用途：回应卡牌询问时要回到当初挂起的那个 handler（PromptContext.Handler）——装备卡的
-// 「回合开始」效果与卡牌主效果是两个 handler，只按卡牌 id 反查会回到错的那个。
-func (r *runner) applyCardHandler(card model.Card, handlerID, owner, target string) error {
+// applyCardHandler 用指定的 handler id 与已收集参数结算卡牌效果。
+func (r *runner) applyCardHandler(card model.Card, handlerID, owner string, params map[string]string) error {
 	handler, ok := r.engine.content.CardHandler(handlerID)
 	if !ok {
 		if card.Klein != nil {
-			return r.applyKleinEffect(card, target)
+			return r.applyKleinEffect(card, params["target"])
 		}
 		r.engine.logger.Warn("card handler not implemented",
 			zap.String("game_id", r.game.ID),
@@ -209,8 +211,20 @@ func (r *runner) applyCardHandler(card model.Card, handlerID, owner, target stri
 		)
 		return nil
 	}
-	r.handlerID = handlerID
-	return handler(r, card, owner, target)
+	previousHandler, previousCard := r.handlerID, r.cardID
+	previousOwner, previousParams, previousMirror := r.cardOwner, r.cardParams, r.mirror
+	r.handlerID, r.cardID, r.cardOwner = handlerID, card.ID, owner
+	r.cardParams = cloneStringMap(params)
+	r.mirror = nil
+	defer func() {
+		r.handlerID, r.cardID, r.cardOwner = previousHandler, previousCard, previousOwner
+		r.cardParams, r.mirror = previousParams, previousMirror
+	}()
+	if err := handler(r, card, owner, r.cardParams); err != nil {
+		return err
+	}
+	r.offerEirinMirror()
+	return nil
 }
 
 // applyKleinEffect 结算命莲寺卡的伤害 / 回复指示。

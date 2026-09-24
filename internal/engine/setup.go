@@ -85,6 +85,9 @@ func (r *runner) placeStartingPlayer(idx int, playerID string) (frameStatus, err
 	}
 
 	d4, d6 := r.RollDice()
+	r.Emit(model.EventDiceRolled, model.EventData{
+		Player: p.ID, Cause: model.CauseSetup, D4: d4, D6: d6, Sum: d4 + d6,
+	})
 	sum := d4 + d6
 	if sum == freeChoiceSum {
 		r.pushPrompt(model.PromptChoosePlace, p.ID, "开局落位：骰目合计为 7，请选择起始场所",

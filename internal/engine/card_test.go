@@ -1,10 +1,12 @@
 package engine_test
 
 import (
+	"errors"
 	"testing"
 
 	"touranki-core/internal/engine"
 	"touranki-core/internal/model"
+	"touranki-core/internal/rng"
 )
 
 // 本文件验收「需要目标选择的卡牌效果」：引擎挂起 choose_player / choose_equipment，
@@ -185,12 +187,19 @@ func TestCards_TargetChoices(t *testing.T) {
 		playerByID(g, others[1]).Equipment = []string{"moriya_hisou_sword"}
 
 		drawCard(t, e, g, model.DeckMoriya, "moriya_kaguya_treasure")
+		if g.Pending == nil || g.Pending.Kind != model.PromptYesNo {
+			t.Fatalf("pending = %+v, want optional yes_no", g.Pending)
+		}
+		pending := g.Pending
+		doOK(t, e, g, engine.Action{
+			Type: engine.ActionRespond, From: pending.Player,
+			PromptID: pending.ID, Value: pending.Options[0].Value,
+		})
 		if g.Pending == nil || g.Pending.Kind != model.PromptChooseEquipment {
 			t.Fatalf("pending = %+v, want choose_equipment", g.Pending)
 		}
 		taken := g.Pending.Options[0].Value.Str
 		respondChoice(t, e, g)
-
 		if !playerByID(g, drawer).HasEquipment(taken) {
 			t.Errorf("drawer did not gain %q", taken)
 		}
@@ -201,6 +210,55 @@ func TestCards_TargetChoices(t *testing.T) {
 			if playerByID(g, other).HasEquipment(taken) {
 				t.Errorf("holder %s kept %q", other, taken)
 			}
+		}
+	})
+}
+
+// TestHakureiIncidentResolved 验收人工复核后的卡面规则：只允许自机公开并清空伤害。
+func TestHakureiIncidentResolved(t *testing.T) {
+	ruleset := model.Ruleset{Mode: model.ModeNormal, Abilities: false}
+
+	t.Run("自机公开并清空伤害", func(t *testing.T) {
+		e := newEngine()
+		g := prepareTurn(t, e, 18, 3, model.PlaceHakurei, ruleset)
+		drawer := g.Turn.Player
+		player := playerByID(g, drawer)
+		player.Role = model.RoleReimu
+		setDamage(t, g, drawer, 3)
+
+		drawCard(t, e, g, model.DeckHakurei, "hakurei_incident_resolved")
+		if g.Pending == nil || g.Pending.Kind != model.PromptYesNo {
+			t.Fatalf("pending = %+v, want optional yes_no", g.Pending)
+		}
+		pending := g.Pending
+		doOK(t, e, g, engine.Action{
+			Type: engine.ActionRespond, From: pending.Player,
+			PromptID: pending.ID, Value: pending.Options[0].Value,
+		})
+
+		if !player.Revealed {
+			t.Error("自机抽到异变解决后没有公开身份")
+		}
+		if player.Damage != 0 {
+			t.Errorf("damage = %d, want 0", player.Damage)
+		}
+	})
+
+	t.Run("非自机不生效", func(t *testing.T) {
+		e := newEngine()
+		g := prepareTurn(t, e, 19, 3, model.PlaceHakurei, ruleset)
+		drawer := g.Turn.Player
+		player := playerByID(g, drawer)
+		player.Role = model.RoleRemilia
+		setDamage(t, g, drawer, 3)
+
+		drawCard(t, e, g, model.DeckHakurei, "hakurei_incident_resolved")
+
+		if player.Revealed {
+			t.Error("非自机不应因异变解决公开身份")
+		}
+		if player.Damage != 3 {
+			t.Errorf("damage = %d, want 3", player.Damage)
 		}
 	})
 }
@@ -223,5 +281,134 @@ func TestCards_TargetChoiceSkippedWhenUnique(t *testing.T) {
 	}
 	if got := playerByID(g, target).Damage; got >= 5 {
 		t.Errorf("target damage = %d, want < 5", got)
+	}
+}
+
+func TestUndergroundRose_OwnerRoll(t *testing.T) {
+	for _, outcome := range []string{"occupied", "empty", "seven"} {
+		t.Run(outcome, func(t *testing.T) {
+			e := newEngine()
+			g := prepareTurn(t, e, 21, 3, model.PlaceMoriya, model.Ruleset{Mode: model.ModeNormal})
+			owner := g.Turn.Player
+			ownerSlot := playerByID(g, owner).Slot
+			var d4, d6 int
+			var afterRoll rng.State
+			for seed := int64(1); ; seed++ {
+				source := rng.New(seed)
+				d4, d6 = source.Dice4(), source.Dice6()
+				if outcome == "seven" {
+					if d4+d6 != 7 {
+						continue
+					}
+				} else if d4+d6 == 7 || g.Board.DiceMap[d4+d6] == ownerSlot {
+					continue
+				}
+				g.RNG = rng.New(seed).State()
+				afterRoll = source.State()
+				break
+			}
+			targetSlot := g.Board.DiceMap[d4+d6]
+			for _, player := range g.Players {
+				player.Damage = 0
+				player.Slot = ownerSlot
+				if outcome == "occupied" && player.ID != owner {
+					player.Slot = targetSlot
+				}
+			}
+			beforeRoll := g.RNG
+			discardBefore := len(g.Decks[model.DeckMoriya].Discard)
+			drawn := drawCard(t, e, g, model.DeckMoriya, "moriya_underground_rose")
+			pending := g.Pending
+			if pending == nil || pending.Kind != model.PromptRollDice || pending.Player != owner ||
+				pending.AllowPass || len(pending.Options) != 1 ||
+				pending.Options[0].Value.Bool == nil || !*pending.Options[0].Value.Bool {
+				t.Fatalf("expected mandatory owner roll, got %+v", pending)
+			}
+			if g.RNG != beforeRoll {
+				t.Fatalf("drawing Rose consumed RNG: before=%+v after=%+v", beforeRoll, g.RNG)
+			}
+			assertEventCount(t, drawn, model.EventDiceRolled, 0)
+			assertEventCount(t, drawn, model.EventDamage, 0)
+			assertEventCount(t, drawn, model.EventCardResolved, 0)
+			if len(g.Decks[model.DeckMoriya].Discard) != discardBefore {
+				t.Fatal("Rose was discarded before its owner rolled")
+			}
+			for _, player := range g.Players {
+				if player.Damage != 0 {
+					t.Fatalf("damage before owner rolled: %+v", player)
+				}
+			}
+			if outcome == "occupied" {
+				responses := 0
+				for _, action := range e.LegalActions(g, owner) {
+					if action.Type == engine.ActionRespond {
+						responses++
+						if action.Value.Bool == nil || !*action.Value.Bool {
+							t.Fatalf("invalid legal roll response: %+v", action)
+						}
+					}
+					if action.Type == engine.ActionPass {
+						t.Fatal("mandatory roll exposed a legal pass")
+					}
+				}
+				if responses != 1 || len(e.LegalActions(g, otherPlayers(g, owner)[0])) != 0 {
+					t.Fatal("only the owner may confirm the roll once")
+				}
+				seq, eventCount := g.Seq, len(g.Events)
+				for _, invalid := range []struct {
+					action engine.Action
+					want   error
+				}{
+					{engine.Action{Type: engine.ActionRespond, From: otherPlayers(g, owner)[0], PromptID: pending.ID, Value: pending.Options[0].Value}, engine.ErrNotYourTurn},
+					{engine.Action{Type: engine.ActionRespond, From: owner, PromptID: pending.ID, Value: model.OptionValue{Bool: new(false)}}, engine.ErrInvalidOption},
+					{engine.Action{Type: engine.ActionRespond, From: owner, PromptID: "stale", Value: pending.Options[0].Value}, engine.ErrWrongPrompt},
+					{engine.Action{Type: engine.ActionPass, From: owner, PromptID: pending.ID}, engine.ErrIllegalAction},
+				} {
+					if _, err := e.Do(g, invalid.action); !errors.Is(err, invalid.want) {
+						t.Fatalf("rejected roll action error = %v, want %v", err, invalid.want)
+					}
+					if g.RNG != beforeRoll || g.Seq != seq || len(g.Events) != eventCount || g.Pending == nil || g.Pending.ID != pending.ID {
+						t.Fatal("rejected response changed pending game")
+					}
+				}
+			}
+			events := doOK(t, e, g, engine.Action{
+				Type: engine.ActionRespond, From: owner, PromptID: pending.ID, Value: pending.Options[0].Value,
+			})
+			assertEventCount(t, events, model.EventDiceRolled, 1)
+			assertEventCount(t, events, model.EventCardResolved, 1)
+			if len(g.Decks[model.DeckMoriya].Discard) != discardBefore+1 {
+				t.Fatal("resolved Rose must be discarded exactly once")
+			}
+			if g.RNG != afterRoll || g.Pending != nil {
+				t.Fatalf("expected exactly one roll and completion: rng=%+v pending=%+v", g.RNG, g.Pending)
+			}
+			rolled := events[0]
+			if rolled.Type != model.EventDiceRolled || rolled.Visibility != model.VisibilityPublic ||
+				rolled.Data.Player != owner || rolled.Data.Cause != model.CauseCard ||
+				rolled.Data.CardID != "moriya_underground_rose" ||
+				rolled.Data.D4 != d4 || rolled.Data.D6 != d6 || rolled.Data.Sum != d4+d6 ||
+				rolled.Data.Role != "" || rolled.Data.Card != nil || len(rolled.Data.Cards) != 0 {
+				t.Fatalf("expected public roll before effects without hidden information: %+v", rolled)
+			}
+			for _, player := range g.Players {
+				want := 0
+				if outcome == "occupied" && player.Slot == targetSlot {
+					want = 3
+				}
+				if player.Damage != want {
+					t.Errorf("%s damage=%d, want %d", player.ID, player.Damage, want)
+				}
+			}
+			if outcome != "occupied" {
+				assertEventCount(t, events, model.EventDamage, 0)
+			}
+			_, err := e.Do(g, engine.Action{
+				Type: engine.ActionRespond, From: owner, PromptID: pending.ID, Value: pending.Options[0].Value,
+			})
+			if !errors.Is(err, engine.ErrNoPending) || g.RNG != afterRoll {
+				t.Fatalf("replayed roll must be rejected without RNG consumption: %v", err)
+			}
+		})
 	}
 }

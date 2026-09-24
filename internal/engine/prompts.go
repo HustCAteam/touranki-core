@@ -24,14 +24,32 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 		return r.applyKleinResolve(pending, option)
 	case model.PromptChooseEquipment:
 		if pending.Context.Card != nil {
-			return r.applyCardChoice(pending, option.Value.Str)
+			return r.applyCardChoice(pending, "card", option.Value.Str)
+		}
+		if pending.Context.Ability != "" {
+			return r.execAbilityParams(pending, option)
 		}
 		return r.applyLootChoice(pending, option)
-	case model.PromptYesNo:
-		if pending.Context.Reason == "klein_keep" {
-			return r.applyKleinKeep(pending, option)
+	case model.PromptRollDice:
+		if option.Value.Bool == nil || !*option.Value.Bool {
+			return fmt.Errorf("engine: card roll %q: %w", pending.ID, ErrInvalidOption)
 		}
-		return r.applyYesNo(pending, option)
+		return r.applyCardChoice(pending, "roll", "true")
+	case model.PromptYesNo:
+		switch pending.Context.Reason {
+		case "klein_keep":
+			return r.applyKleinKeep(pending, option)
+		case "card_effect":
+			return r.applyCardConfirm(pending, option)
+		case "take_all_loot":
+			return r.applyTakeAllLoot(pending, option)
+		case "eirin_mirror":
+			return r.applyEirinMirror(pending, option)
+		case "kaguya_loot":
+			return r.applyKaguyaLootConfirm(pending, option)
+		default:
+			return r.applyYesNo(pending, option)
+		}
 	case model.PromptChooseDeck:
 		// 人类村落的选择由动作参数（deck）携带，不走 prompt。
 		return fmt.Errorf("engine: prompt %q: %w", pending.Kind, ErrIllegalAction)
@@ -64,12 +82,9 @@ func (r *runner) applyKleinKeep(pending *model.Pending, option model.Option) err
 	return r.kleinDeliver(pending.Player, target, card)
 }
 
-// applyCardChoice 处理卡牌效果的目标 / 装备询问：把选择作为 target 交回同一张卡的 handler。
-//
-// 注意事项：效果发起者就是回答者（pending.Player）—— 这些卡都由抽到卡的人自己选择；
-// 卡牌 id 记在 Context.Card 上，用来区分「卡牌询问」与「能力询问」。
-func (r *runner) applyCardChoice(pending *model.Pending, chosen string) error {
-	if pending.Context.Card == nil || pending.Context.Card.ID == "" || chosen == "" {
+// applyCardChoice 把卡牌多步选择合并进 params 后回到同一 handler。
+func (r *runner) applyCardChoice(pending *model.Pending, key, chosen string) error {
+	if pending.Context.Card == nil || pending.Context.Card.ID == "" || key == "" || chosen == "" {
 		return fmt.Errorf("engine: card choice %q: %w", pending.ID, ErrInvalidOption)
 	}
 	card, ok := r.engine.content.Card(pending.Context.Card.ID)
@@ -80,7 +95,32 @@ func (r *runner) applyCardChoice(pending *model.Pending, chosen string) error {
 	if handlerID == "" {
 		handlerID = card.Handler
 	}
-	return r.applyCardHandler(card, handlerID, pending.Player, chosen)
+	params := cloneStringMap(pending.Context.Params)
+	params[key] = chosen
+	owner := pending.Context.Owner
+	if owner == "" {
+		owner = pending.Player
+	}
+	return r.applyCardHandler(card, handlerID, owner, params)
+}
+
+// applyCardConfirm 处理卡牌文字中的「可以」：拒绝即结束，确认后以 confirm=true 续接。
+func (r *runner) applyCardConfirm(pending *model.Pending, option model.Option) error {
+	if option.Value.Bool == nil {
+		return fmt.Errorf("engine: card confirm %q: %w", pending.ID, ErrInvalidOption)
+	}
+	if !*option.Value.Bool {
+		return nil
+	}
+	return r.applyCardChoice(pending, "confirm", "true")
+}
+
+func cloneStringMap(src map[string]string) map[string]string {
+	dst := make(map[string]string, len(src)+1)
+	for key, value := range src {
+		dst[key] = value
+	}
+	return dst
 }
 
 // execAbilityParams 用共享的参数映射把一次回应交回它所属的能力 handler。
@@ -113,18 +153,20 @@ func abilityParams(pending *model.Pending, option model.Option) (map[string]stri
 	if pending.Context.Ability == "" {
 		return nil, false
 	}
+	params := cloneStringMap(pending.Context.Params)
 
 	switch pending.Kind {
-	case model.PromptChoosePlayer, model.PromptChooseMode:
+	case model.PromptChoosePlayer, model.PromptChooseMode, model.PromptChooseEquipment:
 		if option.Value.Str == "" {
 			return nil, false
 		}
-		// choose_mode 是「效果选择」，参数名是 option；此前选过的目标一并带上（笑夜 / 鳺）。
 		name := "target"
 		if pending.Kind == model.PromptChooseMode {
 			name = "option"
+		} else if pending.Kind == model.PromptChooseEquipment {
+			name = "card"
 		}
-		params := map[string]string{name: option.Value.Str}
+		params[name] = option.Value.Str
 		if pending.Kind == model.PromptChooseMode && pending.Context.Player != "" {
 			params["target"] = pending.Context.Player
 		}
@@ -133,20 +175,23 @@ func abilityParams(pending *model.Pending, option model.Option) (map[string]stri
 		if option.Value.Int == nil {
 			return nil, false
 		}
-		return map[string]string{"slot": strconv.Itoa(*option.Value.Int)}, true
+		params["slot"] = strconv.Itoa(*option.Value.Int)
+		return params, true
 	case model.PromptChooseDice:
 		if option.Value.Dice == nil {
 			return nil, false
 		}
-		return map[string]string{
-			"die":  option.Value.Dice.Die,
-			"face": strconv.Itoa(option.Value.Dice.Face),
-		}, true
+		params["die"] = option.Value.Dice.Die
+		params["face"] = strconv.Itoa(option.Value.Dice.Face)
+		return params, true
 	case model.PromptYesNo:
 		if option.Value.Bool == nil || !*option.Value.Bool {
 			return nil, false
 		}
-		return targetParams(pending), true
+		if pending.Context.Player != "" {
+			params["target"] = pending.Context.Player
+		}
+		return params, true
 	}
 	return nil, false
 }
@@ -160,11 +205,20 @@ func (r *runner) applyChoosePlace(pending *model.Pending, option model.Option) e
 	if p == nil {
 		return fmt.Errorf("engine: choose_place %q: player %q: %w", pending.ID, pending.Player, ErrIllegalAction)
 	}
-	cause := "dice"
+	cause, d4, d6 := "dice", pending.Context.D4, pending.Context.D6
 	if top := r.top(); top.Kind == model.FramePlacement {
-		cause = "setup" // 开局落位的选择也走同一个询问
+		cause = "setup"
 	}
-	r.applyMove(p, *option.Value.Int, pending.Context.D4, pending.Context.D6, cause)
+	if pending.Context.Reason == "pendulum" {
+		cause = "pendulum"
+		for _, roll := range pending.Context.MoveRolls {
+			if roll.Slot == *option.Value.Int {
+				d4, d6 = roll.D4, roll.D6
+				break
+			}
+		}
+	}
+	r.applyMove(p, *option.Value.Int, d4, d6, cause)
 	return nil
 }
 

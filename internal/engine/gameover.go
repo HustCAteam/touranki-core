@@ -7,8 +7,8 @@ import (
 
 // stepWinCheck 处理胜负检查帧：有玩家达成胜利条件时结束对局。
 //
-// 注意事项：这里按「非终局检查点」求值；一旦有人获胜，Finish 会用终局检查点再求一次，
-// 把只在游戏结束时才成立的条件（琪露诺存活、神奈子的所在场所）合并进同一批胜者（歧义 8）。
+// 注意事项：这里按「非终局检查点」求值；Finish 再以终局检查点补算只在游戏结束时
+// 成立的个人条件；所有满足自身胜利条件的玩家（包括跟随者）可共同获胜。
 func (r *runner) stepWinCheck() (frameStatus, error) {
 	r.popFrame()
 	if r.game.Phase != model.PhaseRunning {

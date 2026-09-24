@@ -58,7 +58,7 @@ type Request struct {
 
 // PlayerDTO 是 create 请求里的一个玩家。
 //
-// 注意事项：seat 可以省略（Core README 6 的示例就没有写），省略时按数组顺序自动分配 0..n-1。
+// 注意事项：seat 可以省略（输入剧本里的 create 都没写），省略时按数组顺序自动分配 0..n-1。
 type PlayerDTO struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -89,23 +89,24 @@ func (r RulesetDTO) Ruleset() model.Ruleset {
 
 // ActionDTO 是 action 的字段并集；按 Type 选择性使用。
 type ActionDTO struct {
-	Type     string            `json:"type"`
-	Mode     string            `json:"mode,omitempty"`
-	Slot     *int              `json:"slot,omitempty"`
-	Place    string            `json:"place,omitempty"`
-	Target   string            `json:"target,omitempty"`
-	Targets  []string          `json:"targets,omitempty"`
-	Deck     string            `json:"deck,omitempty"`
-	Card     string            `json:"card,omitempty"`
-	Ability  string            `json:"ability,omitempty"`
-	Params   map[string]string `json:"params,omitempty"`
-	PromptID string            `json:"prompt_id,omitempty"`
-	Value    json.RawMessage   `json:"value,omitempty"`
-	Viewer   string            `json:"viewer,omitempty"`
-	SinceSeq int64             `json:"since_seq,omitempty"`
-	Players  []PlayerDTO       `json:"players,omitempty"`
-	Ruleset  *RulesetDTO       `json:"ruleset,omitempty"`
-	Seed     *int64            `json:"seed,omitempty"`
+	Type      string            `json:"type"`
+	Mode      string            `json:"mode,omitempty"`
+	Slot      *int              `json:"slot,omitempty"`
+	Place     string            `json:"place,omitempty"`
+	Target    string            `json:"target,omitempty"`
+	Targets   []string          `json:"targets,omitempty"`
+	AttackAll bool              `json:"attack_all,omitempty"`
+	Deck      string            `json:"deck,omitempty"`
+	Card      string            `json:"card,omitempty"`
+	Ability   string            `json:"ability,omitempty"`
+	Params    map[string]string `json:"params,omitempty"`
+	PromptID  string            `json:"prompt_id,omitempty"`
+	Value     json.RawMessage   `json:"value,omitempty"`
+	Viewer    string            `json:"viewer,omitempty"`
+	SinceSeq  int64             `json:"since_seq,omitempty"`
+	Players   []PlayerDTO       `json:"players,omitempty"`
+	Ruleset   *RulesetDTO       `json:"ruleset,omitempty"`
+	Seed      *int64            `json:"seed,omitempty"`
 }
 
 // Decoded 是一次请求解析的结果。

@@ -28,6 +28,14 @@ type Effects interface {
 	DamageWithDice(target string, amount int, cause string, by string, d4, d6 int) error
 	// Heal 为玩家回复伤害（钳制到 0）。
 	Heal(target string, amount int, cause string, by string) error
+	// SetDamage 把目标伤害值调整到指定数值。
+	SetDamage(target string, value int, cause string, by string) error
+	// ResetDamage 把目标伤害值重置为 0。
+	ResetDamage(target string, cause string, by string) error
+	// GrantAttackImmunity 使玩家免疫攻击伤害，直到其下一次移动开始。
+	GrantAttackImmunity(player string)
+	// ImmuneToCurrentCard 报告目标是否不受当前正在结算的卡牌影响。
+	ImmuneToCurrentCard(player string) bool
 	// Move 把玩家移动到指定场所格。
 	Move(player string, slot int) error
 	// Reveal 公开玩家的角色卡。
@@ -46,16 +54,21 @@ type Effects interface {
 	AskYesNo(owner, abilityID, target, text string) error
 	// AskPlayer 挂起「选择一名玩家」的询问；回应后以 params["target"] 再次调用 handler。
 	AskPlayer(owner, abilityID, text string, candidates []string) error
-	// AskCardPlayer 挂起卡牌效果的「选择一名玩家」询问：回应后引擎以选中的玩家 id 作为
-	// target 再次调用同一张卡的 handler（与能力询问互不影响）。
+	// AskEquipment 挂起能力的装备选择；回应后以 params["card"] 回到同一 handler。
+	AskEquipment(owner, abilityID, text string, candidates []string) error
+	// AskCardPlayer / AskCardEquipment / AskCardYesNo 挂起卡牌效果选择；引擎保留已收集
+	// 参数，回应后以 params["target"] / ["card"] / ["confirm"] 回到同一 handler。
 	AskCardPlayer(owner, cardID, text string, candidates []string) error
-	// AskCardEquipment 挂起卡牌效果的「选择一件装备」询问：回应后引擎以选中的装备 id 作为
-	// target 再次调用同一张卡的 handler。
 	AskCardEquipment(owner, cardID, text string, candidates []string) error
+	AskCardYesNo(owner, cardID, text string) error
+	// AskCardRollDice 挂起必须由持有者确认的掷骰询问；回应 true 后以 params["roll"]=true 续接。
+	AskCardRollDice(owner, cardID, text string) error
 	// AskPlaceCard 挂起「指定一张场所卡」的询问；回应后以 params["slot"] 再次调用 handler。
 	AskPlaceCard(owner, abilityID, text string, slots []int) error
 	// AskOption 挂起「从给定选项里选一个」的询问；回应后以 params["option"]（与之前选定的 target）再次调用 handler。
 	AskOption(owner, abilityID, target, text string, options []AbilityOption) error
+	// AskPostRollOption 与 AskOption 相同，但标记为掷骰后的选择，合法动作探测不得提前展开。
+	AskPostRollOption(owner, abilityID, text string, options []AbilityOption) error
 	// AskDice 挂起「选骰子与点数」的询问；回应后以 params["die"]/["face"] 再次调用 handler。
 	AskDice(owner, abilityID string, d4, d6 int) error
 	// ModifyAttackDice 改写当前攻击帧的一颗骰子并按新骰目重算伤害（灵梦「夢想封印」）。
@@ -70,10 +83,14 @@ type Effects interface {
 	GiveKleinjiCard(giver, target string) error
 	// AddUse 记一次能力使用（handler 在真正生效时调用；次数限制由引擎预先校验）。
 	AddUse(abilityID string)
-	// RerollAttack 用给定的骰目重算当前攻击的伤害并结算（早苗「ミラクルフルーツ」）。
-	RerollAttack(d4, d6 int) error
-	// CounterAttack 对目标再进行一次可越射程的攻击（妖梦的反击 / 小町的再攻击）。
+	// AddProgress 累加能力的跨回合进度。
+	AddProgress(abilityID string, amount int)
+	// HealAttackDamage 以当前攻击伤害值回复目标，并取消该次普通攻击。
+	HealAttackDamage(target string) error
+	// CounterAttack 对目标再进行一次可越射程的攻击。
 	CounterAttack(by, target string) error
+	// CounterAttackBare 对目标再进行一次不使用装备效果的可越射程攻击。
+	CounterAttackBare(by, target string) error
 	// AddExtraTurns 追加额外回合数（幽幽子「開花」）。
 	AddExtraTurns(count int)
 	// Finish 立即以给定原因结束对局。
@@ -102,10 +119,11 @@ const (
 //   - TurnStart：是否在自己回合开始时逐个询问（主动能力）。
 //   - Passive：被动能力（自动生效），没有可发动的 handler。
 //   - Handler：主动 / 反应型能力的处理函数。
-//   - Available：可选的附加可用性条件（回合开始询问前检查，如帕露希的「伤害不是最低」）。
+//   - Available：可选的附加可用性条件（回合开始询问前检查，如帕露西的「伤害不是最低」）。
 type AbilitySpec struct {
 	Usage     AbilityUsage
 	TurnStart bool
+	OwnTurn   bool
 	Passive   bool
 	Handler   AbilityHandler
 	Available func(game *model.Game, owner string) bool
@@ -122,13 +140,6 @@ type AbilitySpec struct {
 // 返回值：参数不合法、时机不符或次数用尽时返回错误，由引擎映射为协议错误码。
 type AbilityHandler func(effects Effects, owner string, params map[string]string) error
 
-// CardHandler 处理一张一次性卡（或需要主动发动的装备卡）的效果。
-//
-// 参数：
-//   - effects Effects：引擎效果 API。
-//   - card model.Card：被处理的卡牌数据。
-//   - owner string：持有 / 抽到该卡的玩家 id。
-//   - target string：效果指定的目标玩家 id；不需要目标时为空。
-//
-// 返回值：处理失败时返回错误。
-type CardHandler func(effects Effects, card model.Card, owner string, target string) error
+// CardHandler 处理一张一次性卡或装备的主动效果。params 保存多步选择结果：
+// target（玩家）、card（装备）、confirm（可选效果确认）、roll（必须掷骰确认）。
+type CardHandler func(effects Effects, card model.Card, owner string, params map[string]string) error

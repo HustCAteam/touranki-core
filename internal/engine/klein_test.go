@@ -8,12 +8,11 @@ import (
 	"touranki-core/internal/model"
 )
 
-// 本文件验收真实命莲寺卡的判定与指示效果（卡面数据见 internal/content/cards.go，
+// 本文件验收真实命莲寺卡的条件判定与指示效果（卡面数据见 internal/content/cards.go，
 // handler 见 internal/content/kleinhandlers.go）。
 //
-// 规则要点（规则 §二・命莲寺卡）：收卡者按卡面自行判断条件，然后宣言「遵从指示」或
-// 「什么都不会发生」；**引擎不校验宣言与真值是否一致** —— 否则会泄露收卡者的阵营，
-// 封兽鵺也就无法撒谎（§四）。因此只有「遵从」时才会结算卡面效果。
+// 条件由引擎按真实角色结算，但公开事件不暴露条件真假；只有封兽鵺可用「正体不明之种」
+// 令本应生效的指示无效。
 
 // drawKleinji 把命莲寺卡组钉成一张已知卡：先抽进当前玩家手牌，再选择 target 交付。
 //
@@ -55,7 +54,7 @@ func respondKlein(t *testing.T, e *engine.Engine, g *model.Game, declared string
 // 参数：role 是收卡者的角色（决定卡面里的 HP 分段判定）。
 func kleinSetup(t *testing.T, e *engine.Engine, seed int64, role string) (*model.Game, string, string) {
 	t.Helper()
-	g := prepareTurn(t, e, seed, 3, model.PlaceKleinji, model.Ruleset{Mode: model.ModeNormal})
+	g := prepareTurn(t, e, seed, 3, model.PlaceKleinji, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
 	target := otherPlayer(g)
 	playerByID(g, target).Role = role
 	return g, g.Turn.Player, target
@@ -73,12 +72,15 @@ func TestKleinji_InstructionCards(t *testing.T) {
 		note     string
 	}{
 		{
-			name: "a2 阵营不匹配也照宣言吃伤害", card: "kleinji_a2", role: model.RoleRemilia,
-			declared: "obey", want: 1,
-			note: "a2 判定的是自机/野次马；收卡者是 BOSS，宣言遵从仍按卡面结算（宣言与真值不校验）",
+			name: "a2 阵营不匹配时无伤", card: "kleinji_a2", role: model.RoleRemilia,
+			declared: "obey", want: 0,
 		},
 		{
-			name: "nothing 不结算任何效果", card: "kleinji_a1", role: model.RoleSakuya,
+			name: "非鵺宣言无事仍按真实条件结算", card: "kleinji_a1", role: model.RoleSakuya,
+			declared: "nothing", want: 1,
+		},
+		{
+			name: "鵺可以无视本应生效的指示", card: "kleinji_a1", role: model.RoleNue,
 			declared: "nothing", want: 0,
 		},
 		{
@@ -90,7 +92,7 @@ func TestKleinji_InstructionCards(t *testing.T) {
 			declared: "obey", want: 1,
 		},
 		{
-			name: "c1 当前 HP 为 11 时受 1 点", card: "kleinji_c1", role: model.RoleNue,
+			name: "c1 自机当前 HP 为 11 时受 1 点", card: "kleinji_c1", role: model.RoleReimu,
 			declared: "obey", want: 1,
 		},
 		{

@@ -49,10 +49,14 @@ func (r *runner) validateMove(action Action) error {
 
 // execMove 处理移动步骤：把动作登记为移动帧，由移动帧掷骰或校验相邻移动。
 func (r *runner) execMove(action Action) error {
+	player := playerByID(r.game, r.game.Turn.Player)
+	if player != nil {
+		player.AttackImmuneUntilMove = false
+	}
 	r.pushFrame(model.Frame{
 		Kind:   model.FrameMove,
 		Player: r.game.Turn.Player,
-		Cause:  string(action.MoveMode), // 移动帧复用 Cause 字段保存移动方式
+		Cause:  string(action.MoveMode),
 		Slot:   action.Slot,
 	})
 	return nil
@@ -93,15 +97,22 @@ func (r *runner) rollMove(idx int, frame model.Frame, p *model.Player) (frameSta
 		return frameBusy, nil
 	}
 
+	if p.HasEquipment(model.CardPendulum) {
+		return r.rollPendulumMove(idx, p)
+	}
+
 	from := p.Slot
 
 	// 掷骰直到离开当前场所：落回原场所的那次作废并重掷（事件流里留一条 reroll，前端可显示）。
 	var d4, d6, sum, slot int
 	for attempt := 0; ; attempt++ {
 		d4, d6 = r.RollDice()
+		r.Emit(model.EventDiceRolled, model.EventData{
+			Player: p.ID, Cause: model.CauseMove, D4: d4, D6: d6, Sum: d4 + d6,
+		})
 		sum = d4 + d6
 		if sum == freeChoiceSum {
-			ctx := model.PromptContext{Slot: model.Ptr(from), D4: d4, D6: d6}
+			ctx := model.PromptContext{Slot: new(from), D4: d4, D6: d6}
 			r.pushPrompt(model.PromptChoosePlace, p.ID,
 				"骰目合计为 7：请选择移动目的地（不可原地）", r.placeOptions(from), ctx)
 			r.setStage(idx, stagePrompt)
@@ -119,14 +130,14 @@ func (r *runner) rollMove(idx int, frame model.Frame, p *model.Player) (frameSta
 
 		r.emit(model.EventReroll, model.VisibilityPublic, nil, model.EventData{
 			Player:   p.ID,
-			FromSlot: model.Ptr(from),
-			ToSlot:   model.Ptr(mapped),
+			FromSlot: new(from),
+			ToSlot:   new(mapped),
 			D4:       d4,
 			D6:       d6,
 			Sum:      sum,
 		})
 		if attempt+1 >= maxMoveRerolls {
-			ctx := model.PromptContext{Slot: model.Ptr(from), D4: d4, D6: d6}
+			ctx := model.PromptContext{Slot: new(from), D4: d4, D6: d6}
 			r.pushPrompt(model.PromptChoosePlace, p.ID,
 				"连续掷回原场所：请选择移动目的地（不可原地）", r.placeOptions(from), ctx)
 			r.setStage(idx, stagePrompt)
@@ -140,6 +151,71 @@ func (r *runner) rollMove(idx int, frame model.Frame, p *model.Player) (frameSta
 	return frameBusy, nil
 }
 
+// rollPendulumMove 掷两次移动骰，并让持有者在两次结果能到达的场所中选择。
+func (r *runner) rollPendulumMove(idx int, p *model.Player) (frameStatus, error) {
+	rolls := append(r.pendulumOutcome(p), r.pendulumOutcome(p)...)
+	if len(rolls) == 0 {
+		return frameWaiting, fmt.Errorf("engine: pendulum produced no destination: %w", ErrIllegalAction)
+	}
+	unique := make([]model.MoveRoll, 0, len(rolls))
+	seen := make(map[int]bool, len(rolls))
+	for _, roll := range rolls {
+		if roll.Slot == p.Slot || seen[roll.Slot] {
+			continue
+		}
+		seen[roll.Slot] = true
+		unique = append(unique, roll)
+	}
+	if len(unique) == 1 {
+		roll := unique[0]
+		r.applyMove(p, roll.Slot, roll.D4, roll.D6, "pendulum")
+		r.finishStep()
+		r.popFrame()
+		return frameBusy, nil
+	}
+	options := make([]model.Option, 0, len(unique))
+	for _, roll := range unique {
+		options = append(options, intOption(roll.Slot, r.game.Board.PlaceAt(roll.Slot).Name))
+	}
+	r.pushPrompt(model.PromptChoosePlace, p.ID,
+		"灵摆：选择一次投掷结果对应的移动目的地", options,
+		model.PromptContext{Slot: new(p.Slot), MoveRolls: unique, Reason: "pendulum"})
+	r.setStage(idx, stagePrompt)
+	return frameBusy, nil
+}
+
+func (r *runner) pendulumOutcome(p *model.Player) []model.MoveRoll {
+	from := p.Slot
+	for range maxMoveRerolls {
+		d4, d6 := r.RollDice()
+		r.Emit(model.EventDiceRolled, model.EventData{
+			Player: p.ID, Cause: model.CauseMove, D4: d4, D6: d6, Sum: d4 + d6,
+		})
+		sum := d4 + d6
+		if sum == freeChoiceSum {
+			rolls := make([]model.MoveRoll, 0, len(r.game.Board.Places)-1)
+			for slot := range r.game.Board.Places {
+				if slot != from {
+					rolls = append(rolls, model.MoveRoll{Slot: slot, D4: d4, D6: d6})
+				}
+			}
+			return rolls
+		}
+		mapped, ok := r.game.Board.DiceMap[sum]
+		if !ok {
+			return nil
+		}
+		if mapped != from {
+			return []model.MoveRoll{{Slot: mapped, D4: d4, D6: d6}}
+		}
+		r.emit(model.EventReroll, model.VisibilityPublic, nil, model.EventData{
+			Player: p.ID, FromSlot: new(from), ToSlot: new(mapped),
+			D4: d4, D6: d6, Sum: sum,
+		})
+	}
+	return nil
+}
+
 // applyMove 把玩家移动到目标场所格并记录 move 事件。
 //
 // 参数：
@@ -150,9 +226,9 @@ func (r *runner) rollMove(idx int, frame model.Frame, p *model.Player) (frameSta
 func (r *runner) applyMove(p *model.Player, slot, d4, d6 int, cause string) {
 	from := p.Slot
 	to := slot
-	data := model.EventData{Player: p.ID, ToSlot: model.Ptr(to)}
+	data := model.EventData{Player: p.ID, ToSlot: new(to)}
 	if from >= 0 {
-		data.FromSlot = model.Ptr(from)
+		data.FromSlot = new(from)
 	}
 	if d4 > 0 {
 		data.D4 = d4
@@ -179,29 +255,16 @@ func (r *runner) placeOptions(exclude int) []model.Option {
 	return options
 }
 
-// canMoveAdjacent 报告玩家此刻是否可以使用相邻移动。
-//
-// 规则依据（§四）：八云紫「神隐」常驻；博丽灵梦「夢想封印 瞬」整局限 1 次。
-// 两者都属于特殊能力，因此要求 abilities 开启且角色已公开（鵺除外不适用）。
+// canMoveAdjacent 报告灵梦是否还能使用整局一次的「梦想封印 瞬」。
 func (r *runner) canMoveAdjacent(p *model.Player) bool {
-	if !r.abilitiesUsable(p) {
-		return false
-	}
-	if r.hasAbility(p, content.AbilityYukariShinobi) {
-		return true
-	}
-	if !r.hasAbility(p, content.AbilityReimuDreamSealFlash) {
+	if !r.abilitiesUsable(p) || !r.hasAbility(p, content.AbilityReimuDreamSealFlash) {
 		return false
 	}
 	spec, ok := r.engine.content.AbilitySpec(content.AbilityReimuDreamSealFlash)
 	return ok && r.usageAvailable(p, content.AbilityReimuDreamSealFlash, spec)
 }
 
-// consumeAdjacentMove 记下「夢想封印 瞬」的一次使用（紫的「神隐」不限次数）。
 func (r *runner) consumeAdjacentMove(p *model.Player) {
-	if r.hasAbility(p, content.AbilityYukariShinobi) {
-		return
-	}
 	if r.hasAbility(p, content.AbilityReimuDreamSealFlash) {
 		p.AddUse(content.AbilityReimuDreamSealFlash)
 	}

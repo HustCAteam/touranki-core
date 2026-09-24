@@ -11,10 +11,9 @@ import (
 
 // 本文件按剧本名断言**剧本意图**仍然成立（对照 test/README.md 的场景表）。
 //
-// 为什么单独有这一层：golden 只能证明「输出与固化时一致」，证明不了「这个剧本还在演它名字
-// 说的那件事」。种子一旦因为数据变化（例如卡组张数调整）重选，形状对照会照常通过，而
-// s04_move_stay 可能已经不再出现 stay、s08 可能已经不再越界 —— 那样剧本就成了空壳。
-// 所以每个剧本在这里写一条「名字声明的事实」检查：不看种子、不看数值，只看行为。
+// 为什么单独有这一层：确定性重放只能证明同一输入产生同一输出，证明不了「这个剧本还在演它名字
+// 说的那件事」。种子一旦因为卡组或规则变化而重选，s08 可能已经不再越界，确定性检查仍会通过。
+// 所以每个剧本在这里写一条「名字声明的事实」检查：只断言消费者可观察的行为契约。
 
 // scenarioRow 是一行剧本记录（输入或输出）的宽松表示。
 type scenarioRow = map[string]any
@@ -26,22 +25,25 @@ type scenarioIntent struct {
 	comment string
 }
 
-// loadRows 读取剧本的输入与输出两侧（每条请求/响应一行）。
+// loadRows 读取剧本输入，并用当前 Core 实际回放得到输出。
+//
+// 场景只固化玩家动作；断言观察行为，不保存整份响应快照。这样卡组内容或协议增加派生字段时，
+// 不会因随机流漂移而把无关的骰目、角色与事件全文重新固化为实现细节。
 func loadRows(t *testing.T, name string) (inputs, outputs []scenarioRow) {
 	t.Helper()
-	parse := func(path string) []scenarioRow {
-		rows := make([]scenarioRow, 0, 8)
-		for _, line := range readLines(t, path) {
+	parse := func(lines []string) []scenarioRow {
+		rows := make([]scenarioRow, 0, len(lines))
+		for _, line := range lines {
 			var row scenarioRow
 			if err := json.Unmarshal([]byte(line), &row); err != nil {
-				t.Fatalf("%s: unmarshal %q: %v", path, line, err)
+				t.Fatalf("%s: unmarshal %q: %v", name, line, err)
 			}
 			rows = append(rows, row)
 		}
 		return rows
 	}
-	base := filepath.Join(scenarioDir, name)
-	return parse(base + ".in.jsonl"), parse(base + ".out.jsonl")
+	requests := readLines(t, filepath.Join(scenarioDir, name+".in.jsonl"))
+	return parse(requests), parse(replayAll(t, requests))
 }
 
 // TestScenarioIntents 逐剧本核对「行为是否还符合剧本名声明的事实」。
@@ -233,8 +235,26 @@ func scenarioIntents() []scenarioIntent {
 		},
 		{
 			name:    "s10_klein_lie",
-			comment: "命莲寺卡：宣言「什么都不会发生」→ 不结算任何伤害",
-			check:   kleinDeclared("nothing", false),
+			comment: "鵺宣言「什么都不会发生」→ 无视本应造成伤害的命莲寺指示",
+			check: func(inputs, outputs []scenarioRow) string {
+				if reason := kleinDeclared("nothing", false)(inputs, outputs); reason != "" {
+					return reason
+				}
+				resolved := lastEvent(outputs, "klein_resolved")
+				receiver := dataString(resolved, "player")
+				for _, output := range outputs {
+					view, ok := viewsOf(output)[receiver]
+					if !ok {
+						continue
+					}
+					private, _ := view["private"].(map[string]any)
+					role, _ := private["role_card"].(map[string]any)
+					if role["id"] == "nue" {
+						return ""
+					}
+				}
+				return fmt.Sprintf("宣言者 %q 不是鵺", receiver)
+			},
 		},
 		{
 			name:    "s20_short_time_round",

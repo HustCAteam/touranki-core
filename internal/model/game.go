@@ -105,9 +105,11 @@ func (g *Game) PlayerIDsAt(slot int) []string {
 //
 // 注意事项：ExtraTurns 由 TurnEnd 处的额外回合挂点消费（幽幽子「开花」）。
 type TurnState struct {
-	Player     string `json:"player"`      // 当前回合玩家 id
-	Step       Step   `json:"step"`        // 当前步骤
-	ExtraTurns int    `json:"extra_turns"` // 待执行的额外回合数，0 表示无
+	Player          string   `json:"player"`                      // 当前回合玩家 id
+	Step            Step     `json:"step"`                        // 当前步骤
+	ExtraTurns      int      `json:"extra_turns"`                 // 当前玩家待执行的额外回合数
+	ExtraTurnQueue  []string `json:"extra_turn_queue,omitempty"`  // 其他玩家插入的额外回合
+	ExtraTurnResume string   `json:"extra_turn_resume,omitempty"` // 插入回合结束后从谁之后恢复顺序
 }
 
 // Winner 描述一名胜者；同一阵营可以同时有多名胜者。
@@ -163,21 +165,22 @@ const (
 //   - Card / Ability：本次结算关联的卡牌 id / 能力 id。
 //   - Place / Slot / Deck：场所 id / 场所格编号 / 卡组 id。
 type Frame struct {
-	Kind    FrameKind `json:"kind"`
-	Stage   string    `json:"stage,omitempty"`
-	Player  string    `json:"player,omitempty"`
-	Target  string    `json:"target,omitempty"` // 单一目标玩家 id（场所行动等）
-	Targets []string  `json:"targets,omitempty"`
-	By      string    `json:"by,omitempty"`
-	Mode    string    `json:"mode,omitempty"` // 帧内的子模式（移动方式 / 永远亭的 damage-heal 等）
-	Amount  int       `json:"amount,omitempty"`
-	Cause   string    `json:"cause,omitempty"`
-	Card    string    `json:"card,omitempty"`
-	Ability string    `json:"ability,omitempty"`
-	Place   string    `json:"place,omitempty"`
-	Slot    *int      `json:"slot,omitempty"`
-	Deck    DeckID    `json:"deck,omitempty"`
-	D4      int       `json:"d4,omitempty"`    // 本次结算涉及的四面骰骰目（攻击 / 伤害帧记录用，R-3）
-	D6      int       `json:"d6,omitempty"`    // 本次结算涉及的六面骰骰目
-	Queue   []string  `json:"queue,omitempty"` // 帧内待处理队列（如回合开始要逐个询问的能力 id）
+	Kind      FrameKind `json:"kind"`
+	Stage     string    `json:"stage,omitempty"`
+	Player    string    `json:"player,omitempty"`
+	Target    string    `json:"target,omitempty"` // 单一目标玩家 id（场所行动等）
+	Targets   []string  `json:"targets,omitempty"`
+	By        string    `json:"by,omitempty"`
+	Mode      string    `json:"mode,omitempty"` // 帧内的子模式（移动方式 / 永远亭的 damage-heal 等）
+	Amount    int       `json:"amount,omitempty"`
+	Cause     string    `json:"cause,omitempty"`
+	Card      string    `json:"card,omitempty"`
+	Ability   string    `json:"ability,omitempty"`
+	Place     string    `json:"place,omitempty"`
+	Slot      *int      `json:"slot,omitempty"`
+	Deck      DeckID    `json:"deck,omitempty"`
+	D4        int       `json:"d4,omitempty"`        // 本次结算涉及的四面骰骰目（攻击 / 伤害帧记录用，R-3）
+	D6        int       `json:"d6,omitempty"`        // 本次结算涉及的六面骰骰目
+	Triggered bool      `json:"triggered,omitempty"` // 攻击是否至少对一个目标实际造成了伤害
+	Queue     []string  `json:"queue,omitempty"`     // 帧内待处理队列（如回合开始要逐个询问的能力 id）
 }
