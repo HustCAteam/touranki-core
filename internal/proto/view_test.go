@@ -166,6 +166,60 @@ func TestView_Privacy(t *testing.T) {
 	}
 }
 
+func TestView_KleinJudgmentPrivacy(t *testing.T) {
+	g, set := buildGame(t, 12345)
+	judgment := model.KleinJudgment{Seq: g.Seq, Giver: "p-1", Receiver: "p-2", Declaration: "nothing"}
+	for i, direction := range []string{model.KleinDirectionDrawn, model.KleinDirectionReceived} {
+		g.Players[i].KleinMemory = []model.KleinRecord{
+			{Seq: 1, Direction: direction, CardID: "kleinji_a1", Text: "private card text", Judgment: &judgment},
+			{Seq: 2, Direction: direction, CardID: "kleinji_a2", Text: "seen only"},
+		}
+	}
+	want := proto.KleinJudgment{Seq: judgment.Seq, Giver: "p-1", Receiver: "p-2", Declaration: "nothing"}
+	for _, viewer := range []string{"", "p-1", "p-2", "p-3", "spectator"} {
+		t.Run("viewer="+viewer, func(t *testing.T) {
+			state, views, _ := proto.Build(g, set, proto.ViewOptions{Viewer: viewer})
+			for id, view := range views {
+				if viewer != "" && id != viewer {
+					t.Fatalf("viewer %s received another player's view %s", viewer, id)
+				}
+				memory := view.Private.KleinMemory
+				if id == "p-3" {
+					if len(memory) != 0 {
+						t.Errorf("third party received private memory: %+v", memory)
+					}
+					continue
+				}
+				if len(memory) != 2 || memory[0].Judgment == nil || *memory[0].Judgment != want {
+					t.Fatalf("%s memory = %+v, want private declaration %+v", id, memory, want)
+				}
+				if memory[1].Judgment != nil {
+					t.Error("seen-only entry acquired a declaration")
+				}
+				memory[0].Judgment.Declaration = "obey"
+				if judgment.Declaration != "nothing" {
+					t.Error("view mutation changed the stored declaration")
+				}
+			}
+			if viewer == "spectator" && len(views) != 0 {
+				t.Error("spectator received private views")
+			}
+			if viewer != "" && viewer != "spectator" {
+				if _, ok := views[viewer]; !ok {
+					t.Fatalf("missing viewer %s", viewer)
+				}
+			}
+			public, err := json.Marshal(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(public), "klein_memory") || strings.Contains(string(public), "private card text") || strings.Contains(string(public), "judgment") {
+				t.Errorf("public state leaked private memory: %s", public)
+			}
+		})
+	}
+}
+
 func TestView_FinishedGameRevealsEveryRole(t *testing.T) {
 	g, set := buildGame(t, 54321)
 	for _, player := range g.Players {

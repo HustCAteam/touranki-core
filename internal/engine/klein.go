@@ -141,6 +141,26 @@ func (r *runner) rememberKlein(player, direction string, card model.Card) {
 	})
 }
 
+// rememberKleinJudgment 补全本次抽取 / 交付的记忆，而不改写同一张卡的旧记录。
+// 命莲寺询问阻塞后续行动，因此宣言前最新的对应方向记录就是本次记录。
+// 必须在执行卡牌效果之前记录，以免效果继续抽牌；不依据效果推测宣言。
+func (r *runner) rememberKleinJudgment(player, direction, cardID string, judgment model.KleinJudgment) {
+	p := playerByID(r.game, player)
+	if p == nil {
+		return
+	}
+	for i := len(p.KleinMemory) - 1; i >= 0; i-- {
+		record := &p.KleinMemory[i]
+		if record.Direction != direction || record.CardID != cardID {
+			continue
+		}
+		if record.Judgment == nil {
+			record.Judgment = &judgment
+		}
+		return
+	}
+}
+
 // applyKleinResolve 处理命莲寺卡的公开宣言。
 //
 // 引擎按卡面真实条件结算，不信任宣言；只有拥有「正体不明之种」的鵺宣言
@@ -170,6 +190,14 @@ func (r *runner) applyKleinResolve(pending *model.Pending, option model.Option) 
 		CardID:    card.ID,
 		Direction: declared,
 	})
+	judgment := model.KleinJudgment{
+		Seq:         r.game.Seq,
+		Giver:       pending.Context.Player,
+		Receiver:    receiver.ID,
+		Declaration: declared,
+	}
+	r.rememberKleinJudgment(judgment.Giver, model.KleinDirectionDrawn, card.ID, judgment)
+	r.rememberKleinJudgment(judgment.Receiver, model.KleinDirectionReceived, card.ID, judgment)
 
 	ignore := declared == "nothing" &&
 		r.hasAbility(receiver, content.AbilityNueUnknownSeed) &&

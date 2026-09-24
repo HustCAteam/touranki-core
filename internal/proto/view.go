@@ -30,10 +30,19 @@ type RoleCard struct {
 
 // KleinMemoryEntry 是自己见过的命莲寺卡（不可外传）。
 type KleinMemoryEntry struct {
-	Seq       int64  `json:"seq"`
-	Direction string `json:"direction"`
-	CardID    string `json:"card_id"`
-	Text      string `json:"text"`
+	Seq       int64          `json:"seq"`
+	Direction string         `json:"direction"`
+	CardID    string         `json:"card_id"`
+	Text      string         `json:"text"`
+	Judgment  *KleinJudgment `json:"judgment,omitempty"`
+}
+
+// KleinJudgment 是实际公开宣言，不表示收卡者是否满足卡面条件。
+type KleinJudgment struct {
+	Seq         int64  `json:"seq"`
+	Giver       string `json:"giver"`
+	Receiver    string `json:"receiver"`
+	Declaration string `json:"declaration"`
 }
 
 // AbilityState 是能力当前的可用状态。
@@ -134,12 +143,21 @@ func buildPrivate(g *model.Game, set *content.Set, p *model.Player) Private {
 		}
 	}
 	for _, record := range p.KleinMemory {
-		private.KleinMemory = append(private.KleinMemory, KleinMemoryEntry{
+		entry := KleinMemoryEntry{
 			Seq:       record.Seq,
 			Direction: record.Direction,
 			CardID:    record.CardID,
 			Text:      record.Text,
-		})
+		}
+		if judgment := record.Judgment; judgment != nil {
+			entry.Judgment = &KleinJudgment{
+				Seq:         judgment.Seq,
+				Giver:       judgment.Giver,
+				Receiver:    judgment.Receiver,
+				Declaration: judgment.Declaration,
+			}
+		}
+		private.KleinMemory = append(private.KleinMemory, entry)
 	}
 	if role, ok := set.Role(p.Role); ok {
 		for _, abilityID := range role.Abilities {

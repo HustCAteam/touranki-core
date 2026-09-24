@@ -29,7 +29,10 @@ func miniGame() *model.Game {
 				Slot:      0,
 				Equipment: []string{"reaper_scythe"},
 				KleinMemory: []model.KleinRecord{
-					{Seq: 4, Direction: model.KleinDirectionDrawn, CardID: "kleinji-07", Text: "..."},
+					{
+						Seq: 4, Direction: model.KleinDirectionDrawn, CardID: "kleinji-07", Text: "...",
+						Judgment: &model.KleinJudgment{Seq: 5, Giver: "p-1", Receiver: "p-2", Declaration: "nothing"},
+					},
 				},
 				Kills:       []model.KillRecord{{Player: "p-3", Role: "cirno", HP: 9, Seq: 9}},
 				AbilityUses: map[string]int{"reimu_dream_seal": 1},

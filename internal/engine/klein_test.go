@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"reflect"
 	"testing"
 
 	"touranki-core/internal/content"
@@ -129,13 +130,78 @@ func TestKleinji_InstructionCards(t *testing.T) {
 			if got := playerByID(g, target).Damage; got != tt.want {
 				t.Errorf("damage = %d, want %d (events=%v)", got, tt.want, eventTypes(events))
 			}
-			if _, ok := findEvent(events, model.EventKleinResolved); !ok {
-				t.Errorf("missing klein_resolved in %v", eventTypes(events))
+			resolved, ok := findEvent(events, model.EventKleinResolved)
+			if !ok {
+				t.Fatalf("missing klein_resolved in %v", eventTypes(events))
 			}
-			if !hasKleinMemory(g, giver) || !hasKleinMemory(g, target) {
-				t.Error("both the drawer and the receiver must remember the card")
+			want := model.KleinJudgment{Seq: resolved.Seq, Giver: giver, Receiver: target, Declaration: tt.declared}
+			for _, id := range []string{giver, target} {
+				memory := playerByID(g, id).KleinMemory
+				if len(memory) != 1 || memory[0].Judgment == nil || *memory[0].Judgment != want {
+					t.Errorf("%s memory = %+v, want declaration %+v", id, memory, want)
+				}
 			}
 		})
+	}
+}
+
+func TestKleinji_JudgmentHistory(t *testing.T) {
+	e := newEngine()
+	g, giver, target := kleinSetup(t, e, 108, model.RoleNue)
+	cardID := "kleinji_a1"
+	old := model.KleinJudgment{Seq: 2, Giver: target, Receiver: giver, Declaration: "obey"}
+	for _, id := range []string{giver, target} {
+		playerByID(g, id).KleinMemory = []model.KleinRecord{
+			{Seq: 1, Direction: model.KleinDirectionDrawn, CardID: cardID, Text: "earlier draw", Judgment: &old},
+			{Seq: 1, Direction: model.KleinDirectionReceived, CardID: cardID, Text: "earlier receipt", Judgment: &old},
+			{Seq: 3, Direction: model.KleinDirectionDrawn, CardID: cardID, Text: "seen without declaration"},
+		}
+	}
+	before, err := g.Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	drawKleinji(t, e, g, cardID, target)
+	for _, id := range []string{giver, target} {
+		memory := playerByID(g, id).KleinMemory
+		if len(memory) != 4 || memory[3].Judgment != nil {
+			t.Fatalf("%s pending memory = %+v, want a new seen-only entry", id, memory)
+		}
+	}
+
+	// Resume from serialized state while the recipient's declaration is still pending.
+	resumed, err := g.Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := respondKlein(t, e, resumed, "nothing")
+	resolved, ok := findEvent(events, model.EventKleinResolved)
+	if !ok {
+		t.Fatal("missing klein_resolved")
+	}
+	want := model.KleinJudgment{Seq: resolved.Seq, Giver: giver, Receiver: target, Declaration: "nothing"}
+	snapshot, err := resumed.Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{giver, target} {
+		memory := playerByID(snapshot, id).KleinMemory
+		if len(memory) != 4 {
+			t.Fatalf("%s history has %d entries, want 4", id, len(memory))
+		}
+		if !reflect.DeepEqual(memory[:3], playerByID(before, id).KleinMemory) {
+			t.Errorf("%s older same-card history was modified: %+v", id, memory[:3])
+		}
+		if memory[3].Judgment == nil || *memory[3].Judgment != want {
+			t.Fatalf("%s restored judgment = %+v, want %+v", id, memory[3].Judgment, want)
+		}
+		if playerByID(g, id).KleinMemory[3].Judgment != nil {
+			t.Errorf("%s pre-resolution snapshot was mutated", id)
+		}
+		playerByID(resumed, id).KleinMemory[3].Judgment.Declaration = "obey"
+		if memory[3].Judgment.Declaration != "nothing" {
+			t.Errorf("%s cloned judgment aliases mutable state", id)
+		}
 	}
 }
 
@@ -250,6 +316,9 @@ func TestKleinji_HourinScripture(t *testing.T) {
 	}
 	if got := playerByID(g, giver).Equipment; len(got) != 1 || got[0] != "kleinji_hourin_scripture" {
 		t.Fatalf("装备区 = %v, want [kleinji_hourin_scripture]", got)
+	}
+	if memory := playerByID(g, giver).KleinMemory; len(memory) != 1 || memory[0].Judgment != nil {
+		t.Fatalf("kept equipment memory = %+v, want one seen-only entry", memory)
 	}
 
 	// 走完当前回合，再绕一圈回到自己：回合开始时应挂起「选择一名玩家交付命莲寺卡」的询问。

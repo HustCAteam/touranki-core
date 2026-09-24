@@ -111,6 +111,16 @@ actions, err := core.LegalActions(gameID, playerID)
 
 返回值与请求中的 `action` 同形，可原样提交。枚举和执行共用校验逻辑。
 
+### 命莲寺私有记录
+
+`views[player].private.klein_memory` 逐次保存本人抽到／收到的卡面：
+`{seq, direction, card_id, text, judgment?}`。`direction` 为 `drawn` 或 `received`。
+收卡者回应后，递卡者和收卡者的本次记录都会补齐
+`judgment: {seq, giver, receiver, declaration}`；`declaration` 只记录实际宣言
+`obey`／`nothing`，**不表示隐藏身份、真实条件命中或宣言真假**。
+未交付、待回应和自留装备等没有宣言的记录不带 `judgment`。重复抽到同一卡牌会保留独立历史，
+序列化／重连后仍可查询；第三人和旁观者拿不到他人的私有记录。
+
 ### 掷骰与后续选择
 
 - `dice_rolled` 是公开的实际掷骰事件，载荷为 `{player, cause, d4?, d6?, sum, card_id?}`。

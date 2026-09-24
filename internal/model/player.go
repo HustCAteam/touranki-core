@@ -12,13 +12,23 @@ const (
 //   - Seq：见到该卡时的状态版本号。
 //   - Direction：drawn（自己抽到）或 received（被交付）。
 //   - CardID / Text：卡牌 id 与卡面文本。
+//   - Judgment：收卡者的公开宣言；尚未宣言或自行留下装备时为空，不表示条件真假。
 //
 // 注意事项：命莲寺卡内容不得外传，本字段只进本人视角（DESIGN 4.7）。
 type KleinRecord struct {
-	Seq       int64  `json:"seq"`
-	Direction string `json:"direction"`
-	CardID    string `json:"card_id"`
-	Text      string `json:"text"`
+	Seq       int64          `json:"seq"`
+	Direction string         `json:"direction"`
+	CardID    string         `json:"card_id"`
+	Text      string         `json:"text"`
+	Judgment  *KleinJudgment `json:"judgment,omitempty"`
+}
+
+// KleinJudgment 只记录收卡者实际作出的公开宣言，不记录真实角色、条件判定或鵺的能力结果。
+type KleinJudgment struct {
+	Seq         int64  `json:"seq"` // 宣言发生时的状态版本号
+	Giver       string `json:"giver"`
+	Receiver    string `json:"receiver"`
+	Declaration string `json:"declaration"` // obey / nothing
 }
 
 // KillRecord 记录一次由本玩家攻击造成的击杀。
