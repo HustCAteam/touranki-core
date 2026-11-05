@@ -166,10 +166,23 @@ func (r *runner) applyKaguyaLootConfirm(pending *model.Pending, option model.Opt
 func (r *runner) finishDeathLoot(victim *model.Player) (frameStatus, error) {
 	if victim != nil {
 		r.discardRemainingEquipment(victim)
+		r.discardRemainingHand(victim)
 	}
 	r.popFrame()
 	r.pushFrame(model.Frame{Kind: model.FrameWinCheck})
 	return frameBusy, nil
+}
+
+// discardRemainingHand 把死者未打出的命莲寺手牌放回对应弃牌堆；卡面仍保持私有。
+func (r *runner) discardRemainingHand(victim *model.Player) {
+	if victim == nil || len(victim.Hand) == 0 {
+		return
+	}
+	cards := append([]string(nil), victim.Hand...)
+	victim.Hand = nil
+	for _, cardID := range cards {
+		r.Discard(model.DeckKleinji, cardID)
+	}
 }
 
 // recordKill 记录一次由攻击造成的击杀（小町的杀害计数与神奈子的 HP 门槛判定依赖它）。

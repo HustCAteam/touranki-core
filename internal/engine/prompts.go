@@ -70,6 +70,7 @@ func (r *runner) applyKleinKeep(pending *model.Pending, option model.Option) err
 		return fmt.Errorf("engine: klein keep %q: unknown card %q: %w", pending.ID, pending.Context.Card.ID, ErrIllegalAction)
 	}
 	if *option.Value.Bool {
+		r.removeHandCard(pending.Player, card.ID)
 		return r.GainEquipment(pending.Player, card.ID, "")
 	}
 	target := pending.Player

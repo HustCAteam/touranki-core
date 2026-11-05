@@ -29,6 +29,12 @@ func drawKleinji(t *testing.T, e *engine.Engine, g *model.Game, cardID, target s
 	events := doOK(t, e, g, engine.Action{
 		Type: engine.ActionArea, From: g.Turn.Player, Place: model.PlaceKleinji,
 	})
+	if !hasCardIDForTest(playerByID(g, g.Turn.Player).Hand, cardID) {
+		t.Fatalf("hand = %v, want drawn card %q", playerByID(g, g.Turn.Player).Hand, cardID)
+	}
+	events = append(events, doOK(t, e, g, engine.Action{
+		Type: engine.ActionPlayCard, From: g.Turn.Player, Card: cardID,
+	})...)
 	if g.Pending != nil && g.Pending.Kind == model.PromptChoosePlayer {
 		events = append(events, doOK(t, e, g, engine.Action{
 			Type: engine.ActionRespond, From: g.Pending.Player,
@@ -36,6 +42,15 @@ func drawKleinji(t *testing.T, e *engine.Engine, g *model.Game, cardID, target s
 		})...)
 	}
 	return events
+}
+
+func hasCardIDForTest(cards []string, cardID string) bool {
+	for _, id := range cards {
+		if id == cardID {
+			return true
+		}
+	}
+	return false
 }
 
 // respondKlein 对当前命莲寺宣言询问作答，并返回结算产生的事件。

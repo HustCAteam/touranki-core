@@ -105,19 +105,42 @@ func (r *runner) promptActions(pending *model.Pending) []Action {
 // 决定它此刻是否合法（否则会出现「不允许攻击但也不允许 pass」的死角）。
 func (r *runner) stepActions(playerID string) []Action {
 	abilities := r.abilityActions(playerID)
+	cards := r.handCardActions(playerID)
 	switch r.game.Turn.Step {
 	case model.StepMove:
-		return append(r.moveActions(playerID), abilities...)
+		actions := append(r.moveActions(playerID), cards...)
+		return append(actions, abilities...)
 	case model.StepArea:
 		actions := append(r.areaActions(playerID), Action{Type: ActionPass, From: playerID})
+		actions = append(actions, cards...)
 		return append(actions, abilities...)
 	case model.StepAttack:
 		actions := append(r.attackActions(playerID), Action{Type: ActionPass, From: playerID})
+		actions = append(actions, cards...)
 		return append(actions, abilities...)
 	case model.StepTurnStart:
 		return r.abilityActions(playerID)
 	}
 	return nil
+}
+
+// handCardActions 枚举本人持有的命莲寺手牌。相同 id 的多张牌共享一条动作，
+// 执行时只移除其中一张。
+func (r *runner) handCardActions(playerID string) []Action {
+	p := playerByID(r.game, playerID)
+	if p == nil || !p.Alive {
+		return nil
+	}
+	seen := make(map[string]bool, len(p.Hand))
+	actions := make([]Action, 0, len(p.Hand))
+	for _, cardID := range p.Hand {
+		if cardID == "" || seen[cardID] {
+			continue
+		}
+		seen[cardID] = true
+		actions = append(actions, Action{Type: ActionPlayCard, From: playerID, Card: cardID})
+	}
+	return actions
 }
 
 // moveActions 枚举移动步骤的候选：掷骰一条 + 每个场所格一条相邻移动。
@@ -141,8 +164,8 @@ func (r *runner) moveActions(playerID string) []Action {
 // areaActions 枚举当前场所的场所行动候选（参数取值域按场所形状给出，合法性由 validateArea 判定）。
 //
 // 规则依据（docs/engine.md）：场所行动只能在自己所在的场所执行，各场所的参数不同：
-//   - 命莲寺：先抽牌，再由 pending 选择收卡者；
-//   - 人类村落：先选卡组，抽到命莲寺卡后再选择收卡者；
+//   - 命莲寺：抽牌进入私有手牌；玩家之后用 play_card 主动打出；
+//   - 人类村落：先选卡组，抽到命莲寺卡时同样进入私有手牌；
 //   - 永远亭：效果（damage / heal）× 目标玩家（含自己）；
 //   - 魔法之森：夺取的装备（不给卡牌时视为已执行效果）；
 //   - 博丽神社 / 守矢神社：无参数。

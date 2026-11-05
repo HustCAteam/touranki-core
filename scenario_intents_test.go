@@ -89,7 +89,7 @@ func scenarioIntents() []scenarioIntent {
 		},
 		{
 			name:    "s02_readme_walkthrough",
-			comment: "历史 README 示例（现见 docs/testing.md）：骰目 7 → 选点 → 命莲寺交付 → 收卡者宣言",
+			comment: "历史 README 示例（现见 docs/testing.md）：骰目 7 → 选点 → 命莲寺抽牌入手 → 主动打出 → 收卡者宣言",
 			check: func(inputs, outputs []scenarioRow) string {
 				if !hasPendingKind(outputs, "choose_place") {
 					return "没有出现 choose_place（骰目 7）"

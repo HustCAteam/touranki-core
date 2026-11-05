@@ -30,20 +30,77 @@ func (r *runner) kleinGive(giver, target string) error {
 	return r.kleinDeliver(giver, target, card)
 }
 
-// kleinDrawToHand 从命莲寺牌堆抽牌。卡面先进入抽卡者手牌，再由其选择收卡者。
+// kleinDrawToHand 从命莲寺牌堆抽牌并保存为抽卡者的私有手牌。
+// 抽牌本身不会再强制打出；玩家之后可在自己的行动窗口提交 play_card。
 func (r *runner) kleinDrawToHand(giver string) error {
 	card, ok, err := r.drawKleinCard(giver)
 	if err != nil || !ok {
 		return err
 	}
+	p := playerByID(r.game, giver)
+	if p == nil || !p.Alive {
+		return fmt.Errorf("engine: kleinji hand owner %q: %w", giver, ErrIllegalAction)
+	}
+	p.Hand = append(p.Hand, card.ID)
+	return nil
+}
+
+// validatePlayCard 校验主动打出命莲寺手牌。手牌只能在自己的普通回合步骤、
+// 且桌面没有其他待处理询问时使用。
+func (r *runner) validatePlayCard(action Action) error {
+	switch r.game.Turn.Step {
+	case model.StepMove, model.StepArea, model.StepAttack:
+	default:
+		return fmt.Errorf("engine: play card in step %q: %w", r.game.Turn.Step, ErrIllegalAction)
+	}
+	p := playerByID(r.game, action.From)
+	if p == nil || !p.Alive || !hasCardID(p.Hand, action.Card) {
+		return fmt.Errorf("engine: play card %q not in hand: %w", action.Card, ErrIllegalAction)
+	}
+	card, ok := r.engine.content.Card(action.Card)
+	if !ok || card.Deck != model.DeckKleinji {
+		return fmt.Errorf("engine: play card %q is not a kleinji card: %w", action.Card, ErrIllegalAction)
+	}
+	return nil
+}
+
+// execPlayCard 开始结算一张持有的命莲寺手牌。牌在确定装备或交付目标之前仍留在手里，
+// 因而断线重连也不会丢失正在处理的牌。
+func (r *runner) execPlayCard(action Action) error {
+	card, _ := r.engine.content.Card(action.Card)
 	if card.Kind == model.CardEquipment {
 		ref := model.CardRef{ID: card.ID, Text: card.Text}
-		r.pushPrompt(model.PromptYesNo, giver, "把「"+card.Name+"」置于你的装备区？",
+		r.pushPrompt(model.PromptYesNo, action.From, "把「"+card.Name+"」置于你的装备区？",
 			[]model.Option{boolOption(true, "置于装备区"), boolOption(false, "交给其他玩家")},
-			model.PromptContext{Card: &ref, Player: giver, Reason: "klein_keep"})
+			model.PromptContext{Card: &ref, Player: action.From, Reason: "klein_keep"})
 		return nil
 	}
-	return r.askKleinTarget(giver, card)
+	return r.askKleinTarget(action.From, card)
+}
+
+func hasCardID(cards []string, cardID string) bool {
+	for _, id := range cards {
+		if id == cardID {
+			return true
+		}
+	}
+	return false
+}
+
+// removeHandCard 移除一张指定 id 的手牌；直接交付流程里的牌不在手牌中，因此允许无事发生。
+func (r *runner) removeHandCard(playerID, cardID string) bool {
+	p := playerByID(r.game, playerID)
+	if p == nil {
+		return false
+	}
+	for i, id := range p.Hand {
+		if id != cardID {
+			continue
+		}
+		p.Hand = append(p.Hand[:i], p.Hand[i+1:]...)
+		return true
+	}
+	return false
 }
 
 // drawKleinCard 抽牌并记录抽卡者可见的卡面；ok=false 表示牌堆耗尽且本次无事发生。
@@ -78,6 +135,7 @@ func (r *runner) announceKleinDraw(giver string, card model.Card) {
 func (r *runner) askKleinTarget(giver string, card model.Card) error {
 	targets := r.otherAliveIDs(giver)
 	if len(targets) == 0 {
+		r.removeHandCard(giver, card.ID)
 		r.Discard(model.DeckKleinji, card.ID)
 		return nil
 	}
@@ -108,6 +166,7 @@ func (r *runner) validateKleinRecipient(giver, target string) error {
 //
 // 注意事项：klein_drawn 由 kleinGive 的 announceKleinDraw 发过，这里不重复。
 func (r *runner) kleinDeliver(giver, target string, card model.Card) error {
+	r.removeHandCard(giver, card.ID)
 	ref := model.CardRef{ID: card.ID, Text: card.Text}
 	r.emitPrivate(model.EventKleinGiven, []string{giver, target}, model.EventData{
 		Player: giver,

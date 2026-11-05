@@ -91,6 +91,7 @@ go run ./cmd/touranki-core
 | `move` | 掷骰移动或移动到相邻场所 |
 | `area` | 执行当前场所行动 |
 | `attack` | 攻击一个或多个合法目标 |
+| `play_card` | 主动打出一张本人持有的命莲寺手牌；随后按卡面选择装备或交付目标 |
 | `ability` | 使用角色能力 |
 | `reveal` | 公开自己的角色卡 |
 | `respond` | 回应 `pending` 选择 |
@@ -111,7 +112,7 @@ go run ./cmd/touranki-core
 | --- | --- |
 | `seq` | 对局状态版本；成功变更时递增 |
 | `state` | 所有人都能看到的公开状态 |
-| `views[player].private` | 只允许发给该玩家的角色、能力状态与命莲寺私有记录；没有跨回合手牌 |
+| `views[player].private` | 只允许发给该玩家的角色、能力状态、命莲寺手牌与私有记录；手牌不会投影给其他玩家或观战者 |
 | `pending` | 当前阻塞选择；`context` 中的能力来源／骰目和 `private_info` 中的卡牌只给答复者 |
 | `events` | 本次动作产生的事件，供日志和动画消费 |
 

@@ -57,7 +57,7 @@ go test ./...
 | 编号 | 场景 | 验证内容（引用） | 状态 |
 | :---: | :--- | :--- | :---: |
 | S01 | `s01_setup_3p_normal` | create→start：发牌私有可见、场所洗定、先手、`phase=running`；观战查询（`viewer=p-9`）只出公开信息且 views 为空（[可见性契约](engine.md#可见性不变量)；规则 §二·准备） | ✅ |
-| S02 | `s02_readme_walkthrough` | 骰目 7 → `choose_place` → 命莲寺交付 → 收卡者宣言，完整走通多玩家 pending 链 | ✅ |
+| S02 | `s02_readme_walkthrough` | 骰目 7 → `choose_place` → 命莲寺抽牌保留在手 → `play_card` → 交付 → 收卡者宣言，完整走通持久手牌与多玩家 pending 链 | ✅ |
 | S03 | `s03_move_sum7_choose` | 骰目合计 7 → 弹 `choose_place`；respond 后落位并推进到 `area`；`pass`/`pass` 结束回合；`state` 不改 `seq`（规则 §二·移动） | ✅ |
 | S04 | `s04_move_reroll` | 骰目合计 = 当前场所号码 → 那一次作废（`reroll`）并重掷，最终落到别处（规则 §二·移动） | ✅ |
 | S05 | `s05_area_eientei` | 移动到永远亭后执行 `damage 2`（`heal 1` 分支见 `internal/engine` 测试） | ✅ |

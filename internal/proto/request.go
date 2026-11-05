@@ -10,17 +10,18 @@ import (
 // 操作类型取值（docs/engine.md）：与 engine 的内部 ActionType 一一对应，
 // 转换在 core.go 完成，proto 不 import engine（D-2）。
 const (
-	ActionCreate  = "create"
-	ActionStart   = "start"
-	ActionMove    = "move"
-	ActionArea    = "area"
-	ActionAttack  = "attack"
-	ActionAbility = "ability"
-	ActionReveal  = "reveal"
-	ActionRespond = "respond"
-	ActionPass    = "pass"
-	ActionState   = "state"
-	ActionAbort   = "abort"
+	ActionCreate   = "create"
+	ActionStart    = "start"
+	ActionMove     = "move"
+	ActionArea     = "area"
+	ActionAttack   = "attack"
+	ActionPlayCard = "play_card"
+	ActionAbility  = "ability"
+	ActionReveal   = "reveal"
+	ActionRespond  = "respond"
+	ActionPass     = "pass"
+	ActionState    = "state"
+	ActionAbort    = "abort"
 )
 
 // 移动方式与永远亭效果取值（docs/engine.md）。
@@ -34,17 +35,18 @@ const (
 
 // knownActions 是协议允许的 action.type 集合。
 var knownActions = map[string]bool{
-	ActionCreate:  true,
-	ActionStart:   true,
-	ActionMove:    true,
-	ActionArea:    true,
-	ActionAttack:  true,
-	ActionAbility: true,
-	ActionReveal:  true,
-	ActionRespond: true,
-	ActionPass:    true,
-	ActionState:   true,
-	ActionAbort:   true,
+	ActionCreate:   true,
+	ActionStart:    true,
+	ActionMove:     true,
+	ActionArea:     true,
+	ActionAttack:   true,
+	ActionPlayCard: true,
+	ActionAbility:  true,
+	ActionReveal:   true,
+	ActionRespond:  true,
+	ActionPass:     true,
+	ActionState:    true,
+	ActionAbort:    true,
 }
 
 // Request 是请求信封（docs/engine.md）。
@@ -199,6 +201,10 @@ func validateAction(decoded *Decoded) error {
 	case ActionAttack:
 		if len(action.Targets) == 0 {
 			return fmt.Errorf("%w: attack without targets", BadRequest)
+		}
+	case ActionPlayCard:
+		if action.Card == "" {
+			return fmt.Errorf("%w: play_card without card", BadRequest)
 		}
 	case ActionAbility:
 		if action.Ability == "" {

@@ -241,6 +241,8 @@ func (r *runner) validate(action Action) error {
 		return r.validateArea(action)
 	case ActionAttack:
 		return r.validateAttack(action)
+	case ActionPlayCard:
+		return r.validatePlayCard(action)
 	case ActionAbility:
 		return r.validateAbility(action)
 	case ActionReveal:
@@ -280,6 +282,8 @@ func (r *runner) execute(action Action) error {
 		return r.execArea(action)
 	case ActionAttack:
 		return r.execAttack(action)
+	case ActionPlayCard:
+		return r.execPlayCard(action)
 	case ActionAbility:
 		return r.execAbility(action)
 	case ActionReveal:

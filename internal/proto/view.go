@@ -14,6 +14,7 @@ type View struct {
 // Private 是玩家私有信息。
 type Private struct {
 	RoleCard    *RoleCard          `json:"role_card,omitempty"`
+	Hand        []CardBrief        `json:"hand,omitempty"`
 	KleinMemory []KleinMemoryEntry `json:"klein_memory,omitempty"`
 	Abilities   []AbilityState     `json:"abilities,omitempty"`
 }
@@ -132,6 +133,13 @@ func buildPrivate(g *model.Game, set *content.Set, p *model.Player) Private {
 	}
 
 	private := Private{}
+	for _, cardID := range p.Hand {
+		card, ok := set.Card(cardID)
+		if !ok {
+			continue
+		}
+		private.Hand = append(private.Hand, CardBrief{ID: card.ID, Text: card.Text})
+	}
 	if role, ok := set.Role(p.Role); ok {
 		private.RoleCard = &RoleCard{
 			ID:           role.ID,

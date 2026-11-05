@@ -104,20 +104,11 @@ func (r *runner) finishArea() {
 	r.popFrame()
 }
 
-// areaKleinji 处理命莲寺：先抽牌到手牌，再由抽卡者选择交给哪名玩家。
-func (r *runner) areaKleinji(idx int, frame model.Frame) (frameStatus, error) {
-	if frame.Stage == stagePrompt {
-		// 选定收卡者并处理完卡面后，结束场所行动。
-		r.finishArea()
-		return frameBusy, nil
-	}
-
+// areaKleinji 处理命莲寺：抽到的牌进入私有手牌，场所行动立即结束；
+// 之后是否、何时打出由玩家在自己的行动窗口决定。
+func (r *runner) areaKleinji(_ int, frame model.Frame) (frameStatus, error) {
 	if err := r.kleinDrawToHand(frame.Player); err != nil {
 		return frameWaiting, err
-	}
-	if r.game.Pending != nil {
-		r.setStage(idx, stagePrompt)
-		return frameBusy, nil
 	}
 	r.finishArea()
 	return frameBusy, nil
@@ -181,11 +172,6 @@ func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 
 // areaHumanVillage 处理人类村落：先选卡组，再按对应场所的方式处理（规则 §二・人类村落）。
 func (r *runner) areaHumanVillage(idx int, frame model.Frame) (frameStatus, error) {
-	if frame.Stage == stagePrompt && frame.Deck == model.DeckKleinji {
-		r.finishArea()
-		return frameBusy, nil
-	}
-
 	switch frame.Deck {
 	case model.DeckHakurei, model.DeckMoriya:
 		// 复用神社流程：把帧的 Place 临时当作对应神社，避免重复实现。
