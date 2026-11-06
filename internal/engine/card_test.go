@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"touranki-core/internal/content"
 	"touranki-core/internal/engine"
 	"touranki-core/internal/model"
 	"touranki-core/internal/rng"
@@ -121,6 +122,90 @@ func TestCards_TargetChoices(t *testing.T) {
 		}
 		if got := playerByID(g, drawer).Damage; got != 2 {
 			t.Errorf("drawer damage = %d, want 2（3 点被回复 1 点）", got)
+		}
+	})
+
+	t.Run("Servant flier：溢出伤害仍完成回复与场所结算", func(t *testing.T) {
+		e := newEngine()
+		g := prepareTurn(t, e, 131, 4, model.PlaceMoriya, ruleset)
+		drawer := g.Turn.Player
+		others := otherPlayers(g, drawer)
+		target := others[0]
+		// 固定为三阵营都仍有人存活，避免目标死亡恰好触发阵营全灭而提前结束对局。
+		playerByID(g, drawer).Role = model.RoleReimu
+		playerByID(g, target).Role = model.RoleCirno
+		playerByID(g, others[1]).Role = model.RoleRemilia
+		playerByID(g, others[2]).Role = model.RoleYoumu
+		targetPlayer := playerByID(g, target)
+		role, ok := content.Roles()[targetPlayer.Role]
+		if !ok {
+			t.Fatalf("unknown target role %q", targetPlayer.Role)
+		}
+		setDamage(t, g, drawer, 3)
+		setDamage(t, g, target, role.HP-1)
+
+		drawCard(t, e, g, model.DeckMoriya, "moriya_servant_flier")
+		respondChoice(t, e, g, target)
+
+		if targetPlayer.Alive {
+			t.Error("target survived lethal overflow damage")
+		}
+		if got := playerByID(g, drawer).Damage; got != 2 {
+			t.Errorf("drawer damage = %d, want 2（致死伤害后仍应回复 1 点）", got)
+		}
+		deck := g.Decks[model.DeckMoriya]
+		if len(deck.Discard) != 1 || deck.Discard[0] != "moriya_servant_flier" {
+			t.Errorf("discard = %v, want resolved Servant flier", deck.Discard)
+		}
+		if g.Phase == model.PhaseRunning && g.Turn.Step != model.StepAttack {
+			t.Errorf("step = %q, want attack after lethal card resolution", g.Turn.Step)
+		}
+	})
+
+	t.Run("Servant flier：致死触发终局前仍完成弃牌", func(t *testing.T) {
+		e := newEngine()
+		g := prepareTurn(t, e, 132, 3, model.PlaceMoriya, ruleset)
+		drawer := g.Turn.Player
+		others := otherPlayers(g, drawer)
+		target := others[0]
+		playerByID(g, drawer).Role = model.RoleReimu
+		playerByID(g, target).Role = model.RoleRemilia
+		playerByID(g, others[1]).Role = model.RoleCirno
+		targetPlayer := playerByID(g, target)
+		role := content.Roles()[targetPlayer.Role]
+		setDamage(t, g, drawer, 3)
+		setDamage(t, g, target, role.HP-1)
+
+		drawCard(t, e, g, model.DeckMoriya, "moriya_servant_flier")
+		pending := g.Pending
+		if pending == nil {
+			t.Fatal("expected target choice")
+		}
+		events := doOK(t, e, g, engine.Action{
+			Type: engine.ActionRespond, From: pending.Player,
+			PromptID: pending.ID, Value: model.OptionValue{Str: target},
+		})
+		confirm := g.Pending
+		if confirm == nil || confirm.Kind != model.PromptYesNo || confirm.Player != target {
+			t.Fatalf("pending = %+v, want lethal Remilia reveal choice", confirm)
+		}
+		events = append(events, doOK(t, e, g, engine.Action{
+			Type: engine.ActionRespond, From: confirm.Player,
+			PromptID: confirm.ID, Value: model.OptionValue{Bool: new(false)},
+		})...)
+
+		if g.Phase != model.PhaseFinished {
+			t.Errorf("phase = %q, want finished after sole boss camp member dies", g.Phase)
+		}
+		if got := playerByID(g, drawer).Damage; got != 2 {
+			t.Errorf("drawer damage = %d, want 2（终局前仍应回复 1 点）", got)
+		}
+		deck := g.Decks[model.DeckMoriya]
+		if len(deck.Discard) != 1 || deck.Discard[0] != "moriya_servant_flier" {
+			t.Errorf("discard = %v, want resolved Servant flier before game over", deck.Discard)
+		}
+		if _, ok := findEvent(events, model.EventCardResolved); !ok {
+			t.Errorf("missing card_resolved before game over in %v", eventTypes(events))
 		}
 	})
 
