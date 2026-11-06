@@ -407,6 +407,57 @@ func TestArea_ShrineDrawKaguyaFourth(t *testing.T) {
 	}
 }
 
+func TestArea_OneShotCardUsesDrawDeck(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		place      model.PlaceID
+		requested  model.DeckID
+		source     model.DeckID
+		card       string
+		needTarget bool
+	}{
+		{"shrine_ignores_wrong_deck", model.PlaceHakurei, model.DeckKleinji, model.DeckHakurei, "hakurei_sake", false},
+		{"shrine_ignores_wrong_deck_after_choice", model.PlaceMoriya, model.DeckHakurei, model.DeckMoriya, "moriya_servant_flier", true},
+		{"village_uses_selected_deck", model.PlaceHumanVillage, model.DeckHakurei, model.DeckHakurei, "hakurei_sake", false},
+		{"village_uses_selected_deck_after_choice", model.PlaceHumanVillage, model.DeckMoriya, model.DeckMoriya, "moriya_servant_flier", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEngine()
+			g := prepareTurn(t, e, 2, 3, tc.place, model.Ruleset{Mode: model.ModeBasic})
+			g.Decks[tc.source].Cards = []string{tc.card}
+			events := doOK(t, e, g, engine.Action{Type: engine.ActionArea, From: g.Turn.Player, Place: tc.place, Deck: tc.requested})
+			drawn, ok := findEvent(events, model.EventCardDrawn)
+			if !ok || drawn.Data.Deck != tc.source || drawn.Data.Card == nil || drawn.Data.Card.ID != tc.card {
+				t.Fatalf("card_drawn = %+v, want %s from %s", drawn.Data, tc.card, tc.source)
+			}
+			if tc.needTarget {
+				if g.Pending == nil || g.Pending.Kind != model.PromptChoosePlayer {
+					t.Fatalf("pending = %+v, want target choice", g.Pending)
+				}
+				if _, done := findEvent(events, model.EventCardResolved); done {
+					t.Fatal("card_resolved before target choice")
+				}
+				target := otherPlayers(g, g.Turn.Player)[0]
+				prompt := g.Pending
+				events = doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: prompt.Player, PromptID: prompt.ID, Value: model.OptionValue{Str: target}})
+			}
+			resolved, ok := findEvent(events, model.EventCardResolved)
+			if !ok || resolved.Data.Deck != tc.source || resolved.Data.Card == nil || resolved.Data.Card.ID != tc.card {
+				t.Errorf("card_resolved = %+v, want %s from %s", resolved.Data, tc.card, tc.source)
+			}
+			for id, deck := range g.Decks {
+				if id == tc.source {
+					if len(deck.Discard) != 1 || deck.Discard[0] != tc.card {
+						t.Errorf("%s discard = %v, want [%s]", id, deck.Discard, tc.card)
+					}
+				} else if len(deck.Discard) != 0 {
+					t.Errorf("%s discard = %v, want empty", id, deck.Discard)
+				}
+			}
+		})
+	}
+}
+
 func TestArea_HumanVillageDeckChoice(t *testing.T) {
 	t.Run("moriya_deck", func(t *testing.T) {
 		e := newEngine()

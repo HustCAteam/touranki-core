@@ -118,10 +118,7 @@ func (r *runner) finishAreaAt(idx int) {
 // completeAreaCard 在死亡/胜负检查之前完成一次性场地牌的公开弃牌与步骤推进。
 // 这保证致死牌即使立刻结束对局，也会产生 card_resolved，前端演出可以正常收尾。
 func (r *runner) completeAreaCard(idx int, frame model.Frame, card model.Card) {
-	deck := frame.Deck
-	if deck == "" {
-		deck = model.DeckID(frame.Place)
-	}
+	deck := shrineDeck(frame)
 	ref := model.CardRef{ID: card.ID, Text: card.Text}
 	r.Discard(deck, card.ID)
 	r.emit(model.EventCardResolved, model.VisibilityPublic, nil, model.EventData{
@@ -155,6 +152,14 @@ func (r *runner) areaKleinji(_ int, frame model.Frame) (frameStatus, error) {
 	return frameBusy, nil
 }
 
+// shrineDeck 返回这次实际抽取的神社牌堆；只有人类村落允许玩家指定牌堆。
+func shrineDeck(frame model.Frame) model.DeckID {
+	if model.PlaceID(frame.Place) == model.PlaceHumanVillage {
+		return frame.Deck
+	}
+	return model.DeckID(frame.Place)
+}
+
 // areaShrine 处理博丽神社 / 守矢神社：抽卡后立即公开并按卡牌种类结算。
 func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 	if frame.Stage == stagePrompt {
@@ -167,7 +172,7 @@ func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 		return frameBusy, nil
 	}
 
-	deck := model.DeckID(frame.Place)
+	deck := shrineDeck(frame)
 	ref, err := r.Draw(deck, frame.Player)
 	if err != nil {
 		return r.finishAreaOnDeckEmpty(err, idx)
@@ -205,13 +210,7 @@ func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 func (r *runner) areaHumanVillage(idx int, frame model.Frame) (frameStatus, error) {
 	switch frame.Deck {
 	case model.DeckHakurei, model.DeckMoriya:
-		// 复用神社流程：把帧的 Place 临时当作对应神社，避免重复实现。
-		shrine := frame
-		shrine.Place = string(model.PlaceHakurei)
-		if frame.Deck == model.DeckMoriya {
-			shrine.Place = string(model.PlaceMoriya)
-		}
-		return r.areaShrine(idx, shrine)
+		return r.areaShrine(idx, frame)
 	case model.DeckKleinji:
 		return r.areaKleinji(idx, frame)
 	}
