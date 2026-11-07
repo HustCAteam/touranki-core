@@ -10,17 +10,18 @@ type ActionType string
 
 // 操作类型取值。
 const (
-	ActionCreate  ActionType = "create"  // 建立对局（此时不发牌）
-	ActionStart   ActionType = "start"   // 开始：洗牌、发角色卡、选先手
-	ActionMove    ActionType = "move"    // 移动步骤
-	ActionArea    ActionType = "area"    // 场所行动步骤
-	ActionAttack  ActionType = "attack"  // 攻击步骤
-	ActionAbility ActionType = "ability" // 使用特殊能力
-	ActionReveal  ActionType = "reveal"  // 公开自己的角色卡
-	ActionRespond ActionType = "respond" // 回应待处理选择
-	ActionPass    ActionType = "pass"    // 放弃可选步骤 / 可选能力
-	ActionState   ActionType = "state"   // 查询状态（不改变状态）
-	ActionAbort   ActionType = "abort"   // 终止对局（预留，见 AGENTS.md OPEN-7）
+	ActionCreate   ActionType = "create"    // 建立对局（此时不发牌）
+	ActionStart    ActionType = "start"     // 开始：洗牌、发角色卡、选先手
+	ActionMove     ActionType = "move"      // 移动步骤
+	ActionArea     ActionType = "area"      // 场所行动步骤
+	ActionAttack   ActionType = "attack"    // 攻击步骤
+	ActionPlayCard ActionType = "play_card" // 主动打出一张持有的命莲寺手牌
+	ActionAbility  ActionType = "ability"   // 使用特殊能力
+	ActionReveal   ActionType = "reveal"    // 公开自己的角色卡
+	ActionRespond  ActionType = "respond"   // 回应待处理选择
+	ActionPass     ActionType = "pass"      // 放弃可选步骤 / 可选能力
+	ActionState    ActionType = "state"     // 查询状态（不改变状态）
+	ActionAbort    ActionType = "abort"     // 终止对局（预留，见 AGENTS.md OPEN-7）
 )
 
 // MoveMode 是移动步骤的移动方式（docs/engine.md）。
@@ -71,7 +72,7 @@ type Action struct {
 	AreaMode AreaMode      // 永远亭：damage / heal
 	Target   string        // 目标玩家 id
 	Deck     model.DeckID  // 人类村落：选择的卡组
-	Card     string        // 魔法之森：夺取的装备卡 id
+	Card     string        // 魔法之森：夺取的装备卡 id；play_card：要打出的手牌 id
 
 	// attack
 	Targets   []string // 攻击目标列表

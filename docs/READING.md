@@ -23,10 +23,10 @@
 | 读什么 | 记住什么 |
 | :--- | :--- |
 | 「协议」节：总则 | `protocol: 1`、snake_case、`seq` 单调、每次全量返回 |
-| 「协议」节：请求信封与动作表 | 信封字段；`from` 由 Server 保证真实；`action` 一览（create / start / move / area / attack / ability / reveal / respond / pass / state / abort） |
+| 「协议」节：请求信封与动作表 | 信封字段；`from` 由 Server 保证真实；`action` 一览（create / start / move / area / attack / play_card / ability / reveal / respond / pass / state / abort） |
 | 「协议」节：响应字段表 | `state`（公开）+ `views[player]`（自包含视图）+ `pending`（待处理选择）+ `events`（可见性 + `to`） |
 | `internal/proto/pending.go` | **同一时刻最多一个** pending；`prompt_id` 是 `pr-<N>`；`options[].value` 的 JSON 类型按 kind 定 |
-| 可复现会话 | `test/scenarios/s02_readme_walkthrough.in.jsonl`：骰目 7 → `choose_place` → 命莲寺交付链 |
+| 可复现会话 | `test/scenarios/s02_readme_walkthrough.in.jsonl`：骰目 7 → `choose_place` → 命莲寺抽牌入手 → `play_card` → 交付链 |
 
 ```bash
 # 逐行回放一段真实输入会话

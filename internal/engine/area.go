@@ -104,23 +104,60 @@ func (r *runner) finishArea() {
 	r.popFrame()
 }
 
-// areaKleinji 处理命莲寺：先抽牌到手牌，再由抽卡者选择交给哪名玩家。
-func (r *runner) areaKleinji(idx int, frame model.Frame) (frameStatus, error) {
-	if frame.Stage == stagePrompt {
-		// 选定收卡者并处理完卡面后，结束场所行动。
-		r.finishArea()
-		return frameBusy, nil
+// finishAreaAt 结束指定的场所帧。卡牌效果可能已经在该帧之上压入死亡帧，
+// 因而不能一律 pop 栈顶；否则会误删死亡结算，或让终局清栈吞掉卡牌收尾。
+func (r *runner) finishAreaAt(idx int) {
+	if idx < 0 || idx >= len(r.game.Stack) {
+		return
 	}
+	r.finishStep()
+	copy(r.game.Stack[idx:], r.game.Stack[idx+1:])
+	r.game.Stack = r.game.Stack[:len(r.game.Stack)-1]
+}
 
+// completeAreaCard 在死亡/胜负检查之前完成一次性场地牌的公开弃牌与步骤推进。
+// 这保证致死牌即使立刻结束对局，也会产生 card_resolved，前端演出可以正常收尾。
+func (r *runner) completeAreaCard(idx int, frame model.Frame, card model.Card) {
+	deck := shrineDeck(frame)
+	ref := model.CardRef{ID: card.ID, Text: card.Text}
+	r.Discard(deck, card.ID)
+	r.emit(model.EventCardResolved, model.VisibilityPublic, nil, model.EventData{
+		Player: frame.Player, Deck: deck, Card: &ref,
+	})
+	r.finishAreaAt(idx)
+}
+
+// completePromptedAreaCard 找到正在等待该卡选择的场所帧并立即完成收尾。
+// 返回 false 表示该卡来自其他流程（例如持久手牌），调用方无需处理。
+func (r *runner) completePromptedAreaCard(card model.Card, owner string) bool {
+	for idx := len(r.game.Stack) - 1; idx >= 0; idx-- {
+		frame := r.game.Stack[idx]
+		if frame.Kind != model.FrameArea || frame.Stage != stagePrompt ||
+			frame.Card != card.ID || frame.Player != owner {
+			continue
+		}
+		r.completeAreaCard(idx, frame, card)
+		return true
+	}
+	return false
+}
+
+// areaKleinji 处理命莲寺：抽到的牌进入私有手牌，场所行动立即结束；
+// 之后是否、何时打出由玩家在自己的行动窗口决定。
+func (r *runner) areaKleinji(_ int, frame model.Frame) (frameStatus, error) {
 	if err := r.kleinDrawToHand(frame.Player); err != nil {
 		return frameWaiting, err
 	}
-	if r.game.Pending != nil {
-		r.setStage(idx, stagePrompt)
-		return frameBusy, nil
-	}
 	r.finishArea()
 	return frameBusy, nil
+}
+
+// shrineDeck 返回这次实际抽取的神社牌堆；只有人类村落允许玩家指定牌堆。
+func shrineDeck(frame model.Frame) model.DeckID {
+	if model.PlaceID(frame.Place) == model.PlaceHumanVillage {
+		return frame.Deck
+	}
+	return model.DeckID(frame.Place)
 }
 
 // areaShrine 处理博丽神社 / 守矢神社：抽卡后立即公开并按卡牌种类结算。
@@ -131,17 +168,11 @@ func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 		if !ok {
 			return frameWaiting, fmt.Errorf("engine: resolving card %q: %w", frame.Card, ErrIllegalAction)
 		}
-		ref := model.CardRef{ID: card.ID, Text: card.Text}
-		deck := model.DeckID(frame.Place)
-		r.Discard(deck, card.ID)
-		r.emit(model.EventCardResolved, model.VisibilityPublic, nil, model.EventData{
-			Player: frame.Player, Deck: deck, Card: &ref,
-		})
-		r.finishArea()
+		r.completeAreaCard(idx, frame, card)
 		return frameBusy, nil
 	}
 
-	deck := model.DeckID(frame.Place)
+	deck := shrineDeck(frame)
 	ref, err := r.Draw(deck, frame.Player)
 	if err != nil {
 		return r.finishAreaOnDeckEmpty(err, idx)
@@ -168,12 +199,8 @@ func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 			r.setStage(idx, stagePrompt)
 			return frameBusy, nil
 		}
-		r.Discard(deck, card.ID)
-		r.emit(model.EventCardResolved, model.VisibilityPublic, nil, model.EventData{
-			Player: frame.Player,
-			Deck:   deck,
-			Card:   &ref,
-		})
+		r.completeAreaCard(idx, frame, card)
+		return frameBusy, nil
 	}
 	r.finishArea()
 	return frameBusy, nil
@@ -181,20 +208,9 @@ func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 
 // areaHumanVillage 处理人类村落：先选卡组，再按对应场所的方式处理（规则 §二・人类村落）。
 func (r *runner) areaHumanVillage(idx int, frame model.Frame) (frameStatus, error) {
-	if frame.Stage == stagePrompt && frame.Deck == model.DeckKleinji {
-		r.finishArea()
-		return frameBusy, nil
-	}
-
 	switch frame.Deck {
 	case model.DeckHakurei, model.DeckMoriya:
-		// 复用神社流程：把帧的 Place 临时当作对应神社，避免重复实现。
-		shrine := frame
-		shrine.Place = string(model.PlaceHakurei)
-		if frame.Deck == model.DeckMoriya {
-			shrine.Place = string(model.PlaceMoriya)
-		}
-		return r.areaShrine(idx, shrine)
+		return r.areaShrine(idx, frame)
 	case model.DeckKleinji:
 		return r.areaKleinji(idx, frame)
 	}

@@ -192,6 +192,11 @@ func TestArea_KleinjiObeyAndNueIgnore(t *testing.T) {
 			drawEvents := doOK(t, e, g, engine.Action{
 				Type: engine.ActionArea, From: turn, Place: model.PlaceKleinji,
 			})
+			if got := len(playerByID(g, turn).Hand); got != 1 {
+				t.Fatalf("hand count = %d, want 1 after drawing", got)
+			}
+			cardID := playerByID(g, turn).Hand[0]
+			doOK(t, e, g, engine.Action{Type: engine.ActionPlayCard, From: turn, Card: cardID})
 			pending := g.Pending
 			if pending == nil || pending.Kind != model.PromptChoosePlayer || pending.Player != turn {
 				t.Fatalf("pending = %+v, want drawer's choose_player hand prompt", pending)
@@ -240,6 +245,46 @@ func TestArea_KleinjiObeyAndNueIgnore(t *testing.T) {
 	}
 }
 
+func TestArea_KleinjiCardStaysInHandUntilPlayed(t *testing.T) {
+	e := newEngine()
+	g := prepareTurn(t, e, 44, 3, model.PlaceKleinji, model.Ruleset{Mode: model.ModeNormal})
+	turn := g.Turn.Player
+
+	events := doOK(t, e, g, engine.Action{Type: engine.ActionArea, From: turn, Place: model.PlaceKleinji})
+	if _, ok := findEvent(events, model.EventKleinDrawn); !ok {
+		t.Fatalf("missing klein_drawn in %v", eventTypes(events))
+	}
+	if g.Pending != nil {
+		t.Fatalf("pending = %+v, want nil: drawing a white card must not force it to be played", g.Pending)
+	}
+	if g.Turn.Step != model.StepAttack {
+		t.Fatalf("step = %q, want attack after the area action completes", g.Turn.Step)
+	}
+	p := playerByID(g, turn)
+	if p == nil || len(p.Hand) != 1 {
+		t.Fatalf("hand = %v, want one retained white card", p)
+	}
+	cardID := p.Hand[0]
+	found := false
+	for _, action := range e.LegalActions(g, turn) {
+		if action.Type == engine.ActionPlayCard && action.Card == cardID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("legal actions do not contain play_card for %q", cardID)
+	}
+
+	doOK(t, e, g, engine.Action{Type: engine.ActionPlayCard, From: turn, Card: cardID})
+	if g.Pending == nil {
+		t.Fatal("playing the retained card did not start its resolution prompt")
+	}
+	if len(playerByID(g, turn).Hand) != 1 {
+		t.Fatal("card must remain in hand until its destination is confirmed")
+	}
+}
+
 func TestArea_KleinjiDeckRefill(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -273,8 +318,12 @@ func TestArea_KleinjiDeckRefill(t *testing.T) {
 				}
 				return
 			}
+			if got := len(playerByID(g, turn).Hand); got != 1 {
+				t.Fatalf("hand count = %d, want 1 after refill", got)
+			}
+			doOK(t, e, g, engine.Action{Type: engine.ActionPlayCard, From: turn, Card: playerByID(g, turn).Hand[0]})
 			if g.Pending == nil || g.Pending.Kind != model.PromptChoosePlayer {
-				t.Fatalf("pending = %+v, want choose_player after refill", g.Pending)
+				t.Fatalf("pending = %+v, want choose_player after playing refilled card", g.Pending)
 			}
 			doOK(t, e, g, engine.Action{
 				Type: engine.ActionRespond, From: turn,
@@ -355,6 +404,57 @@ func TestArea_ShrineDrawKaguyaFourth(t *testing.T) {
 	}
 	if !winner {
 		t.Errorf("winners = %v, want kaguya %q", g.Result.Winners, turn)
+	}
+}
+
+func TestArea_OneShotCardUsesDrawDeck(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		place      model.PlaceID
+		requested  model.DeckID
+		source     model.DeckID
+		card       string
+		needTarget bool
+	}{
+		{"shrine_ignores_wrong_deck", model.PlaceHakurei, model.DeckKleinji, model.DeckHakurei, "hakurei_sake", false},
+		{"shrine_ignores_wrong_deck_after_choice", model.PlaceMoriya, model.DeckHakurei, model.DeckMoriya, "moriya_servant_flier", true},
+		{"village_uses_selected_deck", model.PlaceHumanVillage, model.DeckHakurei, model.DeckHakurei, "hakurei_sake", false},
+		{"village_uses_selected_deck_after_choice", model.PlaceHumanVillage, model.DeckMoriya, model.DeckMoriya, "moriya_servant_flier", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEngine()
+			g := prepareTurn(t, e, 2, 3, tc.place, model.Ruleset{Mode: model.ModeBasic})
+			g.Decks[tc.source].Cards = []string{tc.card}
+			events := doOK(t, e, g, engine.Action{Type: engine.ActionArea, From: g.Turn.Player, Place: tc.place, Deck: tc.requested})
+			drawn, ok := findEvent(events, model.EventCardDrawn)
+			if !ok || drawn.Data.Deck != tc.source || drawn.Data.Card == nil || drawn.Data.Card.ID != tc.card {
+				t.Fatalf("card_drawn = %+v, want %s from %s", drawn.Data, tc.card, tc.source)
+			}
+			if tc.needTarget {
+				if g.Pending == nil || g.Pending.Kind != model.PromptChoosePlayer {
+					t.Fatalf("pending = %+v, want target choice", g.Pending)
+				}
+				if _, done := findEvent(events, model.EventCardResolved); done {
+					t.Fatal("card_resolved before target choice")
+				}
+				target := otherPlayers(g, g.Turn.Player)[0]
+				prompt := g.Pending
+				events = doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: prompt.Player, PromptID: prompt.ID, Value: model.OptionValue{Str: target}})
+			}
+			resolved, ok := findEvent(events, model.EventCardResolved)
+			if !ok || resolved.Data.Deck != tc.source || resolved.Data.Card == nil || resolved.Data.Card.ID != tc.card {
+				t.Errorf("card_resolved = %+v, want %s from %s", resolved.Data, tc.card, tc.source)
+			}
+			for id, deck := range g.Decks {
+				if id == tc.source {
+					if len(deck.Discard) != 1 || deck.Discard[0] != tc.card {
+						t.Errorf("%s discard = %v, want [%s]", id, deck.Discard, tc.card)
+					}
+				} else if len(deck.Discard) != 0 {
+					t.Errorf("%s discard = %v, want empty", id, deck.Discard)
+				}
+			}
+		})
 	}
 }
 

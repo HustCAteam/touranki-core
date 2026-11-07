@@ -91,6 +91,7 @@ go run ./cmd/touranki-core
 | `move` | 掷骰移动或移动到相邻场所 |
 | `area` | 执行当前场所行动 |
 | `attack` | 攻击一个或多个合法目标 |
+| `play_card` | 主动打出一张本人持有的命莲寺手牌；随后按卡面选择装备或交付目标 |
 | `ability` | 使用角色能力 |
 | `reveal` | 公开自己的角色卡 |
 | `respond` | 回应 `pending` 选择 |
@@ -111,7 +112,7 @@ go run ./cmd/touranki-core
 | --- | --- |
 | `seq` | 对局状态版本；成功变更时递增 |
 | `state` | 所有人都能看到的公开状态 |
-| `views[player].private` | 只允许发给该玩家的角色、能力状态与命莲寺私有记录；没有跨回合手牌 |
+| `views[player].private` | 只允许发给该玩家的角色、能力状态、命莲寺手牌与私有记录；手牌不会投影给其他玩家或观战者 |
 | `pending` | 当前阻塞选择；`context` 中的能力来源／骰目和 `private_info` 中的卡牌只给答复者 |
 | `events` | 本次动作产生的事件，供日志和动画消费 |
 
@@ -147,12 +148,23 @@ actions, err := core.LegalActions(gameID, playerID)
 ### 命莲寺私有记录
 
 `views[player].private.klein_memory` 逐次保存本人抽到／收到的卡面：
-`{seq, direction, card_id, text, judgment?}`。`direction` 为 `drawn` 或 `received`。
+`{seq, direction, card_id, text, judgment?, held?}`。`direction` 为 `drawn` 或 `received`。
+`drawn` 记录的 `held` 明确表示该次抽取的副本是否仍在本人手牌中；
+直接抽牌交付、已交付、自留装备及死亡弃牌为 `false`，`received` 不带该字段。
+手牌区可据此隐藏仍在手中的同次抽牌记录，而不误隐藏以前收到的同名牌。
 收卡者回应后，递卡者和收卡者的本次记录都会补齐
 `judgment: {seq, giver, receiver, declaration}`；`declaration` 只记录实际宣言
 `obey`／`nothing`，**不表示隐藏身份、真实条件命中或宣言真假**。
 未交付、待回应和自留装备等没有宣言的记录不带 `judgment`。重复抽到同一卡牌会保留独立历史，
-序列化／重连后仍可查询；第三人和旁观者拿不到他人的私有记录。
+序列化／重连后仍可查询；内部待处理选择保存本次抽牌和收牌记录的索引，
+同名手牌按抽取顺序消费，宣言补入对应实例。内部索引不进入客户端协议，
+第三人和旁观者拿不到他人的私有记录。
+
+`pending.private_info.held` 明确表示当前答复者正在操作的卡是否仍属于其持久手牌。
+从手牌打出、尚未选定交付对象或装备时为 `true`；直接抽牌与收卡者的待处理牌为 `false`，
+即使本人另持同名卡也不复用旧实例。该标记随 pending 保存的来源投影，不随其他动作的 seq 改变，
+刷新或重连后仍一致；只给答复者，不公开内部来源、抽牌或收牌索引。
+
 
 ### 掷骰与后续选择
 

@@ -19,31 +19,104 @@ func (r *runner) kleinGive(giver, target string) error {
 	if err != nil || !ok {
 		return err
 	}
+	source := &model.KleinContext{DrawRecord: len(playerByID(r.game, giver).KleinMemory)}
 
 	if card.Kind == model.CardEquipment {
 		ref := model.CardRef{ID: card.ID, Text: card.Text}
 		r.pushPrompt(model.PromptYesNo, giver, "把「"+card.Name+"」置于你的装备区？",
 			[]model.Option{boolOption(true, "置于装备区"), boolOption(false, "交给其他玩家")},
-			model.PromptContext{Card: &ref, Player: giver, Candidates: []string{target}, Reason: "klein_keep"})
+			model.PromptContext{Card: &ref, Player: giver, Candidates: []string{target}, Reason: "klein_keep", Klein: source})
 		return nil
 	}
-	return r.kleinDeliver(giver, target, card)
+	return r.kleinDeliver(giver, target, card, source)
 }
 
-// kleinDrawToHand 从命莲寺牌堆抽牌。卡面先进入抽卡者手牌，再由其选择收卡者。
+// kleinDrawToHand 从命莲寺牌堆抽牌并保存为抽卡者的私有手牌。
+// 抽牌本身不会再强制打出；玩家之后可在自己的行动窗口提交 play_card。
 func (r *runner) kleinDrawToHand(giver string) error {
 	card, ok, err := r.drawKleinCard(giver)
 	if err != nil || !ok {
 		return err
 	}
+	p := playerByID(r.game, giver)
+	if p == nil || !p.Alive {
+		return fmt.Errorf("engine: kleinji hand owner %q: %w", giver, ErrIllegalAction)
+	}
+	p.Hand = append(p.Hand, card.ID)
+	p.KleinMemory[len(p.KleinMemory)-1].Held = true
+	return nil
+}
+
+// validatePlayCard 校验主动打出命莲寺手牌。手牌只能在自己的普通回合步骤、
+// 且桌面没有其他待处理询问时使用。
+func (r *runner) validatePlayCard(action Action) error {
+	switch r.game.Turn.Step {
+	case model.StepMove, model.StepArea, model.StepAttack:
+	default:
+		return fmt.Errorf("engine: play card in step %q: %w", r.game.Turn.Step, ErrIllegalAction)
+	}
+	p := playerByID(r.game, action.From)
+	if p == nil || !p.Alive || !hasCardID(p.Hand, action.Card) {
+		return fmt.Errorf("engine: play card %q not in hand: %w", action.Card, ErrIllegalAction)
+	}
+	card, ok := r.engine.content.Card(action.Card)
+	if !ok || card.Deck != model.DeckKleinji {
+		return fmt.Errorf("engine: play card %q is not a kleinji card: %w", action.Card, ErrIllegalAction)
+	}
+	return nil
+}
+
+// execPlayCard 开始结算一张持有的命莲寺手牌。牌在确定装备或交付目标之前仍留在手里，
+// 因而断线重连也不会丢失正在处理的牌。
+func (r *runner) execPlayCard(action Action) error {
+	card, _ := r.engine.content.Card(action.Card)
+	source := &model.KleinContext{FromHand: true}
+	// Hand 按抽取顺序保存，play_card 消费第一个同 ID 副本。
+	for i, record := range playerByID(r.game, action.From).KleinMemory {
+		if record.Held && record.Direction == model.KleinDirectionDrawn && record.CardID == card.ID {
+			source.DrawRecord = i + 1
+			break
+		}
+	}
 	if card.Kind == model.CardEquipment {
 		ref := model.CardRef{ID: card.ID, Text: card.Text}
-		r.pushPrompt(model.PromptYesNo, giver, "把「"+card.Name+"」置于你的装备区？",
+		r.pushPrompt(model.PromptYesNo, action.From, "把「"+card.Name+"」置于你的装备区？",
 			[]model.Option{boolOption(true, "置于装备区"), boolOption(false, "交给其他玩家")},
-			model.PromptContext{Card: &ref, Player: giver, Reason: "klein_keep"})
+			model.PromptContext{Card: &ref, Player: action.From, Reason: "klein_keep", Klein: source})
 		return nil
 	}
-	return r.askKleinTarget(giver, card)
+	return r.askKleinTarget(action.From, card, source)
+}
+
+func hasCardID(cards []string, cardID string) bool {
+	for _, id := range cards {
+		if id == cardID {
+			return true
+		}
+	}
+	return false
+}
+
+// removeHandCard 只消费主动打出的手牌；直接抽牌交付不能碰已有的同 ID 副本。
+func (r *runner) removeHandCard(playerID, cardID string, source *model.KleinContext) bool {
+	if source == nil || !source.FromHand {
+		return false
+	}
+	p := playerByID(r.game, playerID)
+	if p == nil {
+		return false
+	}
+	for i, id := range p.Hand {
+		if id != cardID {
+			continue
+		}
+		p.Hand = append(p.Hand[:i], p.Hand[i+1:]...)
+		if source.DrawRecord > 0 && source.DrawRecord <= len(p.KleinMemory) {
+			p.KleinMemory[source.DrawRecord-1].Held = false
+		}
+		return true
+	}
+	return false
 }
 
 // drawKleinCard 抽牌并记录抽卡者可见的卡面；ok=false 表示牌堆耗尽且本次无事发生。
@@ -75,9 +148,10 @@ func (r *runner) announceKleinDraw(giver string, card model.Card) {
 }
 
 // askKleinTarget 把已抽到的命莲寺卡留在抽卡者手里，等待其选择另一名存活玩家。
-func (r *runner) askKleinTarget(giver string, card model.Card) error {
+func (r *runner) askKleinTarget(giver string, card model.Card, source *model.KleinContext) error {
 	targets := r.otherAliveIDs(giver)
 	if len(targets) == 0 {
+		r.removeHandCard(giver, card.ID, source)
 		r.Discard(model.DeckKleinji, card.ID)
 		return nil
 	}
@@ -92,7 +166,7 @@ func (r *runner) askKleinTarget(giver string, card model.Card) error {
 	}
 	ref := model.CardRef{ID: card.ID, Text: card.Text}
 	r.pushPrompt(model.PromptChoosePlayer, giver, "将命莲寺卡拖给一名其他玩家",
-		options, model.PromptContext{Card: &ref, Player: giver, Candidates: targets, Reason: "klein_target"})
+		options, model.PromptContext{Card: &ref, Player: giver, Candidates: targets, Reason: "klein_target", Klein: source})
 	return nil
 }
 
@@ -107,14 +181,20 @@ func (r *runner) validateKleinRecipient(giver, target string) error {
 // kleinDeliver 把**已抽到**的命莲寺卡交给 target：私有卡面 + 遵从宣言询问。
 //
 // 注意事项：klein_drawn 由 kleinGive 的 announceKleinDraw 发过，这里不重复。
-func (r *runner) kleinDeliver(giver, target string, card model.Card) error {
+func (r *runner) kleinDeliver(giver, target string, card model.Card, source *model.KleinContext) error {
+	r.removeHandCard(giver, card.ID, source)
 	ref := model.CardRef{ID: card.ID, Text: card.Text}
 	r.emitPrivate(model.EventKleinGiven, []string{giver, target}, model.EventData{
 		Player: giver,
 		Target: target,
 		Card:   &ref,
 	})
-	r.rememberKlein(target, model.KleinDirectionReceived, card)
+	receivedRecord := r.rememberKlein(target, model.KleinDirectionReceived, card)
+	context := model.KleinContext{ReceivedRecord: receivedRecord}
+	if source != nil {
+		context.FromHand = source.FromHand
+		context.DrawRecord = source.DrawRecord
+	}
 
 	r.pushPrompt(model.PromptKleinResolve, target, "命莲寺卡：请按卡片指示处理",
 		[]model.Option{
@@ -122,16 +202,16 @@ func (r *runner) kleinDeliver(giver, target string, card model.Card) error {
 			strOption("nothing", "宣言「什么都不会发生」"),
 		},
 		// 上下文记下递卡者：E 系列的「拿走我的一件装备」与南无三的「交给递卡者」都要用到。
-		model.PromptContext{Card: &ref, Player: giver},
+		model.PromptContext{Card: &ref, Player: giver, Klein: &context},
 	)
 	return nil
 }
 
 // rememberKlein 把卡牌记入玩家的命莲寺记忆（私有信息，规则 §二・命莲寺卡）。
-func (r *runner) rememberKlein(player, direction string, card model.Card) {
+func (r *runner) rememberKlein(player, direction string, card model.Card) int {
 	p := playerByID(r.game, player)
 	if p == nil {
-		return
+		return 0
 	}
 	p.KleinMemory = append(p.KleinMemory, model.KleinRecord{
 		Seq:       r.game.Seq,
@@ -139,25 +219,19 @@ func (r *runner) rememberKlein(player, direction string, card model.Card) {
 		CardID:    card.ID,
 		Text:      card.Text,
 	})
+	return len(p.KleinMemory)
 }
 
 // rememberKleinJudgment 补全本次抽取 / 交付的记忆，而不改写同一张卡的旧记录。
-// 命莲寺询问阻塞后续行动，因此宣言前最新的对应方向记录就是本次记录。
-// 必须在执行卡牌效果之前记录，以免效果继续抽牌；不依据效果推测宣言。
-func (r *runner) rememberKleinJudgment(player, direction, cardID string, judgment model.KleinJudgment) {
+// 记录索引随 pending 保存，不能按同 ID 猜测最新记录（持牌可能跨回合）。
+func (r *runner) rememberKleinJudgment(player, direction, cardID string, recordID int, judgment model.KleinJudgment) {
 	p := playerByID(r.game, player)
-	if p == nil {
+	if p == nil || recordID <= 0 || recordID > len(p.KleinMemory) {
 		return
 	}
-	for i := len(p.KleinMemory) - 1; i >= 0; i-- {
-		record := &p.KleinMemory[i]
-		if record.Direction != direction || record.CardID != cardID {
-			continue
-		}
-		if record.Judgment == nil {
-			record.Judgment = &judgment
-		}
-		return
+	record := &p.KleinMemory[recordID-1]
+	if record.Direction == direction && record.CardID == cardID && record.Judgment == nil {
+		record.Judgment = &judgment
 	}
 }
 
@@ -196,8 +270,10 @@ func (r *runner) applyKleinResolve(pending *model.Pending, option model.Option) 
 		Receiver:    receiver.ID,
 		Declaration: declared,
 	}
-	r.rememberKleinJudgment(judgment.Giver, model.KleinDirectionDrawn, card.ID, judgment)
-	r.rememberKleinJudgment(judgment.Receiver, model.KleinDirectionReceived, card.ID, judgment)
+	if source := pending.Context.Klein; source != nil {
+		r.rememberKleinJudgment(judgment.Giver, model.KleinDirectionDrawn, card.ID, source.DrawRecord, judgment)
+		r.rememberKleinJudgment(judgment.Receiver, model.KleinDirectionReceived, card.ID, source.ReceivedRecord, judgment)
+	}
 
 	ignore := declared == "nothing" &&
 		r.hasAbility(receiver, content.AbilityNueUnknownSeed) &&

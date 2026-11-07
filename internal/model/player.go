@@ -2,7 +2,7 @@ package model
 
 // 命莲寺卡记忆的方向取值。
 const (
-	KleinDirectionDrawn    = "drawn"    // 自己抽到并交给他人
+	KleinDirectionDrawn    = "drawn"    // 自己抽到（可留在手牌中以后再交付）
 	KleinDirectionReceived = "received" // 自己被交付
 )
 
@@ -12,6 +12,7 @@ const (
 //   - Seq：见到该卡时的状态版本号。
 //   - Direction：drawn（自己抽到）或 received（被交付）。
 //   - CardID / Text：卡牌 id 与卡面文本。
+//   - Held：本次 drawn 对应的副本是否仍在手中，供交付与显示关联具体实例。
 //   - Judgment：收卡者的公开宣言；尚未宣言或自行留下装备时为空，不表示条件真假。
 //
 // 注意事项：命莲寺卡内容不得外传，本字段只进本人视角（docs/READING.md）。
@@ -20,6 +21,7 @@ type KleinRecord struct {
 	Direction string         `json:"direction"`
 	CardID    string         `json:"card_id"`
 	Text      string         `json:"text"`
+	Held      bool           `json:"held,omitempty"` // 该次 drawn 对应的实体副本仍在手中
 	Judgment  *KleinJudgment `json:"judgment,omitempty"`
 }
 
@@ -60,6 +62,7 @@ type Player struct {
 	Damage          int            `json:"damage"`                     // 伤害计数，GRAZE = 0；Damage >= 角色 HP 即死亡
 	Slot            int            `json:"slot"`                       // 所在场所格编号 0..5；-1 表示尚未落位（准备阶段的玩家棋子在手边）
 	Equipment       []string       `json:"equipment"`                  // 持有的装备卡 id（公开信息）
+	Hand            []string       `json:"hand,omitempty"`             // 持有的命莲寺手牌 id（私有信息）
 	KleinMemory     []KleinRecord  `json:"klein_memory,omitempty"`     // 自己见过的命莲寺卡（私有信息）
 	Kills           []KillRecord   `json:"kills,omitempty"`            // 由自己的攻击造成的击杀
 	AbilityUses     map[string]int `json:"ability_uses,omitempty"`     // 能力 id → 已使用次数

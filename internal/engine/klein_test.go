@@ -29,6 +29,12 @@ func drawKleinji(t *testing.T, e *engine.Engine, g *model.Game, cardID, target s
 	events := doOK(t, e, g, engine.Action{
 		Type: engine.ActionArea, From: g.Turn.Player, Place: model.PlaceKleinji,
 	})
+	if !hasCardIDForTest(playerByID(g, g.Turn.Player).Hand, cardID) {
+		t.Fatalf("hand = %v, want drawn card %q", playerByID(g, g.Turn.Player).Hand, cardID)
+	}
+	events = append(events, doOK(t, e, g, engine.Action{
+		Type: engine.ActionPlayCard, From: g.Turn.Player, Card: cardID,
+	})...)
 	if g.Pending != nil && g.Pending.Kind == model.PromptChoosePlayer {
 		events = append(events, doOK(t, e, g, engine.Action{
 			Type: engine.ActionRespond, From: g.Pending.Player,
@@ -36,6 +42,15 @@ func drawKleinji(t *testing.T, e *engine.Engine, g *model.Game, cardID, target s
 		})...)
 	}
 	return events
+}
+
+func hasCardIDForTest(cards []string, cardID string) bool {
+	for _, id := range cards {
+		if id == cardID {
+			return true
+		}
+	}
+	return false
 }
 
 // respondKlein 对当前命莲寺宣言询问作答，并返回结算产生的事件。
@@ -317,7 +332,7 @@ func TestKleinji_HourinScripture(t *testing.T) {
 	if got := playerByID(g, giver).Equipment; len(got) != 1 || got[0] != "kleinji_hourin_scripture" {
 		t.Fatalf("装备区 = %v, want [kleinji_hourin_scripture]", got)
 	}
-	if memory := playerByID(g, giver).KleinMemory; len(memory) != 1 || memory[0].Judgment != nil {
+	if memory := playerByID(g, giver).KleinMemory; len(memory) != 1 || memory[0].Judgment != nil || memory[0].Held {
 		t.Fatalf("kept equipment memory = %+v, want one seen-only entry", memory)
 	}
 

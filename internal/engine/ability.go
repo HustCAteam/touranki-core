@@ -199,7 +199,7 @@ func (r *runner) applyChoosePlayer(pending *model.Pending, option model.Option) 
 			if err := r.validateKleinRecipient(pending.Player, option.Value.Str); err != nil {
 				return err
 			}
-			return r.kleinDeliver(pending.Player, option.Value.Str, card)
+			return r.kleinDeliver(pending.Player, option.Value.Str, card, pending.Context.Klein)
 		}
 		return r.applyCardChoice(pending, "target", option.Value.Str)
 	}

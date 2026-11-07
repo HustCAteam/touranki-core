@@ -172,7 +172,7 @@ func TestView_KleinJudgmentPrivacy(t *testing.T) {
 	for i, direction := range []string{model.KleinDirectionDrawn, model.KleinDirectionReceived} {
 		g.Players[i].KleinMemory = []model.KleinRecord{
 			{Seq: 1, Direction: direction, CardID: "kleinji_a1", Text: "private card text", Judgment: &judgment},
-			{Seq: 2, Direction: direction, CardID: "kleinji_a2", Text: "seen only"},
+			{Seq: 2, Direction: direction, CardID: "kleinji_a2", Text: "seen only", Held: direction == model.KleinDirectionDrawn},
 		}
 	}
 	want := proto.KleinJudgment{Seq: judgment.Seq, Giver: "p-1", Receiver: "p-2", Declaration: "nothing"}
@@ -196,6 +196,22 @@ func TestView_KleinJudgmentPrivacy(t *testing.T) {
 				if memory[1].Judgment != nil {
 					t.Error("seen-only entry acquired a declaration")
 				}
+				encoded, err := json.Marshal(memory)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if id == "p-1" {
+					if memory[0].Held == nil || *memory[0].Held || memory[1].Held == nil || !*memory[1].Held ||
+						!strings.Contains(string(encoded), `"held":false`) || !strings.Contains(string(encoded), `"held":true`) {
+						t.Fatalf("drawn occurrences must explicitly distinguish held and consumed: %s", encoded)
+					}
+					*memory[1].Held = false
+					if !g.Players[0].KleinMemory[1].Held {
+						t.Error("view mutation changed stored held status")
+					}
+				} else if strings.Contains(string(encoded), `"held"`) {
+					t.Errorf("received records are not held cards: %s", encoded)
+				}
 				memory[0].Judgment.Declaration = "obey"
 				if judgment.Declaration != "nothing" {
 					t.Error("view mutation changed the stored declaration")
@@ -213,7 +229,7 @@ func TestView_KleinJudgmentPrivacy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(string(public), "klein_memory") || strings.Contains(string(public), "private card text") || strings.Contains(string(public), "judgment") {
+			if strings.Contains(string(public), "klein_memory") || strings.Contains(string(public), "private card text") || strings.Contains(string(public), "judgment") || strings.Contains(string(public), `"held"`) {
 				t.Errorf("public state leaked private memory: %s", public)
 			}
 		})
@@ -486,6 +502,56 @@ func TestPending_PrivateInfoVisibility(t *testing.T) {
 			}
 			if tt.want && (built.Context.Ability != "reimu_dream_seal" || built.Context.D4 != 2 || built.Context.D6 != 5) {
 				t.Errorf("context lacks the source ability and dice: %+v", built.Context)
+			}
+		})
+	}
+}
+
+func TestPending_HeldBelongsToRespondersCard(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		kind     model.PromptKind
+		fromHand bool
+		held     bool
+	}{
+		{"held_target", model.PromptChoosePlayer, true, true},
+		{"held_equipment", model.PromptYesNo, true, true},
+		{"direct_equipment", model.PromptYesNo, false, false},
+		{"received_from_hand", model.PromptKleinResolve, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pending := &model.Pending{
+				ID: "pr-1", Player: "p-1", Kind: tt.kind,
+				Context: model.PromptContext{
+					Card:  &model.CardRef{ID: "kleinji_hourin_scripture"},
+					Klein: &model.KleinContext{FromHand: tt.fromHand, DrawRecord: 3, ReceivedRecord: 5},
+				},
+			}
+			for _, viewer := range []string{"p-1", "p-2", "p-9", ""} {
+				raw, err := json.Marshal(proto.BuildPending(pending, viewer))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var wire struct {
+					PrivateInfo *struct {
+						Held *bool `json:"held"`
+					} `json:"private_info"`
+				}
+				if err := json.Unmarshal(raw, &wire); err != nil {
+					t.Fatal(err)
+				}
+				if viewer == "p-1" || viewer == "" {
+					if wire.PrivateInfo == nil || wire.PrivateInfo.Held == nil || *wire.PrivateInfo.Held != tt.held {
+						t.Fatalf("responder held (including false) missing/wrong: %s", raw)
+					}
+				} else if wire.PrivateInfo != nil {
+					t.Fatalf("private card ownership exposed to %s: %s", viewer, raw)
+				}
+				for _, internal := range []string{"from_hand", "draw_record", "received_record"} {
+					if strings.Contains(string(raw), internal) {
+						t.Fatalf("internal source %s exposed: %s", internal, raw)
+					}
+				}
 			}
 		})
 	}

@@ -14,6 +14,7 @@ type View struct {
 // Private 是玩家私有信息。
 type Private struct {
 	RoleCard    *RoleCard          `json:"role_card,omitempty"`
+	Hand        []CardBrief        `json:"hand,omitempty"`
 	KleinMemory []KleinMemoryEntry `json:"klein_memory,omitempty"`
 	Abilities   []AbilityState     `json:"abilities,omitempty"`
 }
@@ -35,6 +36,7 @@ type KleinMemoryEntry struct {
 	CardID    string         `json:"card_id"`
 	Text      string         `json:"text"`
 	Judgment  *KleinJudgment `json:"judgment,omitempty"`
+	Held      *bool          `json:"held,omitempty"` // drawn 实例是否仍在本人手牌；false 也明确输出
 }
 
 // KleinJudgment 是实际公开宣言，不表示收卡者是否满足卡面条件。
@@ -132,6 +134,13 @@ func buildPrivate(g *model.Game, set *content.Set, p *model.Player) Private {
 	}
 
 	private := Private{}
+	for _, cardID := range p.Hand {
+		card, ok := set.Card(cardID)
+		if !ok {
+			continue
+		}
+		private.Hand = append(private.Hand, CardBrief{ID: card.ID, Text: card.Text})
+	}
 	if role, ok := set.Role(p.Role); ok {
 		private.RoleCard = &RoleCard{
 			ID:           role.ID,
@@ -148,6 +157,10 @@ func buildPrivate(g *model.Game, set *content.Set, p *model.Player) Private {
 			Direction: record.Direction,
 			CardID:    record.CardID,
 			Text:      record.Text,
+		}
+		if record.Direction == model.KleinDirectionDrawn {
+			held := record.Held
+			entry.Held = &held
 		}
 		if judgment := record.Judgment; judgment != nil {
 			entry.Judgment = &KleinJudgment{

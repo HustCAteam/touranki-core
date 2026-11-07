@@ -70,6 +70,7 @@ func (r *runner) applyKleinKeep(pending *model.Pending, option model.Option) err
 		return fmt.Errorf("engine: klein keep %q: unknown card %q: %w", pending.ID, pending.Context.Card.ID, ErrIllegalAction)
 	}
 	if *option.Value.Bool {
+		r.removeHandCard(pending.Player, card.ID, pending.Context.Klein)
 		return r.GainEquipment(pending.Player, card.ID, "")
 	}
 	target := pending.Player
@@ -77,9 +78,9 @@ func (r *runner) applyKleinKeep(pending *model.Pending, option model.Option) err
 		target = pending.Context.Candidates[0]
 	}
 	if target == pending.Player {
-		return r.askKleinTarget(pending.Player, card)
+		return r.askKleinTarget(pending.Player, card, pending.Context.Klein)
 	}
-	return r.kleinDeliver(pending.Player, target, card)
+	return r.kleinDeliver(pending.Player, target, card, pending.Context.Klein)
 }
 
 // applyCardChoice 把卡牌多步选择合并进 params 后回到同一 handler。
@@ -101,7 +102,15 @@ func (r *runner) applyCardChoice(pending *model.Pending, key, chosen string) err
 	if owner == "" {
 		owner = pending.Player
 	}
-	return r.applyCardHandler(card, handlerID, owner, params)
+	if err := r.applyCardHandler(card, handlerID, owner, params); err != nil {
+		return err
+	}
+	// 目标选择可能已经压入死亡帧；若牌效不再等待输入，必须在胜负检查
+	// 清空结算栈之前完成该场地牌的弃牌与 card_resolved 事件。
+	if r.game.Pending == nil {
+		r.completePromptedAreaCard(card, owner)
+	}
+	return nil
 }
 
 // applyCardConfirm 处理卡牌文字中的「可以」：拒绝即结束，确认后以 confirm=true 续接。
@@ -110,6 +119,18 @@ func (r *runner) applyCardConfirm(pending *model.Pending, option model.Option) e
 		return fmt.Errorf("engine: card confirm %q: %w", pending.ID, ErrInvalidOption)
 	}
 	if !*option.Value.Bool {
+		// 部分卡牌会先造成致死伤害，再询问可选后续（例如 Servant flier
+		// 询问蕾米莉亚是否公开）。拒绝后也必须先完成场地牌收尾，不能让
+		// 随后的胜负检查清栈并吞掉弃牌与 card_resolved。
+		if pending.Context.Card != nil {
+			if card, ok := r.engine.content.Card(pending.Context.Card.ID); ok {
+				owner := pending.Context.Owner
+				if owner == "" {
+					owner = pending.Player
+				}
+				r.completePromptedAreaCard(card, owner)
+			}
+		}
 		return nil
 	}
 	return r.applyCardChoice(pending, "confirm", "true")
