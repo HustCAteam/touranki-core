@@ -58,8 +58,10 @@ type Option struct {
 }
 
 // PrivateInfo 是选择附带的私有信息。
+// Held describes this responder's pending card, never the giver's retained copy.
 type PrivateInfo struct {
 	Card *CardBrief `json:"card,omitempty"`
+	Held bool       `json:"held"`
 }
 
 // BuildPending 把模型层的待处理选择转成 DTO；没有等待中的选择时返回 nil。
@@ -99,6 +101,8 @@ func BuildPending(pending *model.Pending, viewer string) *Pending {
 	if pending.Context.Card != nil && (viewer == "" || viewer == pending.Player) {
 		built.PrivateInfo = &PrivateInfo{
 			Card: &CardBrief{ID: pending.Context.Card.ID, Text: pending.Context.Card.Text},
+			Held: pending.Kind != model.PromptKleinResolve &&
+				pending.Context.Klein != nil && pending.Context.Klein.FromHand,
 		}
 	}
 	return built

@@ -506,3 +506,53 @@ func TestPending_PrivateInfoVisibility(t *testing.T) {
 		})
 	}
 }
+
+func TestPending_HeldBelongsToRespondersCard(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		kind     model.PromptKind
+		fromHand bool
+		held     bool
+	}{
+		{"held_target", model.PromptChoosePlayer, true, true},
+		{"held_equipment", model.PromptYesNo, true, true},
+		{"direct_equipment", model.PromptYesNo, false, false},
+		{"received_from_hand", model.PromptKleinResolve, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pending := &model.Pending{
+				ID: "pr-1", Player: "p-1", Kind: tt.kind,
+				Context: model.PromptContext{
+					Card:  &model.CardRef{ID: "kleinji_hourin_scripture"},
+					Klein: &model.KleinContext{FromHand: tt.fromHand, DrawRecord: 3, ReceivedRecord: 5},
+				},
+			}
+			for _, viewer := range []string{"p-1", "p-2", "p-9", ""} {
+				raw, err := json.Marshal(proto.BuildPending(pending, viewer))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var wire struct {
+					PrivateInfo *struct {
+						Held *bool `json:"held"`
+					} `json:"private_info"`
+				}
+				if err := json.Unmarshal(raw, &wire); err != nil {
+					t.Fatal(err)
+				}
+				if viewer == "p-1" || viewer == "" {
+					if wire.PrivateInfo == nil || wire.PrivateInfo.Held == nil || *wire.PrivateInfo.Held != tt.held {
+						t.Fatalf("responder held (including false) missing/wrong: %s", raw)
+					}
+				} else if wire.PrivateInfo != nil {
+					t.Fatalf("private card ownership exposed to %s: %s", viewer, raw)
+				}
+				for _, internal := range []string{"from_hand", "draw_record", "received_record"} {
+					if strings.Contains(string(raw), internal) {
+						t.Fatalf("internal source %s exposed: %s", internal, raw)
+					}
+				}
+			}
+		})
+	}
+}
