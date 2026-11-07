@@ -180,6 +180,9 @@ func (r *runner) discardRemainingHand(victim *model.Player) {
 	}
 	cards := append([]string(nil), victim.Hand...)
 	victim.Hand = nil
+	for i := range victim.KleinMemory {
+		victim.KleinMemory[i].Held = false
+	}
 	for _, cardID := range cards {
 		r.Discard(model.DeckKleinji, cardID)
 	}

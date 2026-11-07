@@ -148,12 +148,17 @@ actions, err := core.LegalActions(gameID, playerID)
 ### 命莲寺私有记录
 
 `views[player].private.klein_memory` 逐次保存本人抽到／收到的卡面：
-`{seq, direction, card_id, text, judgment?}`。`direction` 为 `drawn` 或 `received`。
+`{seq, direction, card_id, text, judgment?, held?}`。`direction` 为 `drawn` 或 `received`。
+`drawn` 记录的 `held` 明确表示该次抽取的副本是否仍在本人手牌中；
+直接抽牌交付、已交付、自留装备及死亡弃牌为 `false`，`received` 不带该字段。
+手牌区可据此隐藏仍在手中的同次抽牌记录，而不误隐藏以前收到的同名牌。
 收卡者回应后，递卡者和收卡者的本次记录都会补齐
 `judgment: {seq, giver, receiver, declaration}`；`declaration` 只记录实际宣言
 `obey`／`nothing`，**不表示隐藏身份、真实条件命中或宣言真假**。
 未交付、待回应和自留装备等没有宣言的记录不带 `judgment`。重复抽到同一卡牌会保留独立历史，
-序列化／重连后仍可查询；第三人和旁观者拿不到他人的私有记录。
+序列化／重连后仍可查询；内部待处理选择保存本次抽牌和收牌记录的索引，
+同名手牌按抽取顺序消费，宣言补入对应实例。内部索引不进入客户端协议，
+第三人和旁观者拿不到他人的私有记录。
 
 ### 掷骰与后续选择
 

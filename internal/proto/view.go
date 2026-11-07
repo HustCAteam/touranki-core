@@ -36,6 +36,7 @@ type KleinMemoryEntry struct {
 	CardID    string         `json:"card_id"`
 	Text      string         `json:"text"`
 	Judgment  *KleinJudgment `json:"judgment,omitempty"`
+	Held      *bool          `json:"held,omitempty"` // drawn 实例是否仍在本人手牌；false 也明确输出
 }
 
 // KleinJudgment 是实际公开宣言，不表示收卡者是否满足卡面条件。
@@ -156,6 +157,10 @@ func buildPrivate(g *model.Game, set *content.Set, p *model.Player) Private {
 			Direction: record.Direction,
 			CardID:    record.CardID,
 			Text:      record.Text,
+		}
+		if record.Direction == model.KleinDirectionDrawn {
+			held := record.Held
+			entry.Held = &held
 		}
 		if judgment := record.Judgment; judgment != nil {
 			entry.Judgment = &KleinJudgment{

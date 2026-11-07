@@ -52,6 +52,14 @@ type MoveRoll struct {
 	D6   int `json:"d6"`
 }
 
+// KleinContext 关联本次交付的具体抽牌与收牌记录。记录位置从 1 开始，
+// 0 表示没有记录；这些内部索引不进入客户端协议。
+type KleinContext struct {
+	FromHand       bool `json:"from_hand,omitempty"`
+	DrawRecord     int  `json:"draw_record,omitempty"`
+	ReceivedRecord int  `json:"received_record,omitempty"`
+}
+
 // PromptContext 保存跨多步选择继续结算所需的强类型上下文。
 type PromptContext struct {
 	Ability    string            `json:"ability,omitempty"`
@@ -70,6 +78,7 @@ type PromptContext struct {
 	Handler    string            `json:"handler,omitempty"`
 	Params     map[string]string `json:"params,omitempty"`     // 卡牌多步选择已收集的参数
 	MoveRolls  []MoveRoll        `json:"move_rolls,omitempty"` // 灵摆各目的地对应的骰目
+	Klein      *KleinContext     `json:"klein,omitempty"`
 }
 
 // Pending 是当前阻塞等待的玩家选择；同一时刻最多 1 个（docs/READING.md）。

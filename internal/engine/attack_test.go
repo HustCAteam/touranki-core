@@ -201,6 +201,10 @@ func TestDeath_LootAndJudge(t *testing.T) {
 		playerByID(g, turn).Equipment = []string{"moriya_phoenix", "moriya_reaper_scythe"}
 		setDamage(t, g, victim, 10) // HP 11：任意伤害致死（帕露西没有濒死归零能力）
 		playerByID(g, victim).Equipment = []string{"moriya_pocket_watch", model.CardExpandedOnbashira}
+		playerByID(g, victim).Hand = []string{"kleinji_a2"}
+		playerByID(g, victim).KleinMemory = []model.KleinRecord{
+			{Seq: g.Seq, Direction: model.KleinDirectionDrawn, CardID: "kleinji_a2", Held: true},
+		}
 		setSlot(t, g, victim, 0)
 
 		events := doOK(t, e, g, engine.Action{Type: engine.ActionAttack, From: turn, Targets: []string{victim}})
@@ -236,6 +240,12 @@ func TestDeath_LootAndJudge(t *testing.T) {
 		}
 		if got := len(playerByID(g, victim).Equipment); got != 0 {
 			t.Errorf("victim still holds %d equipment", got)
+		}
+		if len(playerByID(g, victim).Hand) != 0 || playerByID(g, victim).KleinMemory[0].Held {
+			t.Error("dead player's discarded card is still marked held")
+		}
+		if got := g.Decks[model.DeckKleinji].Discard; len(got) != 1 || got[0] != "kleinji_a2" {
+			t.Errorf("dead player's hand discard = %v", got)
 		}
 		if got := len(g.Decks[model.DeckMoriya].Discard); got != 1 {
 			t.Errorf("moriya discard = %d, want 1 (剩余的装备进弃牌堆)", got)

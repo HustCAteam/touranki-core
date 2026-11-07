@@ -12,6 +12,7 @@ const (
 //   - Seq：见到该卡时的状态版本号。
 //   - Direction：drawn（自己抽到）或 received（被交付）。
 //   - CardID / Text：卡牌 id 与卡面文本。
+//   - Held：本次 drawn 对应的副本是否仍在手中，供交付与显示关联具体实例。
 //   - Judgment：收卡者的公开宣言；尚未宣言或自行留下装备时为空，不表示条件真假。
 //
 // 注意事项：命莲寺卡内容不得外传，本字段只进本人视角（docs/READING.md）。
@@ -20,6 +21,7 @@ type KleinRecord struct {
 	Direction string         `json:"direction"`
 	CardID    string         `json:"card_id"`
 	Text      string         `json:"text"`
+	Held      bool           `json:"held,omitempty"` // 该次 drawn 对应的实体副本仍在手中
 	Judgment  *KleinJudgment `json:"judgment,omitempty"`
 }
 

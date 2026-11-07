@@ -70,7 +70,7 @@ func (r *runner) applyKleinKeep(pending *model.Pending, option model.Option) err
 		return fmt.Errorf("engine: klein keep %q: unknown card %q: %w", pending.ID, pending.Context.Card.ID, ErrIllegalAction)
 	}
 	if *option.Value.Bool {
-		r.removeHandCard(pending.Player, card.ID)
+		r.removeHandCard(pending.Player, card.ID, pending.Context.Klein)
 		return r.GainEquipment(pending.Player, card.ID, "")
 	}
 	target := pending.Player
@@ -78,9 +78,9 @@ func (r *runner) applyKleinKeep(pending *model.Pending, option model.Option) err
 		target = pending.Context.Candidates[0]
 	}
 	if target == pending.Player {
-		return r.askKleinTarget(pending.Player, card)
+		return r.askKleinTarget(pending.Player, card, pending.Context.Klein)
 	}
-	return r.kleinDeliver(pending.Player, target, card)
+	return r.kleinDeliver(pending.Player, target, card, pending.Context.Klein)
 }
 
 // applyCardChoice 把卡牌多步选择合并进 params 后回到同一 handler。

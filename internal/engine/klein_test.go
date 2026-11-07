@@ -332,7 +332,7 @@ func TestKleinji_HourinScripture(t *testing.T) {
 	if got := playerByID(g, giver).Equipment; len(got) != 1 || got[0] != "kleinji_hourin_scripture" {
 		t.Fatalf("装备区 = %v, want [kleinji_hourin_scripture]", got)
 	}
-	if memory := playerByID(g, giver).KleinMemory; len(memory) != 1 || memory[0].Judgment != nil {
+	if memory := playerByID(g, giver).KleinMemory; len(memory) != 1 || memory[0].Judgment != nil || memory[0].Held {
 		t.Fatalf("kept equipment memory = %+v, want one seen-only entry", memory)
 	}
 

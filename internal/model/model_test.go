@@ -33,6 +33,7 @@ func miniGame() *model.Game {
 						Seq: 4, Direction: model.KleinDirectionDrawn, CardID: "kleinji-07", Text: "...",
 						Judgment: &model.KleinJudgment{Seq: 5, Giver: "p-1", Receiver: "p-2", Declaration: "nothing"},
 					},
+					{Seq: 6, Direction: model.KleinDirectionDrawn, CardID: "kleinji-08", Held: true},
 				},
 				Kills:       []model.KillRecord{{Player: "p-3", Role: "cirno", HP: 9, Seq: 9}},
 				AbilityUses: map[string]int{"reimu_dream_seal": 1},
@@ -81,7 +82,8 @@ func miniGame() *model.Game {
 				{Value: model.OptionValue{Str: "nothing"}, Label: "宣言「什么都不会发生」"},
 			},
 			Context: model.PromptContext{
-				Card: &model.CardRef{ID: "kleinji-07", Text: "你其实是『ボス』吧。"},
+				Card:  &model.CardRef{ID: "kleinji-07", Text: "你其实是『ボス』吧。"},
+				Klein: &model.KleinContext{FromHand: true, DrawRecord: 1, ReceivedRecord: 3},
 			},
 		},
 		Events: []model.Event{

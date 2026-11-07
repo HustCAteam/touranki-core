@@ -172,7 +172,7 @@ func TestView_KleinJudgmentPrivacy(t *testing.T) {
 	for i, direction := range []string{model.KleinDirectionDrawn, model.KleinDirectionReceived} {
 		g.Players[i].KleinMemory = []model.KleinRecord{
 			{Seq: 1, Direction: direction, CardID: "kleinji_a1", Text: "private card text", Judgment: &judgment},
-			{Seq: 2, Direction: direction, CardID: "kleinji_a2", Text: "seen only"},
+			{Seq: 2, Direction: direction, CardID: "kleinji_a2", Text: "seen only", Held: direction == model.KleinDirectionDrawn},
 		}
 	}
 	want := proto.KleinJudgment{Seq: judgment.Seq, Giver: "p-1", Receiver: "p-2", Declaration: "nothing"}
@@ -196,6 +196,22 @@ func TestView_KleinJudgmentPrivacy(t *testing.T) {
 				if memory[1].Judgment != nil {
 					t.Error("seen-only entry acquired a declaration")
 				}
+				encoded, err := json.Marshal(memory)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if id == "p-1" {
+					if memory[0].Held == nil || *memory[0].Held || memory[1].Held == nil || !*memory[1].Held ||
+						!strings.Contains(string(encoded), `"held":false`) || !strings.Contains(string(encoded), `"held":true`) {
+						t.Fatalf("drawn occurrences must explicitly distinguish held and consumed: %s", encoded)
+					}
+					*memory[1].Held = false
+					if !g.Players[0].KleinMemory[1].Held {
+						t.Error("view mutation changed stored held status")
+					}
+				} else if strings.Contains(string(encoded), `"held"`) {
+					t.Errorf("received records are not held cards: %s", encoded)
+				}
 				memory[0].Judgment.Declaration = "obey"
 				if judgment.Declaration != "nothing" {
 					t.Error("view mutation changed the stored declaration")
@@ -213,7 +229,7 @@ func TestView_KleinJudgmentPrivacy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(string(public), "klein_memory") || strings.Contains(string(public), "private card text") || strings.Contains(string(public), "judgment") {
+			if strings.Contains(string(public), "klein_memory") || strings.Contains(string(public), "private card text") || strings.Contains(string(public), "judgment") || strings.Contains(string(public), `"held"`) {
 				t.Errorf("public state leaked private memory: %s", public)
 			}
 		})
