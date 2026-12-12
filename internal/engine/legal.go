@@ -1,8 +1,9 @@
 package engine
 
 import (
-	"sort"
-	"strings"
+	"iter"
+	"slices"
+	"strconv"
 
 	"touranki-core/internal/content"
 	"touranki-core/internal/model"
@@ -16,12 +17,7 @@ import (
 //   - 候选动作由状态机推导：轮到谁、走到哪一步、pending 有哪些选项、当前场所有哪些参数维度；
 //   - 合法性一律由引擎自己的校验函数（validateMove / validateArea / validateAttack / ...）判定，
 //     与提交时的判定是同一份代码，因此不存在「枚举说可以、提交却被拒」的第二套规则；
-//   - 能力的参数形状由 handler 自己回答（在副本上试跑），这里不写死任何一张能力的参数。
-//
-// 注意事项：本文件不改动传入的对局真值：能力试跑一律在 model.Clone 出来的副本上进行（E-6）。
-
-// maxAbilityParamDepth 是能力参数试跑的最大层数（目标 → 效果选项 → 卡牌）。
-const maxAbilityParamDepth = 3
+//   - 主动能力的参数域只依赖已知信息，不执行效果、不推演随机数或其他人的反应。
 
 // LegalActions 返回该玩家此刻可以合法提交的全部 action（调用方原样回发即可）。
 //
@@ -46,12 +42,12 @@ func (e *Engine) LegalActions(g *model.Game, playerID string) []Action {
 // legalActions 是枚举的内部实现：候选动作 + 引擎自己的校验过滤。
 func (r *runner) legalActions(playerID string) []Action {
 	candidates := r.candidateActions(playerID)
-	legal := make([]Action, 0, len(candidates))
+	legal := candidates[:0]
 	for _, action := range candidates {
-		if err := r.validate(action); err != nil {
-			continue
+		// 主动技能直接由 validateAbility 共用的完整参数域生成。
+		if action.Type == ActionAbility || r.validate(action) == nil {
+			legal = append(legal, action)
 		}
-		legal = append(legal, action)
 	}
 	return legal
 }
@@ -72,7 +68,7 @@ func (r *runner) candidateActions(playerID string) []Action {
 		return r.promptActions(r.game.Pending)
 	}
 
-	if r.game.Turn.Player != playerID {
+	if r.liveTurnPlayer(playerID) == nil {
 		return nil
 	}
 
@@ -119,7 +115,7 @@ func (r *runner) stepActions(playerID string) []Action {
 		actions = append(actions, cards...)
 		return append(actions, abilities...)
 	case model.StepTurnStart:
-		return r.abilityActions(playerID)
+		return abilities
 	}
 	return nil
 }
@@ -232,7 +228,7 @@ func (r *runner) attackActions(playerID string) []Action {
 		actions = append(actions, Action{
 			Type:      ActionAttack,
 			From:      playerID,
-			Targets:   append([]string(nil), legal...),
+			Targets:   legal,
 			AttackAll: true,
 		})
 	}
@@ -247,7 +243,7 @@ func (r *runner) attackActions(playerID string) []Action {
 // 询问，没有主动入口（绕过询问直接提交不是规则允许的用法，规则 §三・特殊能力）。
 func (r *runner) abilityActions(playerID string) []Action {
 	p := playerByID(r.game, playerID)
-	if p == nil {
+	if !r.abilitiesUsable(p) {
 		return nil
 	}
 	role, ok := r.role(p)
@@ -260,97 +256,92 @@ func (r *runner) abilityActions(playerID string) []Action {
 		if !content.AbilityUsableNow(r.game, r.engine.content, playerID, abilityID) {
 			continue
 		}
-		actions = append(actions, r.probeAbility(playerID, abilityID)...)
+		for choice := range r.abilityChoices(p, abilityID) {
+			actions = append(actions, Action{Type: ActionAbility, From: playerID, Ability: abilityID, Params: choice.params()})
+		}
 	}
 	return actions
 }
 
-// probeAbility 求出一张能力此刻的全部合法参数组合。
-//
-// 做法：从「不带参数」开始，在副本上试跑这张能力 ——
-//   - handler 报错 ⇒ 这组参数不合法，丢弃；
-//   - handler 直接结算完 ⇒ 这组参数可用，收进结果；
-//   - handler 挂起了属于这张能力的询问 ⇒ 按该询问的选项（引擎自己的「选项 → 能力参数」
-//     映射，见 abilityParams）展开下一层参数，逐层问下去。
-//
-// 返回值：可以提交的能力 action；一张能力都没走通时退回「不带参数」那一条（它一定被接受，
-// 引擎会按自己的流程继续询问）。
-func (r *runner) probeAbility(playerID, abilityID string) []Action {
-	start := Action{Type: ActionAbility, From: playerID, Ability: abilityID}
-	frontier := []Action{start}
-	seen := map[string]bool{paramsKey(start.Params): true}
-	settled := make([]Action, 0, 8)
-	asked := false
+// 参数按实际追问顺序排列。客户端可只提交前缀；合法动作只返回完整选择。
+type abilityChoice [3]struct{ key, value string }
 
-	for depth := 0; depth < maxAbilityParamDepth && len(frontier) > 0; depth++ {
-		next := make([]Action, 0, len(frontier))
-		for _, action := range frontier {
-			pending, err := r.probe(action)
-			if err != nil {
-				continue
-			}
-			if pending == nil {
-				settled = append(settled, action)
-				continue
-			}
-			if pending.Context.Ability != abilityID {
-				// 询问不属于这张能力（理论上不会发生）：无法据此推导参数，丢弃。
-				continue
-			}
-			if pending.Context.Reason == "post_roll" {
-				settled = append(settled, action)
-				continue
-			}
-			if depth == 0 {
-				asked = true
-			}
-			for _, option := range pending.Options {
-				params, ok := abilityParams(pending, option)
-				if !ok {
-					continue
+func (c abilityChoice) accepts(params map[string]string) bool {
+	if len(params) > len(c) {
+		return false
+	}
+	for _, field := range c[:len(params)] {
+		if field.key == "" || params[field.key] != field.value {
+			return false
+		}
+	}
+	return true
+}
+
+func (c abilityChoice) params() map[string]string {
+	if c[0].key == "" {
+		return nil
+	}
+	params := make(map[string]string)
+	for _, field := range c {
+		if field.key == "" {
+			break
+		}
+		params[field.key] = field.value
+	}
+	return params
+}
+
+func (r *runner) abilityChoices(p *model.Player, id string) iter.Seq[abilityChoice] {
+	return func(yield func(abilityChoice) bool) {
+		switch id {
+		case content.AbilityYuyukoBloom, content.AbilityEirinChuutenNoTenchi, content.AbilityParseeJealousy, content.AbilityUtsuhoNuclearRampage:
+			yield(abilityChoice{})
+			return
+		case content.AbilityUtsuhoMegaFlare:
+			for slot := range r.game.Board.Places {
+				if !yield(abilityChoice{{"slot", strconv.Itoa(slot)}}) {
+					return
 				}
-				child := action
-				child.Params = mergeParams(action.Params, params)
-				key := paramsKey(child.Params)
-				if seen[key] {
-					continue
+			}
+			return
+		}
+		for _, target := range r.game.Players {
+			if target == nil || !target.Alive || (target == p && id != content.AbilityEirinLifeGame) {
+				continue
+			}
+			switch id {
+			case content.AbilityEirinLifeGame, content.AbilityMarisaMasterSpark:
+				if !yield(abilityChoice{{"target", target.ID}}) {
+					return
 				}
-				seen[key] = true
-				next = append(next, child)
+			case content.AbilityNueRyuujiBow:
+				if p.Progress(id) > 0 {
+					if !yield(abilityChoice{{"target", target.ID}}) {
+						return
+					}
+				} else {
+					for _, mode := range [...]string{"damage", "heal"} {
+						if !yield(abilityChoice{{"target", target.ID}, {"option", mode}}) {
+							return
+						}
+					}
+				}
+			case content.AbilitySakuyaEternalMeek:
+				if !yield(abilityChoice{{"option", "damage"}, {"target", target.ID}}) {
+					return
+				}
+				for i, card := range target.Equipment {
+					if slices.Contains(target.Equipment[:i], card) {
+						continue
+					}
+					if !yield(abilityChoice{{"option", "equipment"}, {"target", target.ID}, {"card", card}}) {
+						return
+					}
+				}
 			}
 		}
-		frontier = next
 	}
-
-	if len(settled) == 0 && asked {
-		return []Action{start}
-	}
-	return settled
-}
-
-// probe 在副本上试跑一次 action，报告它是否会被 Handle 接受、以及试跑后留下的 pending。
-//
-// 注意事项：试跑走的是 Do —— 与提交时同一条流水线（校验 + 结算）；因为跑在副本上，
-// 对局真值、随机源都不会被改动（R-3：骰目仍然来自副本自己的随机源）。
-func (r *runner) probe(action Action) (*model.Pending, error) {
-	clone, err := r.probeClone()
-	if err != nil {
-		return nil, err
-	}
-	if _, err := r.engine.Do(clone, action); err != nil {
-		return nil, err
-	}
-	return clone.Pending, nil
-}
-
-// probeClone 返回一份用于试跑的对局副本。
-//
-// 注意事项：副本不带事件日志 —— handler 不读事件，而事件是唯一会随对局变长而变大的字段
-// （试跑次数与候选参数成正比，这里必须避免白拷）。
-func (r *runner) probeClone() (*model.Game, error) {
-	trimmed := *r.game
-	trimmed.Events = nil
-	return trimmed.Clone()
 }
 
 // otherAliveIDs 返回除自己以外的存活玩家 id（按座位顺序）。
@@ -381,40 +372,4 @@ func (r *runner) otherHeldEquipment(self string) []string {
 		}
 	}
 	return ids
-}
-
-// mergeParams 合并两组能力参数（extra 覆盖同名键）。
-func mergeParams(base, extra map[string]string) map[string]string {
-	if len(extra) == 0 {
-		return base
-	}
-	merged := make(map[string]string, len(base)+len(extra))
-	for key, value := range base {
-		merged[key] = value
-	}
-	for key, value := range extra {
-		merged[key] = value
-	}
-	return merged
-}
-
-// paramsKey 把参数字典编码成稳定字符串，用于去重（map 的迭代顺序随机，必须先排序）。
-func paramsKey(params map[string]string) string {
-	if len(params) == 0 {
-		return ""
-	}
-	keys := make([]string, 0, len(params))
-	for key := range params {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-
-	var builder strings.Builder
-	for _, key := range keys {
-		builder.WriteString(key)
-		builder.WriteByte('=')
-		builder.WriteString(params[key])
-		builder.WriteByte(';')
-	}
-	return builder.String()
 }

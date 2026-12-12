@@ -7,6 +7,7 @@ const (
 	BossYajiumaDeathThreshold = 3  // BOSS 阵营条件：野次马阵营死亡人数下限
 	KaguyaEquipmentNormal     = 4  // 辉夜：持有装备件数下限
 	KaguyaEquipmentAdjust     = 3  // 辉夜（hime_kome_adjust 开启）
+	KomachiKillsAdjust        = 2  // 小町：调整规则下本人攻击的击杀人数下限
 	KanakoKillMinHP           = 13 // 神奈子：需要击杀的 HP 下限
 	KanakoForcedRevealMaxHP   = 12 // 神奈子：击杀该 HP 以下角色时被迫公开
 	RemiliaRevealMinDamage    = 10 // 蕾米莉亚：可以主动公开所需的伤害下限
@@ -293,9 +294,13 @@ func (cp *checkpoint) kanakoAtShrine(p *model.Player) bool {
 	return InRange(cp.game.Board, p.Slot, shrine)
 }
 
-// komachiQualifiedKill 报告小町是否在至少 floor(玩家数/3) 人已经死亡后，以攻击造成过击杀。
+// komachiQualifiedKill 在调整规则下只计本人攻击击杀数；通常规则看每次击杀前的退场人数。
 func (cp *checkpoint) komachiQualifiedKill(p *model.Player) bool {
-	threshold := len(cp.game.Players) / 3
+	count := len(cp.game.Players)
+	if cp.game.Ruleset.HimeKomeApplies(count) {
+		return p.KillCount() >= KomachiKillsAdjust
+	}
+	threshold := count / 3
 	for _, kill := range p.Kills {
 		if kill.PriorDeaths >= threshold {
 			return true
@@ -332,65 +337,29 @@ func (cp *checkpoint) parseeLastTwo(p *model.Player) bool {
 	return p.Alive && cp.aliveCount() == 2
 }
 
-// resolveFollow 把跟随型条件（永琳「你右手边的玩家获胜」）迭代求值到不动点。
-//
-// 实现要点：沿「自己 → 跟随目标」的链行走，命中胜者则自己胜出；遇到环（visited）时放弃该链，
-// 防止左右手互指导致死循环。新增胜者可能让其他跟随者成立，因此外层循环到不再变化为止。
+// resolveFollow 按固定座位跟随胜者，不跳过死者。只有新增胜者才迭代，因此互相跟随也会终止。
 func (cp *checkpoint) resolveFollow(winners map[string]bool) {
+	players := cp.game.Players
 	for changed := true; changed; {
 		changed = false
-		for i, p := range cp.game.Players {
+		for i, p := range players {
 			if p == nil || winners[p.ID] {
 				continue
 			}
-			target, ok := cp.followTarget(i, p)
-			if !ok {
+			if role, ok := cp.roleOf(p); !ok || role.WinCond != model.WinEirinFollow {
 				continue
 			}
-			if cp.chainReachesWinner(target, winners) {
+			// 默认右手边是前一席；使用「壺中の天地」后改为左手边（后一席）。
+			target := (i + len(players) - 1) % len(players)
+			if p.Uses(model.AbilityEirinChuutenNoTenchi) > 0 {
+				target = (i + 1) % len(players)
+			}
+			if neighbor := players[target]; neighbor != nil && winners[neighbor.ID] {
 				winners[p.ID] = true
 				changed = true
 			}
 		}
 	}
-}
-
-// followTarget 返回玩家的跟随目标座位索引；非跟随型条件返回 false。
-func (cp *checkpoint) followTarget(index int, p *model.Player) (int, bool) {
-	role, ok := cp.roleOf(p)
-	if !ok || role.WinCond != model.WinEirinFollow {
-		return 0, false
-	}
-	count := len(cp.game.Players)
-	if count == 0 {
-		return 0, false
-	}
-	// 默认跟随右手边（回合顺序中的前一位）；使用「壺中の天地」后改为左手边（后一位）。
-	if p.Uses(model.AbilityEirinChuutenNoTenchi) > 0 {
-		return (index + 1) % count, true
-	}
-	return (index - 1 + count) % count, true
-}
-
-// chainReachesWinner 沿跟随链行走，报告链上是否出现胜者；visited 用于防环。
-func (cp *checkpoint) chainReachesWinner(start int, winners map[string]bool) bool {
-	visited := make(map[int]bool, len(cp.game.Players))
-	for cur := start; !visited[cur]; {
-		visited[cur] = true
-		p := cp.game.Players[cur]
-		if p == nil {
-			return false
-		}
-		if winners[p.ID] {
-			return true
-		}
-		next, ok := cp.followTarget(cur, p)
-		if !ok {
-			return false
-		}
-		cur = next
-	}
-	return false
 }
 
 // youmuDamageAllowsReveal 报告妖梦的伤害是否属于可主动公开的集合 4,5,6,8,9。

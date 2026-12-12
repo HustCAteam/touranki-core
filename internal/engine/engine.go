@@ -70,11 +70,10 @@ const (
 
 // CreateSpec 描述 create 请求的强类型参数。
 type CreateSpec struct {
-	GameID       string       // 对局 id，由调用方生成并保证唯一
-	Players      []PlayerSpec // 玩家列表，座位号必须为 0..n-1 且互不重复
-	Ruleset      model.Ruleset
-	Seed         int64 // 随机种子
-	SeedProvided bool  // 是否由调用方指定；未指定时把 Core 生成的种子记入 game_created 事件
+	GameID  string       // 对局 id，由调用方生成并保证唯一
+	Players []PlayerSpec // 玩家列表，座位号必须为 0..n-1 且互不重复
+	Ruleset model.Ruleset
+	RNG     rng.State
 }
 
 // Create 构造一局尚未开始的对局（phase=waiting）。
@@ -87,9 +86,9 @@ func (e *Engine) Create(spec CreateSpec) (*model.Game, error) {
 		return nil, err
 	}
 
-	players := make([]*model.Player, 0, len(spec.Players))
+	players := make([]*model.Player, len(spec.Players))
 	for _, p := range spec.Players {
-		players = append(players, &model.Player{
+		players[p.Seat] = &model.Player{
 			ID:        p.ID,
 			Name:      p.Name,
 			Seat:      p.Seat,
@@ -97,7 +96,7 @@ func (e *Engine) Create(spec CreateSpec) (*model.Game, error) {
 			Damage:    0,
 			Slot:      slotOffBoard,
 			Equipment: []string{},
-		})
+		}
 	}
 
 	game := &model.Game{
@@ -107,15 +106,13 @@ func (e *Engine) Create(spec CreateSpec) (*model.Game, error) {
 		Players: players,
 		Board:   e.content.Board(),
 		Decks:   map[model.DeckID]*model.Deck{},
-		RNG:     rng.State{Seed: spec.Seed},
+		RNG:     spec.RNG,
 		Round:   1,
 	}
 
-	if !spec.SeedProvided {
-		seed := spec.Seed
+	if spec.RNG.Algorithm != "" {
 		game.Seq++
-		runner := e.newRunner(game)
-		runner.emit(model.EventGameCreated, model.VisibilityPublic, nil, model.EventData{Seed: &seed})
+		e.newRunner(game).Emit(model.EventGameCreated, model.EventData{})
 	}
 
 	e.logger.Info("game created",
@@ -148,17 +145,23 @@ func (e *Engine) Do(g *model.Game, action Action) ([]model.Event, error) {
 		return nil, err
 	}
 
-	start := len(g.Events)
-	if action.Type != ActionState {
-		g.Seq++
+	if action.Type == ActionState {
+		return nil, nil
 	}
+	source, err := rng.FromState(g.RNG)
+	if err != nil {
+		return nil, err
+	}
+	run.rng = source
+	start := len(g.Events)
+	g.Seq++
 	if err := run.execute(action); err != nil {
 		return nil, err
 	}
 	if err := run.run(); err != nil {
 		return nil, err
 	}
-	g.RNG = run.rng.State()
+	g.RNG = source.State()
 
 	if start > len(g.Events) {
 		start = len(g.Events)
@@ -197,6 +200,9 @@ func (r *runner) validate(action Action) error {
 	if g.Phase != model.PhaseRunning {
 		return fmt.Errorf("engine: phase %q: %w", g.Phase, ErrBadPhase)
 	}
+	if action.Type != ActionAbility && len(action.Params) != 0 {
+		return fmt.Errorf("engine: unexpected ability parameters: %w", ErrIllegalAction)
+	}
 
 	// 有等待中的选择时，只有该玩家可以 respond / pass，或依 docs/READING.md 公开自己的身份。
 	if g.Pending != nil {
@@ -208,8 +214,13 @@ func (r *runner) validate(action Action) error {
 			if action.PromptID == "" || action.PromptID != g.Pending.ID {
 				return fmt.Errorf("engine: respond %q: %w", action.PromptID, ErrWrongPrompt)
 			}
-			if _, ok := findOption(g.Pending, action.Value); !ok {
+			option, ok := findOption(g.Pending, action.Value)
+			if !ok {
 				return ErrInvalidOption
+			}
+			if ability := g.Pending.Context.Ability; ability != "" &&
+				(option.Value.Bool == nil || *option.Value.Bool) && !r.canExecuteAbility(action.From, ability) {
+				return ErrIllegalAction
 			}
 			return nil
 		case ActionPass:
@@ -221,6 +232,10 @@ func (r *runner) validate(action Action) error {
 			}
 			return nil
 		case ActionReveal:
+			// 公开本身就是此次选择的一部分，不能绕过回答单独公开。
+			if g.Pending.Context.Ability == content.AbilityCirnoFreezeAtmosphere || g.Pending.Context.Reason == kanakoReveal {
+				return ErrIllegalAction
+			}
 			return r.validateReveal(action)
 		default:
 			return ErrNotYourTurn
@@ -230,7 +245,7 @@ func (r *runner) validate(action Action) error {
 	if action.Type == ActionRespond {
 		return ErrNoPending
 	}
-	if action.From != g.Turn.Player {
+	if r.liveTurnPlayer(action.From) == nil {
 		return ErrNotYourTurn
 	}
 
@@ -292,8 +307,6 @@ func (r *runner) execute(action Action) error {
 		return r.execRespond(action)
 	case ActionPass:
 		return r.execPass(action)
-	case ActionState:
-		return nil
 	}
 	return fmt.Errorf("engine: execute %q: %w", action.Type, ErrIllegalAction)
 }

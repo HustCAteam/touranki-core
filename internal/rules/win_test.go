@@ -2,6 +2,7 @@ package rules_test
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"touranki-core/internal/model"
@@ -353,27 +354,47 @@ func TestEvaluate_KomachiKillsAfterRequiredDeaths(t *testing.T) {
 	tests := []struct {
 		name        string
 		players     int
-		priorDeaths int
+		adjust      bool
+		priorDeaths []int
 		want        bool
 	}{
-		{name: "three_players_none_before_kill", players: 3, priorDeaths: 0, want: false},
-		{name: "three_players_one_before_kill", players: 3, priorDeaths: 1, want: true},
-		{name: "six_players_one_before_kill", players: 6, priorDeaths: 1, want: false},
-		{name: "six_players_two_before_kill", players: 6, priorDeaths: 2, want: true},
+		{name: "three_players_none_before_kill", players: 3, priorDeaths: []int{0}},
+		{name: "three_players_one_before_kill", players: 3, priorDeaths: []int{1}, want: true},
+		{name: "three_adjusted_one_late_kill", players: 3, adjust: true, priorDeaths: []int{1}},
+		{name: "four_adjusted_one_late_kill", players: 4, adjust: true, priorDeaths: []int{2}},
+		{name: "five_players_one_before_kill", players: 5, priorDeaths: []int{1}, want: true},
+		{name: "five_adjusted_one_late_kill", players: 5, adjust: true, priorDeaths: []int{2}},
+		{name: "five_adjusted_two_kills", players: 5, adjust: true, priorDeaths: []int{0, 1}, want: true},
+		{name: "five_adjusted_over_threshold", players: 5, adjust: true, priorDeaths: []int{0, 1, 2}, want: true},
+		{name: "six_players_one_before_kill", players: 6, priorDeaths: []int{1}},
+		{name: "six_players_two_before_kill", players: 6, priorDeaths: []int{2}, want: true},
+		{name: "six_adjust_ignored_two_early_kills", players: 6, adjust: true, priorDeaths: []int{0, 1}},
+		{name: "six_adjust_ignored_one_late_kill", players: 6, adjust: true, priorDeaths: []int{2}, want: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			komachi := newPlayer("p-1", model.RoleKomachi, 0, 0)
-			komachi.Kills = []model.KillRecord{{Player: "p-x", HP: 11, PriorDeaths: tt.priorDeaths}}
-			game := newGame(komachi, newPlayer("p-2", model.RoleRemilia, 1, 1), newPlayer("p-3", model.RoleReimu, 2, 2))
-			for index := 3; index < tt.players; index++ {
-				game.Players = append(game.Players, newPlayer("p-"+string(rune('0'+index)), model.RoleReimu, index, 2))
+			players := []*model.Player{
+				komachi,
+				newPlayer("p-2", model.RoleRemilia, 1, 1),
+				newPlayer("p-3", model.RoleReimu, 2, 2),
+				newPlayer("p-4", model.RoleMarisa, 3, 3),
+				newPlayer("p-5", model.RoleYuyuko, 4, 4),
+				newPlayer("p-6", model.RoleCirno, 5, 5),
+			}
+			game := newGame(players[:tt.players]...)
+			game.Ruleset.HimeKomeAdjust = tt.adjust
+			for _, prior := range tt.priorDeaths {
+				komachi.Kills = append(komachi.Kills, model.KillRecord{Player: players[prior+1].ID, PriorDeaths: prior})
+			}
+			for _, victim := range players[1 : tt.priorDeaths[len(tt.priorDeaths)-1]+2] {
+				kill(game, victim.ID)
 			}
 
-			_, ok := rules.Evaluate(game, fixedRoles(), false)
-			if ok != tt.want {
-				t.Errorf("ok = %v, want %v", ok, tt.want)
+			outcome, _ := rules.Evaluate(game, fixedRoles(), false)
+			if got := slices.Contains(winnerIDs(outcome), komachi.ID); got != tt.want {
+				t.Errorf("winners = %v, want Komachi win = %v", winnerIDs(outcome), tt.want)
 			}
 		})
 	}
@@ -433,6 +454,27 @@ func TestEvaluate_EirinFollow(t *testing.T) {
 		want := []string{"p-1", "p-2", "p-4"}
 		if got := winnerIDs(outcome); !reflect.DeepEqual(got, want) {
 			t.Errorf("winners = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("dead_right_neighbor_is_not_skipped", func(t *testing.T) {
+		game, _ := build(model.RoleCirno)
+		kill(game, "p-4")
+		kill(game, "p-2") // 下一位存活的 p-3 获胜，并非永琳的右邻。
+		outcome, _ := rules.Evaluate(game, fixedRoles(), false)
+		if got := winnerIDs(outcome); !reflect.DeepEqual(got, []string{"p-3"}) {
+			t.Errorf("winners = %v, want only p-3", got)
+		}
+	})
+
+	t.Run("switched_dead_left_neighbor_wins", func(t *testing.T) {
+		game, eirin := build(model.RoleCirno)
+		eirin.AddUse(model.AbilityEirinChuutenNoTenchi)
+		game.Players[1].Role = model.RoleParsee
+		kill(game, "p-2") // 帕露西首死获胜，左邻仍是她。
+		outcome, _ := rules.Evaluate(game, fixedRoles(), false)
+		if got := winnerIDs(outcome); !reflect.DeepEqual(got, []string{"p-1", "p-2"}) {
+			t.Errorf("winners = %v, want p-1 and p-2", got)
 		}
 	})
 

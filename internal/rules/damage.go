@@ -3,7 +3,7 @@
 // 本包只读 model 的数据，不修改对局状态（P-2）；所有函数都是确定性的（P-1）。
 package rules
 
-// Damage 计算一次攻击的骰差伤害，即 |d6 − d4|；两骰相同时为 0（攻击失败）。
+// Damage 计算基础骰差 |d6 − d4|；同点基础值为 0，仍可叠加装备。
 func Damage(d4, d6 int) int {
 	if d6 < d4 {
 		return d4 - d6
@@ -12,14 +12,20 @@ func Damage(d4, d6 int) int {
 }
 
 // ApplyBonus 在已经算出的伤害上叠加装备修正，并把最终值钳制到 0。
-//
-// 注意事项：攻击失败（骰差为 0）时调用方不应调用本函数；失败不受任何装备修正影响。
 func ApplyBonus(damage, bonus int) int {
 	damage += bonus
 	if damage < 0 {
 		return 0
 	}
 	return damage
+}
+
+// AttackTaken 逐目标应用攻击免疫与承伤装备，不改变其他目标的基础伤害。
+func AttackTaken(amount, modifier int, immune bool) int {
+	if immune {
+		return 0
+	}
+	return ApplyBonus(amount, modifier)
 }
 
 // Heal 返回回复后的伤害计数，钳制到 0（GRAZE）。

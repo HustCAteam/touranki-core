@@ -9,6 +9,7 @@ import (
 
 	"touranki-core/internal/engine"
 	"touranki-core/internal/model"
+	"touranki-core/internal/rng"
 )
 
 // newEngine 构造一个使用内置内容、日志丢弃的引擎。
@@ -33,11 +34,10 @@ func testPlayers(n int) []engine.PlayerSpec {
 func newGame(t *testing.T, e *engine.Engine, seed int64) *model.Game {
 	t.Helper()
 	g, err := e.Create(engine.CreateSpec{
-		GameID:       "g-1",
-		Players:      testPlayers(3),
-		Ruleset:      model.Ruleset{Mode: model.ModeNormal, Abilities: true},
-		Seed:         seed,
-		SeedProvided: true,
+		GameID:  "g-1",
+		Players: testPlayers(3),
+		Ruleset: model.Ruleset{Mode: model.ModeNormal, Abilities: true},
+		RNG:     rng.New(seed).State(),
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -91,13 +91,13 @@ func TestCreate_WithSeed(t *testing.T) {
 	}
 }
 
-func TestCreate_WithoutSeedRecordsIt(t *testing.T) {
+func TestCreate_PrivateStream(t *testing.T) {
 	e := newEngine()
 	g, err := e.Create(engine.CreateSpec{
 		GameID:  "g-1",
 		Players: testPlayers(3),
 		Ruleset: model.Ruleset{Mode: model.ModeNormal},
-		Seed:    4242,
+		RNG:     rng.NewChaCha8([32]byte{42}).State(),
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -115,9 +115,6 @@ func TestCreate_WithoutSeedRecordsIt(t *testing.T) {
 	}
 	if event.Seq != 1 {
 		t.Errorf("event seq = %d, want 1", event.Seq)
-	}
-	if event.Data.Seed == nil || *event.Data.Seed != 4242 {
-		t.Errorf("event seed = %v, want 4242", event.Data.Seed)
 	}
 }
 

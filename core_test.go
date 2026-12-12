@@ -3,12 +3,15 @@ package tourankicore_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 
 	"go.uber.org/zap"
 
 	tourankicore "touranki-core"
+	"touranki-core/internal/model"
 	"touranki-core/internal/proto"
 	"touranki-core/internal/store"
 )
@@ -30,6 +33,19 @@ func handle(t *testing.T, core *tourankicore.Core, request string) proto.Respons
 	var response proto.Response
 	if err := json.Unmarshal(raw, &response); err != nil {
 		t.Fatalf("unmarshal response: %v\n%s", err, raw)
+	}
+	return response
+}
+
+func handlePlayer(t *testing.T, core *tourankicore.Core, request string) proto.Response {
+	t.Helper()
+	raw, err := core.HandlePlayer(t.Context(), []byte(request))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response proto.Response
+	if err := json.Unmarshal(raw, &response); err != nil {
+		t.Fatalf("decode HandlePlayer response: %v\n%s", err, raw)
 	}
 	return response
 }
@@ -65,6 +81,106 @@ func settleStart(t *testing.T, core *tourankicore.Core, response proto.Response)
 const createRequest = `{"protocol":1,"request_id":"r-1","game_id":"g-1","action":{"type":"create",
  "players":[{"id":"p-1","name":"A","seat":0},{"id":"p-2","name":"B","seat":1},{"id":"p-3","name":"C","seat":2}],
  "ruleset":{"mode":"normal","abilities":true},"seed":12345}}`
+
+func TestHandlePlayer_RejectsServerOperations(t *testing.T) {
+	core := newCore(t)
+	reject := func(request string) {
+		t.Helper()
+		resp := handlePlayer(t, core, request)
+		if resp.OK || resp.Error == nil || resp.Error.Code != proto.CodeBadRequest ||
+			resp.State != nil || resp.Pending != nil || len(resp.Events) != 0 || len(resp.Views) != 0 {
+			t.Fatalf("expected BAD_REQUEST without data for %s: %+v", request, resp)
+		}
+	}
+	reject(createRequest)
+	if resp := handle(t, core, createRequest); !resp.OK {
+		t.Fatalf("create after rejection: %+v", resp.Error)
+	}
+	for _, kind := range []string{"start", "abort", "state"} {
+		reject(`{"protocol":1,"request_id":"r","game_id":"g-1","from":"p-1","action":{"type":"` + kind + `"}}`)
+	}
+	if resp := handle(t, core, `{"protocol":1,"request_id":"r","game_id":"g-1","action":{"type":"start"}}`); !resp.OK {
+		t.Fatalf("start after rejection: %+v", resp.Error)
+	}
+	reject(`{"protocol":1,"request_id":"r","game_id":"g-1","from":"p-1","action":{"type":"state","viewer":"p-2"}}`)
+}
+
+func TestHandlePlayer_ProjectionAndCursor(t *testing.T) {
+	f := newLegalFixture(t)
+	game := f.patch(t, func(g *model.Game) {
+		settle(g)
+		// 两次投掷保证有多条同版本事件，不能只回一条。
+		g.Players[0].Equipment = []string{model.CardPendulum}
+	})
+	before := f.raw(t)
+	const move = `{"protocol":1,"request_id":"move","game_id":"g-legal","from":"p-1","action":{"type":"move","mode":"dice"`
+	for _, field := range []string{
+		`"viewer":"p-2"`, `"viewer":""`, `"viewer":null`, `"VIEWER":"p-2"`,
+		`"since_seq":-1`, `"since_seq":0`, `"since_seq":null`, `"since_\u0073eq":100`,
+	} {
+		resp := handlePlayer(t, f.core, move+`,`+field+`}}`)
+		if resp.OK || resp.Error == nil || resp.Error.Code != proto.CodeBadRequest ||
+			resp.State != nil || resp.Pending != nil || len(resp.Views) != 0 || len(resp.Events) != 0 {
+			t.Fatalf("%s: expected BAD_REQUEST without data, got %+v", field, resp)
+		}
+		if before != f.raw(t) {
+			t.Fatalf("%s: rejected request changed game", field)
+		}
+	}
+
+	resp := handlePlayer(t, f.core, move+`}}`)
+	if !resp.OK || resp.RequestID != "move" || resp.GameID != game.ID || resp.Seq != game.Seq+1 || len(resp.Views) != len(game.Players) {
+		t.Fatalf("move: %+v", resp)
+	}
+	history := handle(t, f.core, `{"protocol":1,"request_id":"sync","game_id":"g-legal","action":{"type":"state"}}`)
+	if !history.OK || len(game.Events) == 0 || len(history.Events) < len(game.Events)+2 {
+		t.Fatalf("missing history or same-sequence events: %+v", history)
+	}
+	if want := history.Events[len(game.Events):]; !reflect.DeepEqual(resp.Events, want) {
+		t.Fatalf("move events = %+v, want %+v", resp.Events, want)
+	}
+	for _, event := range resp.Events {
+		if event.Seq != resp.Seq {
+			t.Fatalf("move seq %d included event %+v", resp.Seq, event)
+		}
+	}
+	synced := handle(t, f.core, fmt.Sprintf(`{"protocol":1,"request_id":"sync","game_id":"g-legal","action":{"type":"state","viewer":"p-2","since_seq":%d}}`, resp.Seq))
+	if !synced.OK || len(synced.Views) != 1 || synced.Views["p-2"].Private.RoleCard == nil || len(synced.Events) != 0 {
+		t.Fatalf("trusted viewer and cursor: %+v", synced)
+	}
+}
+
+func TestValidateRulesetAndCreate(t *testing.T) {
+	if err := tourankicore.ValidateRuleset(nil); err != nil {
+		t.Fatalf("omitted ruleset: %v", err)
+	}
+	for _, tc := range []struct {
+		raw  string
+		mode string // 空表示必须拒绝。
+	}{
+		{`null`, "basic"}, {`{}`, "basic"}, {`{"mode":""}`, "basic"},
+		{`{"mode":"basic","abilities":true}`, "basic"},
+		{`{"mode":"normal","abilities":true,"extension":{"values":[null,1]}}`, "normal"},
+		{`{"mode":"hard","no_deck_refill":true,"short_time":false}`, "hard"},
+		{`{"mode":"lunatic","hime_kome_adjust":true,"reveal_condition":false}`, "lunatic"},
+		{`[]`, ""}, {`true`, ""}, {`{"mode":"invalid"}`, ""}, {`{"mode":1}`, ""},
+		{`{"mode":null}`, ""}, {`{"abilities":null}`, ""}, {`{"abilities":"true"}`, ""},
+		{`{"reveal_condition":1}`, ""}, {`{"short_time":null}`, ""},
+		{`{"no_deck_refill":[]}`, ""}, {`{"hime_kome_adjust":{}}`, ""},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			err := tourankicore.ValidateRuleset(json.RawMessage(tc.raw))
+			resp := handle(t, newCore(t), `{"protocol":1,"request_id":"r","game_id":"g","action":{"type":"create","players":[{"id":"a"},{"id":"b"},{"id":"c"}],"seed":0,"ruleset":`+tc.raw+`}}`)
+			if tc.mode == "" {
+				if err == nil || resp.OK || resp.Error == nil || resp.Error.Code != proto.CodeBadRequest {
+					t.Fatalf("wanted invalid ruleset: validation=%v create=%+v", err, resp)
+				}
+			} else if err != nil || !resp.OK || resp.State == nil || resp.State.Mode != tc.mode {
+				t.Fatalf("wanted mode %s: validation=%v create=%+v", tc.mode, err, resp)
+			}
+		})
+	}
+}
 
 func TestHandle_CreateStartMove(t *testing.T) {
 	core := newCore(t)
@@ -203,6 +319,25 @@ func TestHandle_ChoosePlaceRoundTrip(t *testing.T) {
 	response = settleStart(t, core, response)
 	if response.State.Turn.Step != "move" {
 		t.Errorf("step = %q, want move", response.State.Turn.Step)
+	}
+}
+
+func TestDeleteGame(t *testing.T) {
+	core := newCore(t)
+	if response := handle(t, core, createRequest); !response.OK {
+		t.Fatalf("create: %+v", response.Error)
+	}
+	for i := range 2 {
+		if err := core.DeleteGame(t.Context(), "g-1"); err != nil {
+			t.Fatalf("DeleteGame #%d: %v", i+1, err)
+		}
+	}
+	response := handle(t, core, `{"protocol":1,"request_id":"r-2","game_id":"g-1","action":{"type":"state"}}`)
+	if response.OK || response.Error == nil || response.Error.Code != proto.CodeUnknownGame {
+		t.Fatalf("state after DeleteGame = %+v, want UNKNOWN_GAME", response)
+	}
+	if response := handle(t, core, createRequest); !response.OK {
+		t.Fatalf("recreate after DeleteGame: %+v", response.Error)
 	}
 }
 

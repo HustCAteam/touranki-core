@@ -33,10 +33,10 @@ const (
 	AreaHeal   = "heal"
 )
 
-// knownActions 是协议允许的 action.type 集合。
+// knownActions 列出协议允许的动作，值为 true 的动作可由玩家提交。
 var knownActions = map[string]bool{
-	ActionCreate:   true,
-	ActionStart:    true,
+	ActionCreate:   false,
+	ActionStart:    false,
 	ActionMove:     true,
 	ActionArea:     true,
 	ActionAttack:   true,
@@ -45,8 +45,8 @@ var knownActions = map[string]bool{
 	ActionReveal:   true,
 	ActionRespond:  true,
 	ActionPass:     true,
-	ActionState:    true,
-	ActionAbort:    true,
+	ActionState:    false,
+	ActionAbort:    false,
 }
 
 // Request 是请求信封（docs/engine.md）。
@@ -75,6 +75,33 @@ type RulesetDTO struct {
 	ShortTime       bool   `json:"short_time,omitempty"`
 	NoDeckRefill    bool   `json:"no_deck_refill,omitempty"`
 	HimeKomeAdjust  bool   `json:"hime_kome_adjust,omitempty"`
+}
+
+// UnmarshalJSON 允许扩展字段，但已知字段不能以 null 代替字符串或布尔值。
+// 指针预先指向默认值，只有显式的 null 会将它们置空。
+func (r *RulesetDTO) UnmarshalJSON(raw []byte) error {
+	fields := struct {
+		Mode            *string `json:"mode"`
+		Abilities       *bool   `json:"abilities"`
+		RevealCondition *bool   `json:"reveal_condition"`
+		ShortTime       *bool   `json:"short_time"`
+		NoDeckRefill    *bool   `json:"no_deck_refill"`
+		HimeKomeAdjust  *bool   `json:"hime_kome_adjust"`
+	}{&r.Mode, &r.Abilities, &r.RevealCondition, &r.ShortTime, &r.NoDeckRefill, &r.HimeKomeAdjust}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	// null 后即使跟着同名字段，解码器也只能重新分配指针。
+	if fields.Mode != &r.Mode || fields.Abilities != &r.Abilities || fields.RevealCondition != &r.RevealCondition ||
+		fields.ShortTime != &r.ShortTime || fields.NoDeckRefill != &r.NoDeckRefill || fields.HimeKomeAdjust != &r.HimeKomeAdjust {
+		return fmt.Errorf("null ruleset field")
+	}
+	switch model.Mode(r.Mode) {
+	case "", model.ModeBasic, model.ModeNormal, model.ModeHard, model.ModeLunatic:
+		return nil
+	default:
+		return fmt.Errorf("unknown ruleset mode %q", r.Mode)
+	}
 }
 
 // Ruleset 把协议字段转成模型层的规则开关（空 mode 由 model.Ruleset.Normalize 补齐）。
@@ -113,10 +140,11 @@ type ActionDTO struct {
 
 // Decoded 是一次请求解析的结果。
 type Decoded struct {
-	Request  Request           // 原始信封（响应需要回带 request_id / game_id）
-	Action   ActionDTO         // 动作字段并集
-	Option   model.OptionValue // respond 的强类型取值；其他动作时为零值
-	HasValue bool              // respond 是否带 value（区分「空值」与「缺字段」）
+	Request      Request           // 原始信封（响应需要回带 request_id / game_id）
+	Action       ActionDTO         // 动作字段并集
+	Option       model.OptionValue // respond 的强类型取值；其他动作时为零值
+	HasValue     bool              // respond 是否带 value（区分「空值」与「缺字段」）
+	PlayerAction bool              // 玩家可提交的动作，且未指定服务端专用的投影字段
 }
 
 // Decode 解析并校验请求信封。
@@ -146,15 +174,31 @@ func Decode(raw []byte) (Decoded, error) {
 		return Decoded{}, fmt.Errorf("%w: missing action", BadRequest)
 	}
 
-	var action ActionDTO
+	// 只解码一次动作，同时区分省略与显式的空串、0 或 null。
+	var action struct {
+		ActionDTO
+		Viewer   json.RawMessage `json:"viewer"`
+		SinceSeq json.RawMessage `json:"since_seq"`
+	}
 	if err := json.Unmarshal(request.Action, &action); err != nil {
 		return Decoded{}, fmt.Errorf("%w: invalid action: %v", BadRequest, err)
 	}
-	if !knownActions[action.Type] {
+	playerAction, known := knownActions[action.Type]
+	if !known {
 		return Decoded{}, fmt.Errorf("%w: unknown action %q", BadRequest, action.Type)
 	}
 
-	decoded := Decoded{Request: request, Action: action}
+	decoded := Decoded{Request: request, Action: action.ActionDTO, PlayerAction: playerAction && action.Viewer == nil && action.SinceSeq == nil}
+	if action.Viewer != nil {
+		if err := json.Unmarshal(action.Viewer, &decoded.Action.Viewer); err != nil {
+			return Decoded{}, fmt.Errorf("%w: invalid viewer: %v", BadRequest, err)
+		}
+	}
+	if action.SinceSeq != nil {
+		if err := json.Unmarshal(action.SinceSeq, &decoded.Action.SinceSeq); err != nil {
+			return Decoded{}, fmt.Errorf("%w: invalid since_seq: %v", BadRequest, err)
+		}
+	}
 	if err := validateAction(&decoded); err != nil {
 		return Decoded{}, err
 	}
@@ -211,6 +255,9 @@ func validateAction(decoded *Decoded) error {
 			return fmt.Errorf("%w: ability without id", BadRequest)
 		}
 	case ActionRespond:
+		if len(action.Params) != 0 {
+			return fmt.Errorf("%w: respond cannot supply params", BadRequest)
+		}
 		if action.PromptID == "" {
 			return fmt.Errorf("%w: respond without prompt_id", BadRequest)
 		}
@@ -232,26 +279,31 @@ func validateAction(decoded *Decoded) error {
 // 取值类型与 prompt kind 对应（docs/engine.md）：数字 → int，字符串 → string，
 // 布尔 → bool，对象 → choose_dice 的 {"die","face"}。
 func decodeValue(raw json.RawMessage) (model.OptionValue, error) {
-	var probe any
-	if err := json.Unmarshal(raw, &probe); err != nil {
+	// raw 来自已解析的非空 RawMessage。直接解码到目标类型，避免 float64
+	// 丢失整数精度或将小数截断成另一个合法选项。
+	var value model.OptionValue
+	var dst any
+	switch raw[0] {
+	case '"':
+		dst = &value.Str
+	case 't', 'f':
+		dst = &value.Bool
+	case '{':
+		dst = &value.Dice
+	default:
+		dst = &value.Int
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
 		return model.OptionValue{}, fmt.Errorf("%w: invalid value: %v", BadRequest, err)
 	}
-
-	switch value := probe.(type) {
-	case float64:
-		number := int(value)
-		return model.OptionValue{Int: &number}, nil
-	case string:
-		return model.OptionValue{Str: value}, nil
-	case bool:
-		return model.OptionValue{Bool: &value}, nil
-	case map[string]any:
-		die, _ := value["die"].(string)
-		face, _ := value["face"].(float64)
-		if die == "" {
-			return model.OptionValue{}, fmt.Errorf("%w: dice option without die", BadRequest)
-		}
-		return model.OptionValue{Dice: &model.DiceChoice{Die: die, Face: int(face)}}, nil
+	if value == (model.OptionValue{}) {
+		return model.OptionValue{}, fmt.Errorf("%w: empty value", BadRequest)
 	}
-	return model.OptionValue{}, fmt.Errorf("%w: unsupported value type", BadRequest)
+	if dice := value.Dice; dice != nil {
+		valid := dice.Face >= 1 && (dice.Die == model.DieD4 && dice.Face <= 4 || dice.Die == model.DieD6 && dice.Face <= 6)
+		if !valid {
+			return model.OptionValue{}, fmt.Errorf("%w: invalid dice choice", BadRequest)
+		}
+	}
+	return value, nil
 }

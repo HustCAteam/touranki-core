@@ -2,22 +2,29 @@ package engine_test
 
 import (
 	"reflect"
+	"slices"
+	"strconv"
 	"testing"
 
 	"touranki-core/internal/content"
 	"touranki-core/internal/engine"
 	"touranki-core/internal/model"
+	"touranki-core/internal/rng"
 )
 
 // startGame 建立并开始一局 n 人（给定规则）的对局。
 func startGame(t *testing.T, e *engine.Engine, seed int64, players int, rs model.Ruleset) *model.Game {
 	t.Helper()
+	return startWithPlayers(t, e, rng.New(seed).State(), testPlayers(players), rs)
+}
+
+func startWithPlayers(t *testing.T, e *engine.Engine, state rng.State, players []engine.PlayerSpec, rs model.Ruleset) *model.Game {
+	t.Helper()
 	g, err := e.Create(engine.CreateSpec{
-		GameID:       "g-1",
-		Players:      testPlayers(players),
-		Ruleset:      rs,
-		Seed:         seed,
-		SeedProvided: true,
+		GameID:  "g-1",
+		Players: players,
+		Ruleset: rs,
+		RNG:     state,
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -52,13 +59,13 @@ func TestSetup_DeterministicAcrossRuns(t *testing.T) {
 			first := build(mode)
 			for attempt := range 5 {
 				again := build(mode)
-				if !reflect.DeepEqual(rolesOf(first), rolesOf(again)) {
+				if !slices.Equal(rolesOf(first), rolesOf(again)) || !slices.Equal(first.JudgeCards, again.JudgeCards) {
 					t.Fatalf("第 %d 次重复的角色分配不同：%v vs %v", attempt+1, rolesOf(first), rolesOf(again))
 				}
 				if !reflect.DeepEqual(first.Board, again.Board) {
 					t.Fatalf("第 %d 次重复的棋盘不同", attempt+1)
 				}
-				if !reflect.DeepEqual(deckCards(first), deckCards(again)) {
+				if !reflect.DeepEqual(first.Decks, again.Decks) {
 					t.Fatalf("第 %d 次重复的牌序不同", attempt+1)
 				}
 				if first.Turn.Player != again.Turn.Player {
@@ -70,61 +77,194 @@ func TestSetup_DeterministicAcrossRuns(t *testing.T) {
 }
 
 func TestSetup_Modes(t *testing.T) {
-	tests := []struct {
-		name        string
-		mode        model.Mode
-		players     int
-		wantJudge   int
-		wantBossMin int
-		wantJikiMin int
-	}{
-		{name: "basic_3p", mode: model.ModeBasic, players: 3, wantJudge: 0, wantBossMin: 1, wantJikiMin: 1},
-		{name: "normal_4p", mode: model.ModeNormal, players: 4, wantJudge: 0, wantBossMin: 1, wantJikiMin: 1},
-		{name: "normal_8p", mode: model.ModeNormal, players: 8, wantJudge: 0, wantBossMin: 3, wantJikiMin: 3},
-		{name: "hard_6p", mode: model.ModeHard, players: 6, wantJudge: 1, wantBossMin: 2, wantJikiMin: 2},
-		// 注意事项：阵营配额（按人数/模式规定自机与 BOSS 的数量）尚未实现，角色池只有 16 张
-		// 真实角色（全量 40 张），因此这里只断言「都有人」；配额与角色数据落地后收紧（见 docs/PROGRESS.md）。
-		{name: "hard_7p", mode: model.ModeHard, players: 7, wantJudge: 1, wantBossMin: 1, wantJikiMin: 1},
-		{name: "lunatic_5p", mode: model.ModeLunatic, players: 5, wantJudge: 0, wantBossMin: 1, wantJikiMin: 1},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newEngine()
-			g := startGame(t, e, 4242, tt.players, model.Ruleset{Mode: tt.mode, Abilities: tt.mode != model.ModeBasic})
-
-			if got := len(g.JudgeCards); got != tt.wantJudge {
-				t.Errorf("judge cards = %d, want %d", got, tt.wantJudge)
-			}
-			counts := campCountsOf(g)
-			if counts[model.CampBoss] < tt.wantBossMin {
-				t.Errorf("boss count = %d, want >= %d (%v)", counts[model.CampBoss], tt.wantBossMin, rolesOf(g))
-			}
-			if counts[model.CampJiki] < tt.wantJikiMin {
-				t.Errorf("jiki count = %d, want >= %d (%v)", counts[model.CampJiki], tt.wantJikiMin, rolesOf(g))
-			}
-			if dup := duplicateRole(g); dup != "" {
-				t.Errorf("role %q was dealt twice", dup)
-			}
-			if g.Phase != model.PhaseRunning {
-				t.Errorf("phase = %q, want running", g.Phase)
-			}
-		})
+	e := newEngine()
+	for _, mode := range []model.Mode{model.ModeBasic, model.ModeNormal, model.ModeHard, model.ModeLunatic} {
+		for players := 3; players <= 8; players++ {
+			t.Run(string(mode)+"/"+strconv.Itoa(players), func(t *testing.T) {
+				checkSetupDeals(t, e, mode, players)
+			})
+		}
 	}
 }
 
-func TestSetup_SmallGamesExcludeKomachiAndEirin(t *testing.T) {
-	for players := 3; players <= 4; players++ {
-		for seed := int64(1); seed <= 20; seed++ {
-			e := newEngine()
-			g := startGame(t, e, seed, players, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+func checkSetupDeals(t *testing.T, e *engine.Engine, mode model.Mode, players int) {
+	t.Helper()
+	roles := e.Content().Roles
+	excluded := map[string]bool{}
+	if mode == model.ModeLunatic {
+		if players == 3 {
+			excluded[model.RoleKomachi] = true
+		}
+	} else if players <= 4 {
+		excluded[model.RoleKomachi] = true
+		excluded[model.RoleEirin] = true
+	}
+	boss, jiki, yajiuma, _ := content.DealCounts(players)
+	wantJudge := 0
+	if mode == model.ModeHard {
+		wantJudge = 1
+		yajiuma++
+	}
 
-			for _, p := range g.Players {
-				if p.Role == model.RoleKomachi || p.Role == model.RoleEirin {
-					t.Fatalf("%d players, seed %d: dealt excluded role %q", players, seed, p.Role)
-				}
+	dealt := map[string]bool{}
+	first := map[string]bool{}
+	judgeCamps := map[model.Camp]bool{}
+	rs := model.Ruleset{Mode: mode, Abilities: mode != model.ModeBasic}
+	for seed := int64(0); seed < 128; seed++ {
+		g := startGame(t, e, seed, players, rs)
+		if g.Phase != model.PhaseRunning || len(g.Players) != players || len(g.JudgeCards) != wantJudge {
+			t.Fatalf("seed %d: phase=%s, players=%d, judge cards=%v", seed, g.Phase, len(g.Players), g.JudgeCards)
+		}
+		if playerByID(g, g.Turn.Player) == nil {
+			t.Fatalf("seed %d: unknown first player %q", seed, g.Turn.Player)
+		}
+		first[g.Turn.Player] = true
+
+		counts := map[model.Camp]int{}
+		seen := map[string]bool{}
+		add := func(id string) {
+			role, ok := roles[id]
+			if !ok || excluded[id] || seen[id] {
+				t.Fatalf("seed %d: invalid or repeated role %q (players=%v, judge=%v)", seed, id, rolesOf(g), g.JudgeCards)
+			}
+			seen[id] = true
+			counts[role.Camp]++
+		}
+		for _, p := range g.Players {
+			add(p.Role)
+			dealt[p.Role] = true
+		}
+		for _, id := range g.JudgeCards {
+			add(id)
+			judgeCamps[roles[id].Camp] = true
+		}
+		if mode == model.ModeLunatic {
+			if counts[model.CampBoss] == 0 || counts[model.CampJiki] == 0 {
+				t.Fatalf("seed %d: missing guaranteed camp: %v", seed, counts)
+			}
+		} else if counts[model.CampBoss] != boss || counts[model.CampJiki] != jiki || counts[model.CampYajiuma] != yajiuma {
+			t.Fatalf("seed %d: total camp counts = %v, want %d/%d/%d", seed, counts, boss, jiki, yajiuma)
+		}
+	}
+
+	// 只算实际发给玩家的角色；留给审判员的卡不能代替发牌覆盖。
+	for id := range roles {
+		if !excluded[id] && !dealt[id] {
+			t.Errorf("eligible role %q was never dealt", id)
+		}
+	}
+	if len(first) != players {
+		t.Errorf("not all seats can act first: %v", first)
+	}
+	if mode == model.ModeHard && len(judgeCamps) != 3 {
+		t.Errorf("judge card did not cover all camps: %v", judgeCamps)
+	}
+}
+
+func TestSetup_SeatOrder(t *testing.T) {
+	players := testPlayers(6)
+	// 让 id 的字典序、请求顺序与座次都不同。
+	players[0].ID, players[2].ID = players[2].ID, players[0].ID
+	rs := model.Ruleset{Mode: model.ModeHard, ShortTime: true}
+	state := rng.New(-7).State()
+	want := startWithPlayers(t, newEngine(), state, players, rs)
+	slices.Reverse(players)
+	got := startWithPlayers(t, newEngine(), state, players, rs)
+	for seat, p := range got.Players {
+		if p.Seat != seat || p.ID != players[len(players)-1-seat].ID {
+			t.Fatalf("seat %d: got player %s at seat %d", seat, p.ID, p.Seat)
+		}
+	}
+	if !reflect.DeepEqual(got.Players, want.Players) || !slices.Equal(got.JudgeCards, want.JudgeCards) ||
+		!reflect.DeepEqual(got.Events, want.Events) || got.RNG != want.RNG {
+		t.Fatal("input order changed role assignment, placement or short-time card draw")
+	}
+	if got.Turn.Player != want.Turn.Player || got.Pending == nil || got.Pending.Player != leftNeighborOf(want, want.Turn.Player) {
+		t.Fatalf("first player = %q, pending = %+v; want %q followed by its left neighbor", got.Turn.Player, got.Pending, want.Turn.Player)
+	}
+}
+
+func TestSetup_SeededPoolDoesNotShiftPlay(t *testing.T) {
+	full, minimal := newEngine(), newEngine()
+	// 对照组每次只剩一个候选，选池不耗随机数；两组最终都洗三张牌。
+	roles := minimal.Content().Roles
+	minimal.Content().Roles = map[string]model.Role{
+		model.RoleRemilia: roles[model.RoleRemilia],
+		model.RoleReimu:   roles[model.RoleReimu],
+		model.RoleCirno:   roles[model.RoleCirno],
+	}
+	for _, mode := range []model.Mode{model.ModeNormal, model.ModeLunatic} {
+		for _, seed := range []int64{0, -7, 98765} {
+			rs := model.Ruleset{Mode: mode}
+			want := startGame(t, minimal, seed, 3, rs)
+			got := startGame(t, full, seed, 3, rs)
+			if got.Turn.Player != want.Turn.Player || !reflect.DeepEqual(got.Events, want.Events) || got.RNG != want.RNG {
+				t.Fatalf("%s seed %d: pool selection shifted first player, placement or subsequent draws", mode, seed)
 			}
 		}
+	}
+}
+
+func TestSetup_PrivateShuffleAndDeal(t *testing.T) {
+	e := newEngine()
+	source := rng.NewChaCha8([32]byte{1, 2, 3})
+	g := startWithPlayers(t, e, source.State(), testPlayers(5), model.Ruleset{Mode: model.ModeHard})
+	places := content.Places()
+	source.Shuffle(len(places), func(i, j int) { places[i], places[j] = places[j], places[i] })
+	if !reflect.DeepEqual(g.Board.Places[:], places) {
+		t.Fatal("board does not match the private stream")
+	}
+	for _, id := range []model.DeckID{model.DeckHakurei, model.DeckMoriya, model.DeckKleinji} {
+		want := e.Content().DeckCards(id)
+		source.Shuffle(len(want), func(i, j int) { want[i], want[j] = want[j], want[i] })
+		if deck := g.Decks[id]; deck == nil || !slices.Equal(deck.Cards, want) {
+			t.Fatalf("deck %s: got %+v, want all shuffled copies %v", id, deck, want)
+		}
+	}
+
+	// 私密局的选池和最终洗座共用主流，最后一张才留给审判员。
+	pool, err := content.DealPool(e.Content().Roles, 5, true, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
+	if !slices.Equal(rolesOf(g), pool[:5]) || !slices.Equal(g.JudgeCards, pool[5:]) {
+		t.Fatalf("dealt %v, judge %v; want shuffled pool %v", rolesOf(g), g.JudgeCards, pool)
+	}
+	if want := g.Players[source.Intn(5)].ID; g.Turn.Player != want {
+		t.Errorf("first player = %q, want %q", g.Turn.Player, want)
+	}
+}
+
+func TestSetup_DeckRefillCopies(t *testing.T) {
+	for _, noRefill := range []bool{false, true} {
+		t.Run("no_refill="+strconv.FormatBool(noRefill), func(t *testing.T) {
+			e := newEngine()
+			g := prepareTurn(t, e, 5, 3, model.PlaceKleinji, model.Ruleset{Mode: model.ModeBasic, NoDeckRefill: noRefill})
+			p := playerByID(g, g.Turn.Player)
+			deck := g.Decks[model.DeckKleinji]
+			deck.Cards = nil
+			deck.Discard = []string{"kleinji_a1", "kleinji_a2", "kleinji_a1", "kleinji_a3"}
+			want := slices.Clone(deck.Discard)
+			source, err := rng.FromState(g.RNG)
+			if err != nil {
+				t.Fatal(err)
+			}
+			doOK(t, e, g, engine.Action{Type: engine.ActionArea, From: p.ID, Place: model.PlaceKleinji})
+			if noRefill {
+				if len(p.Hand) != 0 || len(deck.Cards) != 0 || !slices.Equal(deck.Discard, want) || g.Turn.Step != model.StepAttack {
+					t.Fatalf("forbidden refill: hand=%v, deck=%+v, step=%s", p.Hand, deck, g.Turn.Step)
+				}
+			} else {
+				source.Shuffle(len(want), func(i, j int) { want[i], want[j] = want[j], want[i] })
+				if !slices.Equal(p.Hand, want[:1]) || !slices.Equal(deck.Cards, want[1:]) || len(deck.Discard) != 0 {
+					t.Fatalf("hand=%v, deck=%+v, want one draw from %v", p.Hand, deck, want)
+				}
+			}
+			if g.RNG != source.State() {
+				t.Error("refill consumed the wrong number of random draws")
+			}
+		})
 	}
 }
 
@@ -184,40 +324,6 @@ func rolesOf(g *model.Game) []string {
 		ids = append(ids, p.Role)
 	}
 	return ids
-}
-
-// deckCards 返回三副卡组的剩余牌序快照。
-func deckCards(g *model.Game) map[model.DeckID][]string {
-	snapshot := make(map[model.DeckID][]string, len(g.Decks))
-	for id, deck := range g.Decks {
-		if deck == nil {
-			continue
-		}
-		snapshot[id] = append([]string(nil), deck.Cards...)
-	}
-	return snapshot
-}
-
-// campCountsOf 统计手牌（已发出的角色卡）各阵营数量。
-func campCountsOf(g *model.Game) map[model.Camp]int {
-	roles := content.Roles()
-	counts := map[model.Camp]int{}
-	for _, p := range g.Players {
-		counts[roles[p.Role].Camp]++
-	}
-	return counts
-}
-
-// duplicateRole 返回被重复发出的角色 id；没有重复时返回空串。
-func duplicateRole(g *model.Game) string {
-	seen := map[string]bool{}
-	for _, p := range g.Players {
-		if seen[p.Role] {
-			return p.Role
-		}
-		seen[p.Role] = true
-	}
-	return ""
 }
 
 // leftNeighborOf 返回按座位顺序排在某玩家之后的存活玩家 id（左侧邻座）。

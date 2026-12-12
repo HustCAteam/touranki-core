@@ -67,12 +67,16 @@ type mirroredEffect struct {
 type runner struct {
 	engine *Engine
 	game   *model.Game
-	rng    *rng.Rand
-	steps  int
+	rng    interface {
+		rng.Source
+		Dice4() int
+		Dice6() int
+		Shuffle(int, func(int, int))
+	}
+	steps int
 
 	// useOwner 是当前正在执行的能力拥有者：handler 调用 AddUse 时用记次。
 	useOwner      string
-	abilityID     string
 	abilityParams map[string]string
 
 	// handlerID / cardID / cardParams 保存当前卡牌 handler 的续接上下文。
@@ -88,16 +92,22 @@ type runner struct {
 
 // newRunner 构造一次操作的执行上下文。
 func (e *Engine) newRunner(g *model.Game) *runner {
-	return &runner{engine: e, game: g, rng: rng.FromState(g.RNG)}
+	return &runner{engine: e, game: g}
 }
 
 // run 推进结算栈，直到等待玩家输入或全部结算完毕（docs/READING.md 的调度循环）。
 //
 // 终止条件：① 出现 Pending（等待 respond）；② 某帧声明等待玩家动作；③ 结算栈已空。
-// 注意事项：每帧处理完后优先消费 WinCheckNeeded（装备转移触发的即时胜负检查，docs/READING.md），
-// 保证「达成胜利条件的瞬间游戏结束」发生在帧边界，且不打乱当前帧的弹栈顺序。
+// 动作或回答本身也可能置位 WinCheckNeeded，因此首次推进前也检查一次。
 func (r *runner) run() error {
-	for r.game.Pending == nil && len(r.game.Stack) > 0 {
+	for r.game.Pending == nil {
+		if r.game.WinCheckNeeded && !r.settlingDamage() {
+			r.game.WinCheckNeeded = false
+			r.pushFrame(model.Frame{Kind: model.FrameWinCheck})
+		}
+		if len(r.game.Stack) == 0 {
+			return nil
+		}
 		r.steps++
 		if r.steps > maxRunSteps {
 			return fmt.Errorf("engine: resolve: too many frames: %w", ErrIllegalAction)
@@ -106,16 +116,27 @@ func (r *runner) run() error {
 		if err != nil {
 			return err
 		}
-		if r.game.WinCheckNeeded {
-			r.game.WinCheckNeeded = false
-			r.pushFrame(model.Frame{Kind: model.FrameWinCheck})
-			continue
-		}
-		if status == frameWaiting {
+		if status == frameWaiting && !r.game.WinCheckNeeded {
 			return nil
 		}
 	}
 	return nil
+}
+
+// 连锁反击也属于原攻击。最外层吸血完成后、进入小町可选窗口前才检查胜负。
+func (r *runner) settlingDamage() bool {
+	for i := len(r.game.Stack) - 1; i >= 0; i-- {
+		frame := &r.game.Stack[i]
+		switch frame.Kind {
+		case model.FrameDamage, model.FrameDeath:
+			return true
+		case model.FrameAttack:
+			if frame.Stage != stageKomachi && frame.Stage != stageKomachiAsk && frame.Stage != stageApplied {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // stepTop 处理栈顶帧。
@@ -245,6 +266,16 @@ func (r *runner) emitPrivate(eventType model.EventType, to []string, data model.
 //
 // prompt_id 由 Game.PromptSeq 单调生成 pr-<N>，禁止随机（docs/READING.md）。
 func (r *runner) pushPrompt(kind model.PromptKind, player, text string, options []model.Option, ctx model.PromptContext) *model.Pending {
+	switch ctx.Ability {
+	case content.AbilitySakuyaEternalMeek:
+		ctx.Effect = r.abilityParams["option"]
+	case content.AbilityReimuDreamSeal, content.AbilitySanaeMiracleFruit, content.AbilityKomachiHiganRetour:
+		if _, frame, ok := r.currentAttackFrame(); ok && frame.Player == player {
+			ctx.Targets = frame.Targets
+			ctx.AttackAll = frame.Mode == attackModeEquipmentAll
+			ctx.D4, ctx.D6, ctx.Amount = frame.D4, frame.D6, frame.Amount
+		}
+	}
 	r.game.PromptSeq++
 	pending := &model.Pending{
 		ID:      fmt.Sprintf("pr-%d", r.game.PromptSeq),
@@ -344,7 +375,7 @@ func (r *runner) applyDamage(target string, amount int, cause, by string, d4, d6
 	}
 	r.emit(model.EventDamage, model.VisibilityPublic, nil, data)
 	r.recordEirinMirror("damage", target, amount, by, cause)
-	if cause == model.CauseAttack && amount > 0 {
+	if cause == model.CauseAttack && amount > 0 && target != by {
 		r.markAttackDamage(by)
 	}
 	r.checkForcedReveal()
@@ -360,18 +391,12 @@ func (r *runner) effectiveDamage(target *model.Player, amount int, cause string)
 		return 0
 	}
 	if cause == model.CauseAttack {
-		if target.AttackImmuneUntilMove {
-			return 0
-		}
-		amount += r.engine.content.EquipmentDamageTaken(target)
+		return rules.AttackTaken(amount, r.engine.content.EquipmentDamageTaken(target), target.AttackImmuneUntilMove)
 	}
 	if cause == model.CauseCard && target.HasEquipment(model.CardOfferingBox) {
 		if card, ok := r.engine.content.Card(r.cardID); ok && card.Deck == model.DeckMoriya {
 			return 0
 		}
-	}
-	if amount < 0 {
-		return 0
 	}
 	return amount
 }
@@ -409,7 +434,6 @@ func (r *runner) stepDamage() (frameStatus, error) {
 	if err != nil {
 		return frameWaiting, err
 	}
-	r.checkForcedReveal()
 
 	// 妖梦只有在实际受到攻击伤害且未进入濒死状态时才能反击。
 	if dealt > 0 && r.canCounter(frame) {
@@ -426,40 +450,32 @@ func (r *runner) stepDamage() (frameStatus, error) {
 	return frameBusy, nil
 }
 
-// markAttackDamage 标记最近一层对应攻击帧实际造成过伤害。
+// markAttackDamage 每个实际受伤的其他目标在所属攻击帧上计一次。
 func (r *runner) markAttackDamage(attacker string) {
 	for i := len(r.game.Stack) - 1; i >= 0; i-- {
 		frame := &r.game.Stack[i]
 		if frame.Kind == model.FrameAttack && frame.Player == attacker {
-			frame.Triggered = true
+			frame.DamagedTargets++
 			return
 		}
 	}
 }
 
-// applyVampireFantasy 在整次攻击至少造成一次伤害后回复一次。
-func (r *runner) applyVampireFantasy(frame model.Frame) {
-	if !frame.Triggered {
-		return
+// applyVampireFantasy 等全部目标、反击与死亡处理完毕，按命中人数一次回复。
+func (r *runner) applyVampireFantasy(frame model.Frame) error {
+	if frame.DamagedTargets == 0 {
+		return nil
 	}
 	attacker := playerByID(r.game, frame.Player)
-	if attacker == nil || !attacker.Alive ||
-		!r.hasAbility(attacker, content.AbilityRemiliaVampireFantasy) ||
-		!r.abilitiesUsable(attacker) {
-		return
+	if !r.abilitiesUsable(attacker) || !r.hasAbility(attacker, content.AbilityRemiliaVampireFantasy) {
+		return nil
 	}
-	if err := r.Heal(attacker.ID, vampireFantasyHeal, model.CauseAbility, attacker.ID); err != nil {
-		r.engine.logger.Error("vampire fantasy heal failed",
-			zap.String("game_id", r.game.ID),
-			zap.String("player_id", attacker.ID),
-			zap.Error(err),
-		)
-	}
+	return r.Heal(attacker.ID, vampireFantasyHeal*frame.DamagedTargets, model.CauseAbility, attacker.ID)
 }
 
 // canCounter 报告受害者是否可以对攻击者反击（妖梦「待宵反射卫星斩」）。
 func (r *runner) canCounter(frame model.Frame) bool {
-	if frame.Cause != model.CauseAttack || frame.By == "" {
+	if frame.Cause != model.CauseAttack || frame.By == "" || frame.By == frame.Player {
 		return false
 	}
 	victim := playerByID(r.game, frame.Player)
@@ -859,7 +875,7 @@ func (r *runner) drawCard(deck model.DeckID) (model.Card, error) {
 		if r.game.Ruleset.NoDeckRefill || len(d.Discard) == 0 {
 			return model.Card{}, fmt.Errorf("engine: draw %q: %w", deck, ErrDeckEmpty)
 		}
-		d.Cards = append([]string(nil), d.Discard...)
+		d.Cards = d.Discard
 		d.Discard = nil
 		r.rng.Shuffle(len(d.Cards), func(i, j int) { d.Cards[i], d.Cards[j] = d.Cards[j], d.Cards[i] })
 	}
@@ -1057,11 +1073,7 @@ func (r *runner) ShowRoleTo(player, viewer string) error {
 	if target == nil {
 		return fmt.Errorf("engine: show role: unknown player %q: %w", player, ErrIllegalAction)
 	}
-	recipients := []string{viewer}
-	if viewer != player {
-		recipients = append(recipients, player)
-	}
-	r.emitPrivate(model.EventRevealed, recipients, model.EventData{Player: player, Role: target.Role, By: viewer})
+	r.emitPrivate(model.EventRevealed, []string{viewer}, model.EventData{Player: player, Role: target.Role, By: viewer})
 	return nil
 }
 
@@ -1141,12 +1153,13 @@ func (r *runner) AskOption(owner, abilityID, target, text string, choices []cont
 	return nil
 }
 
-// AskPostRollOption 挂起掷骰后的效果选择；合法动作探测只公开发动入口，不展开随机结果。
-func (r *runner) AskPostRollOption(owner, abilityID, text string, choices []content.AbilityOption) error {
+// AskPostRollOption 把已公开的真实骰目与后续选择绑定。
+func (r *runner) AskPostRollOption(owner, abilityID string, d4, d6 int, text string, choices []content.AbilityOption) error {
 	if err := r.AskOption(owner, abilityID, "", text, choices); err != nil {
 		return err
 	}
-	r.game.Pending.Context.Reason = "post_roll"
+	ctx := &r.game.Pending.Context
+	ctx.Reason, ctx.D4, ctx.D6 = postRoll, d4, d6
 	return nil
 }
 
@@ -1165,13 +1178,14 @@ func (r *runner) AskDice(owner, abilityID string, d4, d6 int) error {
 			options = append(options, diceOption(model.DieD6, face, fmt.Sprintf("把六面骰改为 %d", face)))
 		}
 	}
-	r.pushPrompt(model.PromptChooseDice, owner, "选择一颗骰子与目标点数", options,
+	pending := r.pushPrompt(model.PromptChooseDice, owner, "选择一颗骰子与目标点数", options,
 		model.PromptContext{
 			Ability: abilityID,
 			Params:  cloneStringMap(r.abilityParams),
 			D4:      d4,
 			D6:      d6,
 		})
+	pending.AllowPass = true
 	return nil
 }
 

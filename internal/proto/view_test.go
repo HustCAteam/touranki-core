@@ -13,6 +13,7 @@ import (
 	"touranki-core/internal/engine"
 	"touranki-core/internal/model"
 	"touranki-core/internal/proto"
+	"touranki-core/internal/rng"
 )
 
 // buildGame 建立一局 3 人对局并开始，返回对局与内容集合。
@@ -27,11 +28,10 @@ func buildGame(t *testing.T, seed int64) (*model.Game, *content.Set) {
 		{ID: "p-3", Name: "C", Seat: 2},
 	}
 	g, err := e.Create(engine.CreateSpec{
-		GameID:       "g-1",
-		Players:      players,
-		Ruleset:      model.Ruleset{Mode: model.ModeNormal, Abilities: true},
-		Seed:         seed,
-		SeedProvided: true,
+		GameID:  "g-1",
+		Players: players,
+		Ruleset: model.Ruleset{Mode: model.ModeNormal, Abilities: true},
+		RNG:     rng.New(seed).State(),
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -358,51 +358,34 @@ func TestView_PlayerViewerPrivateEvents(t *testing.T) {
 // TestView_AbilityUsable 验证 abilities[].usable 的时机窗口（docs/engine.md）。
 func TestView_AbilityUsable(t *testing.T) {
 	g, set := buildGame(t, 321)
-	// 把当前回合玩家设为已公开的魔理沙，停在 turn_start 步骤。
-	turn := g.Turn.Player
-	for _, p := range g.Players {
-		if p.ID == turn {
-			p.Role = model.RoleMarisa
-			p.Revealed = true
-		}
-	}
-	g.Turn.Step = model.StepTurnStart
-
-	_, views, _ := proto.Build(g, set, proto.ViewOptions{Viewer: turn})
-	view, ok := views[turn]
-	if !ok {
-		t.Fatalf("view for %q missing", turn)
-	}
-	for _, ability := range view.Private.Abilities {
-		if ability.ID != content.AbilityMarisaMasterSpark {
-			continue
-		}
-		if !ability.Usable {
-			t.Error("master spark must be usable at own turn_start step")
-		}
-	}
-
-	// 离开 turn_start 步骤后不再可用。
-	g.Turn.Step = model.StepMove
-	_, views, _ = proto.Build(g, set, proto.ViewOptions{Viewer: turn})
-	for _, ability := range views[turn].Private.Abilities {
-		if ability.ID == content.AbilityMarisaMasterSpark && ability.Usable {
-			t.Error("master spark must not be usable outside turn_start step")
-		}
-	}
-
-	// 未公开的玩家不能用能力（鵺例外）。
-	for _, p := range g.Players {
-		if p.ID != turn {
-			p.Role = model.RoleMarisa
-			p.Revealed = false
-			_, views, _ = proto.Build(g, set, proto.ViewOptions{Viewer: p.ID})
+	p := g.Players[0]
+	g.Turn.Player = p.ID
+	for _, tt := range []struct {
+		name, role, ability       string
+		step                      model.Step
+		revealed, enabled, usable bool
+	}{
+		{"marisa_turn_start", model.RoleMarisa, content.AbilityMarisaMasterSpark, model.StepTurnStart, true, true, true},
+		{"marisa_after_start", model.RoleMarisa, content.AbilityMarisaMasterSpark, model.StepMove, true, true, false},
+		{"marisa_hidden", model.RoleMarisa, content.AbilityMarisaMasterSpark, model.StepTurnStart, false, true, false},
+		{"nue_hidden", model.RoleNue, content.AbilityNueRyuujiBow, model.StepMove, false, true, false},
+		{"nue_revealed", model.RoleNue, content.AbilityNueRyuujiBow, model.StepMove, true, true, true},
+		{"nue_disabled", model.RoleNue, content.AbilityNueRyuujiBow, model.StepMove, true, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p.Role, p.Revealed = tt.role, tt.revealed
+			g.Turn.Step, g.Ruleset.Abilities = tt.step, tt.enabled
+			_, views, _ := proto.Build(g, set, proto.ViewOptions{Viewer: p.ID})
 			for _, ability := range views[p.ID].Private.Abilities {
-				if ability.Usable {
-					t.Errorf("hidden %s must not be usable", ability.ID)
+				if ability.ID == tt.ability {
+					if ability.Usable != tt.usable {
+						t.Errorf("%s usable=%v, want %v", tt.ability, ability.Usable, tt.usable)
+					}
+					return
 				}
 			}
-		}
+			t.Fatalf("missing private ability %s", tt.ability)
+		})
 	}
 }
 
@@ -464,11 +447,16 @@ func TestPending_ValueTypes(t *testing.T) {
 // 仅 pending.player（或广播模式）可见，其他玩家视角与观战必须省略。
 func TestPending_PrivateInfoVisibility(t *testing.T) {
 	pending := &model.Pending{
-		ID:     "pr-3",
-		Player: "p-1",
-		Kind:   model.PromptKleinResolve,
-		Text:   "命莲寺卡：请按卡片指示处理",
+		ID:        "pr-3",
+		Player:    "p-1",
+		Kind:      model.PromptKleinResolve,
+		Text:      "命莲寺卡：请按卡片指示处理",
+		Options:   []model.Option{{Value: model.OptionValue{Str: "obey"}, Label: "private option"}},
+		AllowPass: true,
 		Context: model.PromptContext{
+			Params:  map[string]string{"secret": "internal"},
+			Handler: "server-only",
+			Reason:  "card_effect", Effect: "damage", Amount: 3, Player: "p-2", Targets: []string{"p-2", "p-3"}, AttackAll: true,
 			Ability: "reimu_dream_seal",
 			D4:      2,
 			D6:      5,
@@ -499,6 +487,17 @@ func TestPending_PrivateInfoVisibility(t *testing.T) {
 			}
 			if got := built.Context != nil; got != tt.want {
 				t.Errorf("viewer %q context = %v, want %v", tt.viewer, got, tt.want)
+			}
+			if tt.want {
+				if built.Text == "" || len(built.Options) != 1 || !built.AllowPass || built.Context.Amount != 3 || !built.Context.AttackAll || len(built.Context.Targets) != 2 {
+					t.Fatal("missing known prompt details")
+				}
+			} else if built.Text != "" || built.Options == nil || len(built.Options) != 0 || built.AllowPass {
+				t.Fatal("disclosed another player's prompt")
+			}
+			raw, err := json.Marshal(built)
+			if err != nil || strings.Contains(string(raw), "internal") || strings.Contains(string(raw), "server-only") {
+				t.Fatal("private handler context leaked")
 			}
 			if tt.want && (built.Context.Ability != "reimu_dream_seal" || built.Context.D4 != 2 || built.Context.D6 != 5) {
 				t.Errorf("context lacks the source ability and dice: %+v", built.Context)

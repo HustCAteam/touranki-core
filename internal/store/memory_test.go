@@ -157,9 +157,6 @@ func TestMemory_ConcurrentDistinctGames(t *testing.T) {
 func TestMemory_ConcurrentSameGame(t *testing.T) {
 	ctx := context.Background()
 	memory := store.NewMemory()
-	if err := memory.Save(ctx, newGame("g-1", 0)); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
 
 	const workers = 8
 	var wg sync.WaitGroup
@@ -172,10 +169,16 @@ func TestMemory_ConcurrentSameGame(t *testing.T) {
 					t.Errorf("Save: %v", err)
 					return
 				}
-				if _, err := memory.Load(ctx, "g-1"); err != nil {
+				snapshot, err := memory.Load(ctx, "g-1")
+				if err != nil {
 					t.Errorf("Load: %v", err)
 					return
 				}
+				if snapshot.Seq != int64(snapshot.Players[0].Damage) {
+					t.Errorf("inconsistent snapshot: seq=%d damage=%d", snapshot.Seq, snapshot.Players[0].Damage)
+					return
+				}
+				snapshot.Players[0].Damage = -1
 			}
 		}(i)
 	}
@@ -187,6 +190,46 @@ func TestMemory_ConcurrentSameGame(t *testing.T) {
 	}
 	if got := loaded.Players[0].Damage; got < 0 || got >= workers {
 		t.Errorf("final damage = %d, want one of the saved values 0..%d", got, workers-1)
+	}
+}
+
+func TestMemory_ConcurrentDeleteAndPublish(t *testing.T) {
+	ctx := t.Context()
+	memory := store.NewMemory()
+	for version := 1; version <= 32; version++ {
+		previous := newGame("g-1", version-1)
+		if err := memory.Save(ctx, previous); err != nil {
+			t.Fatalf("Save previous: %v", err)
+		}
+		game := newGame("g-1", version)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			<-start
+			if err := memory.Save(ctx, game); err != nil {
+				t.Errorf("Save: %v", err)
+			}
+		})
+		wg.Go(func() {
+			<-start
+			if err := memory.Delete(ctx, game.ID); err != nil {
+				t.Errorf("Delete: %v", err)
+			}
+		})
+		close(start)
+		snapshot, err := memory.Load(ctx, game.ID)
+		wg.Wait()
+
+		// 读取可能在发布或删除的任一侧，只能看见完整快照或不存在。
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("Load while deleting and saving: %v", err)
+		}
+		if !reflect.DeepEqual(snapshot, previous) && !reflect.DeepEqual(snapshot, game) {
+			t.Fatalf("invalid snapshot at version %d: %+v", version, snapshot)
+		}
 	}
 }
 

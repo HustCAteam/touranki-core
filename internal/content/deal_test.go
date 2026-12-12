@@ -2,11 +2,13 @@ package content_test
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 
 	"touranki-core/internal/content"
 	"touranki-core/internal/model"
+	"touranki-core/internal/rng"
 )
 
 func TestDealCounts(t *testing.T) {
@@ -41,117 +43,140 @@ func TestDealCounts(t *testing.T) {
 	}
 }
 
-func TestDealPool_Normal(t *testing.T) {
+func TestDealPool(t *testing.T) {
 	roles := content.Roles()
-
 	for players := 3; players <= 8; players++ {
 		t.Run(strconv.Itoa(players), func(t *testing.T) {
-			pool, err := content.DealPool(roles, players, false)
-			if err != nil {
-				t.Fatalf("DealPool(%d): %v", players, err)
-			}
-			if len(pool) != players {
-				t.Fatalf("pool size = %d, want %d (%v)", len(pool), players, pool)
-			}
-
-			counts := campCounts(roles, pool)
 			boss, jiki, yajiuma, _ := content.DealCounts(players)
-			if counts[model.CampBoss] != boss || counts[model.CampJiki] != jiki || counts[model.CampYajiuma] != yajiuma {
-				t.Errorf("pool camp counts = %v, want %d/%d/%d", counts, boss, jiki, yajiuma)
-			}
-
-			if players <= 4 {
-				for _, id := range []string{model.RoleKomachi, model.RoleEirin} {
-					if contains(pool, id) {
-						t.Errorf("pool must exclude %q for %d players: %v", id, players, pool)
-					}
+			for _, hard := range []bool{false, true} {
+				pool, err := content.DealPool(roles, players, hard, rng.New(42))
+				if err != nil {
+					t.Fatalf("DealPool(hard=%v): %v", hard, err)
+				}
+				wantYajiuma := yajiuma
+				if hard {
+					wantYajiuma++
+				}
+				if len(pool) != boss+jiki+wantYajiuma || duplicates(pool) {
+					t.Fatalf("hard=%v: wrong size or duplicate roles: %v", hard, pool)
+				}
+				counts := campCounts(roles, pool)
+				if counts[model.CampBoss] != boss || counts[model.CampJiki] != jiki || counts[model.CampYajiuma] != wantYajiuma {
+					t.Errorf("hard=%v: camp counts = %v, want %d/%d/%d", hard, counts, boss, jiki, wantYajiuma)
+				}
+				if players <= 4 && (slices.Contains(pool, model.RoleKomachi) || slices.Contains(pool, model.RoleEirin)) {
+					t.Errorf("hard=%v: dealt an excluded role: %v", hard, pool)
 				}
 			}
-			if duplicates(pool) {
-				t.Errorf("pool has duplicate roles: %v", pool)
-			}
 		})
 	}
 }
 
-func TestDealPool_Hard(t *testing.T) {
-	roles := content.Roles()
+// 每一步指定候选数和抽取下标；只有一个候选时不应再抽。
+type poolScript struct {
+	t     *testing.T
+	draws [][2]int
+}
 
-	for players := 3; players <= 8; players++ {
+func (s *poolScript) Intn(n int) int {
+	s.t.Helper()
+	if len(s.draws) == 0 || s.draws[0][0] != n {
+		s.t.Fatalf("unexpected Intn(%d), remaining (bound, index) draws: %v", n, s.draws)
+	}
+	index := s.draws[0][1]
+	s.draws = s.draws[1:]
+	return index
+}
+
+func roleSubset(ids ...string) map[string]model.Role {
+	all := content.Roles()
+	roles := make(map[string]model.Role, len(ids))
+	for _, id := range ids {
+		roles[id] = all[id]
+	}
+	return roles
+}
+
+func TestDealPool_OrderedSamples(t *testing.T) {
+	// 普通四人和困难三人都从三个合法候选中抽两张；六条等概率路径应覆盖六种有序结果。
+	roles := roleSubset(model.RoleRemilia, model.RoleReimu, model.RoleKomachi, model.RoleEirin,
+		model.RoleCirno, model.RoleKaguya, model.RoleParsee)
+	for _, players := range []int{3, 4} {
 		t.Run(strconv.Itoa(players), func(t *testing.T) {
-			pool, err := content.DealPool(roles, players, true)
-			if err != nil {
-				t.Fatalf("DealPool(%d, hard): %v", players, err)
-			}
-			if len(pool) != players+1 {
-				t.Fatalf("hard pool size = %d, want %d (%v)", len(pool), players+1, pool)
-			}
-			if duplicates(pool) {
-				t.Errorf("pool has duplicate roles: %v", pool)
+			seen := map[[2]string]bool{}
+			for i := range 3 {
+				for j := range 2 {
+					source := &poolScript{t, [][2]int{{3, i}, {2, j}}}
+					pool, err := content.DealPool(roles, players, players == 3, source)
+					if err != nil || len(source.draws) != 0 || len(pool) != 4 || pool[0] != model.RoleRemilia || pool[1] != model.RoleReimu {
+						t.Fatalf("draws %d/%d: pool = %v, err = %v, unused draws = %v", i, j, pool, err, source.draws)
+					}
+					pair := [2]string{pool[2], pool[3]}
+					for _, id := range pair {
+						if roles[id].Camp != model.CampYajiuma || id == model.RoleKomachi || id == model.RoleEirin {
+							t.Fatalf("draws %d/%d: ineligible role %q", i, j, id)
+						}
+					}
+					if pair[0] == pair[1] || seen[pair] {
+						t.Fatalf("draws %d/%d: repeated role or ordered sample %v", i, j, pair)
+					}
+					seen[pair] = true
+				}
 			}
 		})
-	}
-}
-
-func TestDealPool_Errors(t *testing.T) {
-	if _, err := content.DealPool(content.Roles(), 2, false); !errors.Is(err, content.ErrPlayerCount) {
-		t.Errorf("DealPool(2) error = %v, want ErrPlayerCount", err)
-	}
-
-	small := map[string]model.Role{
-		model.RoleReimu: {ID: model.RoleReimu, Camp: model.CampJiki, HP: 11},
-	}
-	if _, err := content.DealPool(small, 3, false); !errors.Is(err, content.ErrInsufficientRoles) {
-		t.Errorf("DealPool(tiny) error = %v, want ErrInsufficientRoles", err)
 	}
 }
 
 func TestLunaticPool(t *testing.T) {
-	grouped := content.RolesByCamp(content.Roles())
+	// 三人局去掉小町后，第三张可以是另一个 BOSS、另一个自机或永琳。
+	roles := roleSubset(model.RoleRemilia, model.RoleYuyuko, model.RoleReimu, model.RoleYoumu, model.RoleEirin, model.RoleKomachi)
+	grouped := content.RolesByCamp(roles)
 	boss, jiki := grouped[model.CampBoss], grouped[model.CampJiki]
-	others := append(append([]string{}, grouped[model.CampJiki][1:]...), grouped[model.CampYajiuma]...)
+	for b := range 2 {
+		for j := range 2 {
+			remaining := []string{boss[1-b], jiki[1-j], model.RoleEirin}
+			for k, want := range remaining {
+				source := &poolScript{t, [][2]int{{2, b}, {2, j}, {3, k}}}
+				pool, err := content.LunaticPool(roles, 3, source)
+				if err != nil || len(source.draws) != 0 || !slices.Equal(pool, []string{boss[b], jiki[j], want}) {
+					t.Fatalf("draws %d/%d/%d: pool = %v, err = %v, unused draws = %v", b, j, k, pool, err, source.draws)
+				}
+			}
+		}
+	}
+}
 
-	t.Run("five_players", func(t *testing.T) {
-		pool, err := content.LunaticPool(boss, jiki, others, 5)
-		if err != nil {
-			t.Fatalf("LunaticPool(5): %v", err)
+func TestDealPool_Errors(t *testing.T) {
+	for _, players := range []int{2, 9} {
+		if _, err := content.DealPool(nil, players, false, &poolScript{t: t}); !errors.Is(err, content.ErrPlayerCount) {
+			t.Errorf("DealPool(%d) error = %v, want ErrPlayerCount", players, err)
 		}
-		if len(pool) != 5 {
-			t.Fatalf("pool = %v, want 5 entries", pool)
+		if _, err := content.LunaticPool(nil, players, &poolScript{t: t}); !errors.Is(err, content.ErrPlayerCount) {
+			t.Errorf("LunaticPool(%d) error = %v, want ErrPlayerCount", players, err)
 		}
-		if pool[0] != boss[0] {
-			t.Errorf("pool[0] = %q, want the boss %q", pool[0], boss[0])
-		}
-		if pool[1] != jiki[0] {
-			t.Errorf("pool[1] = %q, want the jiki %q", pool[1], jiki[0])
-		}
-	})
+	}
 
-	t.Run("three_players_exclude_komachi", func(t *testing.T) {
-		manyOthers := append(append([]string{}, others...), model.RoleKomachi)
-		pool, err := content.LunaticPool(boss, jiki, manyOthers, 3)
-		if err != nil {
-			t.Fatalf("LunaticPool(3): %v", err)
-		}
-		if len(pool) != 3 {
-			t.Fatalf("pool = %v, want 3 entries", pool)
-		}
-	})
-
-	t.Run("not_enough_roles", func(t *testing.T) {
-		if _, err := content.LunaticPool(boss, jiki, nil, 5); !errors.Is(err, content.ErrInsufficientRoles) {
-			t.Errorf("LunaticPool error = %v, want ErrInsufficientRoles", err)
-		}
-		if _, err := content.LunaticPool(nil, nil, others, 5); !errors.Is(err, content.ErrInsufficientRoles) {
-			t.Errorf("LunaticPool(no boss) error = %v, want ErrInsufficientRoles", err)
-		}
-	})
-
-	t.Run("bad_player_count", func(t *testing.T) {
-		if _, err := content.LunaticPool(boss, jiki, others, 9); !errors.Is(err, content.ErrPlayerCount) {
-			t.Errorf("LunaticPool(9) error = %v, want ErrPlayerCount", err)
-		}
-	})
+	for name, roles := range map[string]map[string]model.Role{
+		"no_boss":       roleSubset(model.RoleReimu, model.RoleKaguya, model.RoleCirno),
+		"no_jiki":       roleSubset(model.RoleRemilia, model.RoleKaguya, model.RoleCirno),
+		"excluded_only": roleSubset(model.RoleRemilia, model.RoleReimu, model.RoleKomachi),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := content.DealPool(roles, 3, false, &poolScript{t: t}); !errors.Is(err, content.ErrInsufficientRoles) {
+				t.Errorf("DealPool error = %v, want ErrInsufficientRoles", err)
+			}
+			if _, err := content.LunaticPool(roles, 3, &poolScript{t: t}); !errors.Is(err, content.ErrInsufficientRoles) {
+				t.Errorf("LunaticPool error = %v, want ErrInsufficientRoles", err)
+			}
+		})
+	}
+	roles := roleSubset(model.RoleRemilia, model.RoleReimu, model.RoleKaguya, model.RoleCirno)
+	if _, err := content.DealPool(roles, 4, true, &poolScript{t: t}); !errors.Is(err, content.ErrInsufficientRoles) {
+		t.Errorf("DealPool(short hard pool) error = %v, want ErrInsufficientRoles", err)
+	}
+	if _, err := content.LunaticPool(roles, 5, &poolScript{t: t}); !errors.Is(err, content.ErrInsufficientRoles) {
+		t.Errorf("LunaticPool(short mixed pool) error = %v, want ErrInsufficientRoles", err)
+	}
 }
 
 func TestExcludeRoles(t *testing.T) {
@@ -174,16 +199,6 @@ func campCounts(roles map[string]model.Role, ids []string) map[model.Camp]int {
 	return counts
 }
 
-// contains 报告 ids 中是否包含 target。
-func contains(ids []string, target string) bool {
-	for _, id := range ids {
-		if id == target {
-			return true
-		}
-	}
-	return false
-}
-
 // duplicates 报告 ids 中是否存在重复项。
 func duplicates(ids []string) bool {
 	seen := make(map[string]bool, len(ids))
@@ -194,17 +209,4 @@ func duplicates(ids []string) bool {
 		seen[id] = true
 	}
 	return false
-}
-
-// itoa 把整数转成十进制字符串，供子测试命名使用。
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	digits := ""
-	for n > 0 {
-		digits = string(rune('0'+n%10)) + digits
-		n /= 10
-	}
-	return digits
 }

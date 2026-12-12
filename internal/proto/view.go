@@ -5,10 +5,11 @@ import (
 	"touranki-core/internal/model"
 )
 
-// View 是单个玩家的自包含视图（docs/engine.md）：Server 直接转发即可。
+// View 是单个玩家的视图。广播时 Server 按本批原始事件下标应用替换项，不转发替换表。
 type View struct {
-	Public  State   `json:"public"`
-	Private Private `json:"private"`
+	Public         State         `json:"public"`
+	Private        Private       `json:"private"`
+	EventOverrides map[int]Event `json:"event_overrides,omitempty"`
 }
 
 // Private 是玩家私有信息。
@@ -100,7 +101,7 @@ func Build(g *model.Game, set *content.Set, opts ViewOptions) (State, map[string
 			}
 			views[p.ID] = View{Public: state, Private: buildPrivate(g, set, p)}
 		}
-		events = BuildEvents(g, opts.SinceSeq, EventsAll)
+		events = projectEvents(g, opts.SinceSeq, EventsAll, "", views)
 	case findPlayer(g, opts.Viewer) != nil:
 		viewer := findPlayer(g, opts.Viewer)
 		views[opts.Viewer] = View{Public: state, Private: buildPrivate(g, set, viewer)}
@@ -114,17 +115,7 @@ func Build(g *model.Game, set *content.Set, opts ViewOptions) (State, map[string
 
 // BuildEventsVisibleTo 过滤出某玩家可见的事件：公开事件 + to 含该玩家的事件（docs/engine.md）。
 func BuildEventsVisibleTo(g *model.Game, sinceSeq int64, playerID string) []Event {
-	events := make([]Event, 0, len(g.Events))
-	for _, event := range g.Events {
-		if event.Seq <= sinceSeq {
-			continue
-		}
-		if !eventVisible(event, EventsVisibleTo, playerID) {
-			continue
-		}
-		events = append(events, buildEvent(event))
-	}
-	return events
+	return projectEvents(g, sinceSeq, EventsVisibleTo, playerID, nil)
 }
 
 // buildPrivate 组装一名玩家的私有信息。
@@ -147,7 +138,7 @@ func buildPrivate(g *model.Game, set *content.Set, p *model.Player) Private {
 			Name:         role.Name,
 			Camp:         string(role.Camp),
 			HP:           role.HP,
-			WinCondition: content.WinConditionText(role.ID, g.Ruleset, len(g.Players)),
+			WinCondition: content.PlayerWinConditionText(g, p),
 			Revealed:     p.Revealed,
 		}
 	}

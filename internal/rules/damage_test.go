@@ -13,7 +13,7 @@ func TestDamage(t *testing.T) {
 		d6   int
 		want int
 	}{
-		{name: "same_dice_fails", d4: 4, d6: 4, want: 0},
+		{name: "same_dice_zero_base", d4: 4, d6: 4, want: 0},
 		{name: "d6_bigger", d4: 2, d6: 5, want: 3},
 		{name: "d4_bigger", d4: 6, d6: 1, want: 5},
 		{name: "minimal_diff", d4: 3, d6: 4, want: 1},
@@ -37,6 +37,7 @@ func TestApplyBonus(t *testing.T) {
 		want   int
 	}{
 		{name: "no_bonus", damage: 3, bonus: 0, want: 3},
+		{name: "same_dice_stacked", damage: rules.Damage(3, 3), bonus: 3, want: 3},
 		{name: "single_equipment", damage: 3, bonus: 1, want: 4},
 		{name: "stacked_equipment", damage: 3, bonus: 3, want: 6},
 		{name: "negative_modifier", damage: 2, bonus: -1, want: 1},

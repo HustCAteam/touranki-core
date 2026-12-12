@@ -12,7 +12,6 @@ import (
 var winConditionTexts = map[string]string{
 	model.RoleCirno:   "活到游戏结束",
 	model.RoleKaguya:  "持有 4 件以上装备品",
-	model.RoleKomachi: "至少三分之一玩家死亡后，以自己的攻击使任意角色死亡",
 	model.RoleEirin:   "你右手边的玩家获胜",
 	model.RoleKanako:  "以自己的攻击使最大 HP 13 以上的角色死亡，或游戏结束时位于守矢神社",
 	model.RoleParsee:  "你最先死亡，或存活到场上只剩 2 人",
@@ -40,10 +39,21 @@ func WinConditionText(roleID string, rs model.Ruleset, playerCount int) string {
 	switch roleID {
 	case model.RoleKaguya:
 		if rs.HimeKomeApplies(playerCount) {
-			return "持有 3 种以上的装备品"
+			return "持有 3 件以上装备品"
 		}
 	case model.RoleKomachi:
+		if rs.HimeKomeApplies(playerCount) {
+			return "以自己的攻击使至少 2 名角色死亡"
+		}
 		return fmt.Sprintf("至少 %d 名角色死亡后，以自己的攻击使任意角色死亡", playerCount/3)
 	}
 	return winConditionTexts[roleID]
+}
+
+// PlayerWinConditionText 在角色原有条件上计入本局已发动的能力。
+func PlayerWinConditionText(g *model.Game, p *model.Player) string {
+	if p.Role == model.RoleEirin && p.Uses(model.AbilityEirinChuutenNoTenchi) > 0 {
+		return "你左手边的玩家获胜"
+	}
+	return WinConditionText(p.Role, g.Ruleset, len(g.Players))
 }

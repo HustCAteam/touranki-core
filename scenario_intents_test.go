@@ -208,7 +208,7 @@ func scenarioIntents() []scenarioIntent {
 		},
 		{
 			name:    "s08_attack_out_of_range",
-			comment: "射程内无合法目标 → ILLEGAL_ACTION，且状态未被改变",
+			comment: "指定射程外目标 → ILLEGAL_ACTION，且状态未被改变",
 			check: func(inputs, outputs []scenarioRow) string {
 				index := indexOfAction(inputs, "attack")
 				if index < 0 {
@@ -235,39 +235,30 @@ func scenarioIntents() []scenarioIntent {
 		},
 		{
 			name:    "s10_klein_lie",
-			comment: "鵺宣言「什么都不会发生」→ 无视本应造成伤害的命莲寺指示",
-			check: func(inputs, outputs []scenarioRow) string {
-				if reason := kleinDeclared("nothing", false)(inputs, outputs); reason != "" {
-					return reason
-				}
-				resolved := lastEvent(outputs, "klein_resolved")
-				receiver := dataString(resolved, "player")
-				for _, output := range outputs {
-					view, ok := viewsOf(output)[receiver]
-					if !ok {
-						continue
-					}
-					private, _ := view["private"].(map[string]any)
-					role, _ := private["role_card"].(map[string]any)
-					if role["id"] == "nue" {
-						return ""
-					}
-				}
-				return fmt.Sprintf("宣言者 %q 不是鵺", receiver)
-			},
+			comment: "暗置鵺宣言「什么都不会发生」→ 无视本应造成伤害的命莲寺指示",
+			check:   kleinDeclared("nothing", false),
 		},
 		{
 			name:    "s20_short_time_round",
 			comment: "时间缩短：每位玩家各用一次命莲寺卡，之后才进入正式回合",
 			check: func(inputs, outputs []scenarioRow) string {
-				resolved := countEvents(outputs, "klein_resolved")
-				if resolved < 6 {
-					return fmt.Sprintf("只结算了 %d 张命莲寺卡, want >= 6", resolved)
+				receivers := make(map[string]bool)
+				for _, event := range eventsOf(outputs[len(outputs)-1]) {
+					switch event["type"] {
+					case "klein_resolved":
+						player := dataString(event, "player")
+						if player == "" || receivers[player] {
+							return fmt.Sprintf("收卡者缺失或重复：%q", player)
+						}
+						receivers[player] = true
+					case "turn_started":
+						if len(receivers) != 6 {
+							return fmt.Sprintf("正式回合前只有 %d 人结算了命莲寺卡, want 6", len(receivers))
+						}
+						return ""
+					}
 				}
-				if !hasEvent(outputs, "turn_started") {
-					return "时间缩短之后没有进入正式回合"
-				}
-				return ""
+				return "时间缩短之后没有进入正式回合"
 			},
 		},
 		{
@@ -279,6 +270,13 @@ func scenarioIntents() []scenarioIntent {
 					action, _ := row["action"].(map[string]any)
 					if action["type"] != "ability" {
 						continue
+					}
+					player, _ := row["from"].(string)
+					before := outputs[index-1]
+					role := dig(before, "views", player, "private", "role_card")
+					turn := dig(before, "state", "turn")
+					if role["id"] != "marisa" || role["revealed"] != (checked > 0) || turn["player"] != player || turn["step"] != "move" {
+						return fmt.Sprintf("第 %d 行不是魔理沙在自己的移动步骤按公开前后顺序尝试能力", index+1)
 					}
 					checked++
 					if code := errorCode(outputs[index]); code != "ILLEGAL_ACTION" {
@@ -298,30 +296,55 @@ func scenarioIntents() []scenarioIntent {
 			name:    "s25_privacy_views",
 			comment: "多视角查询：views 只含该 viewer、观战只有公开事件、命莲寺弃牌不可见",
 			check: func(inputs, outputs []scenarioRow) string {
+				play := indexOfAction(inputs, "play_card")
+				if play < 0 {
+					return "没有主动打出命莲寺手牌"
+				}
+				card := dig(inputs[play], "action")["card"]
 				for index, row := range inputs {
-					action, _ := row["action"].(map[string]any)
+					output := outputs[index]
+					if output["ok"] != true {
+						return fmt.Sprintf("第 %d 行失败：%s", index+1, errorCode(output))
+					}
+					deck := dig(output, "state", "decks", "kleinji")
+					if deck["discard_visible"] == true {
+						return "命莲寺的弃牌可见性应为 false"
+					}
+					action := dig(row, "action")
 					if action["type"] != "state" {
 						continue
 					}
 					viewer, _ := action["viewer"].(string)
-					views := viewsOf(outputs[index])
-					if viewer == "" || viewer == "p-9" {
+					views := viewsOf(output)
+					if viewer == "p-9" {
 						if len(views) != 0 {
-							return fmt.Sprintf("第 %d 行（viewer=%q）的 views 不为空", index, viewer)
+							return "观战者取得了私有视角"
 						}
+					} else if len(views) != 1 || views[viewer] == nil {
+						return fmt.Sprintf("第 %d 行的 views 应当只含 %q 自己", index+1, viewer)
+					}
+					if index < play {
 						continue
 					}
-					if len(views) != 1 {
-						return fmt.Sprintf("第 %d 行（viewer=%q）的 views 有 %d 个视角, want 1", index, viewer, len(views))
+					if deck["discard"] != float64(1) || deck["discard_visible"] != false || countEvents(outputs[:index+1], "klein_resolved") != 1 {
+						return fmt.Sprintf("%q 未看到一次宣言和一张暗置弃牌", viewer)
 					}
-					if _, ok := views[viewer]; !ok {
-						return fmt.Sprintf("第 %d 行的 views 里没有 %q 自己", index, viewer)
-					}
-				}
-				for _, output := range outputs {
-					decks := dig(output, "state", "decks", "kleinji")
-					if visible, ok := decks["discard_visible"].(bool); ok && visible {
-						return "命莲寺的弃牌可见性应为 false"
+					if viewer == "p-1" || viewer == "p-3" {
+						resolved := lastEvent(outputs[:index+1], "klein_resolved")
+						if dataString(resolved, "card_id") != card {
+							return fmt.Sprintf("当事人 %q 未看到结算卡号", viewer)
+						}
+					} else {
+						for _, event := range eventsOf(output) {
+							if event["type"] == "klein_resolved" {
+								if _, leaked := dig(event, "data")["card_id"]; leaked {
+									return fmt.Sprintf("旁人 %q 看到结算卡号", viewer)
+								}
+							}
+							if event["visibility"] != "public" {
+								return fmt.Sprintf("旁人 %q 看到私有事件 %v", viewer, event["type"])
+							}
+						}
 					}
 				}
 				return ""
@@ -382,6 +405,21 @@ func kleinDeclared(direction string, wantDamage bool) func(inputs, outputs []sce
 		}
 		if got := dataString(resolved, "direction"); got != direction {
 			return fmt.Sprintf("宣言 = %q, want %q", got, direction)
+		}
+		// S09/S10 让暗置鵺收到同一张对 BOSS 造成伤害的卡；仅宣言不同。
+		// 卡面取自交付时的当事人事件，而不是公开宣言。
+		receiver := dataString(resolved, "player")
+		prompt := indexOfAction(inputs, "play_card")
+		if prompt < 0 || prompt+1 >= len(outputs) {
+			return "缺少出牌和交付动作"
+		}
+		given := lastEvent(outputs[:prompt+2], "klein_given")
+		role := dig(outputs[prompt+1], "views", receiver, "private", "role_card")
+		if role["id"] != "nue" || role["revealed"] != false || dataString(given, "target") != receiver || dig(given, "data", "card")["id"] != "kleinji_a1" {
+			return "暗置鵺没有收到针对 BOSS 的命莲寺卡"
+		}
+		if dig(outputs[len(outputs)-1], "state", "decks", "kleinji")["discard"] != float64(1) {
+			return "结算后命莲寺卡未进入弃牌堆"
 		}
 		damage := lastEventWhere(outputs, "damage", func(data map[string]any) bool {
 			return data["cause"] == "card"

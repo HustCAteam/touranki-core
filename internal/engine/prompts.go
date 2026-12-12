@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"strconv"
 
+	"touranki-core/internal/content"
 	"touranki-core/internal/model"
 )
+
+const postRoll = "post_roll"
 
 // resolvePrompt 把玩家选定的选项落到对局状态上。
 //
@@ -18,7 +21,6 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 	case model.PromptChoosePlayer:
 		return r.applyChoosePlayer(pending, option)
 	case model.PromptChooseMode, model.PromptChooseDice, model.PromptChoosePlaceCard:
-		// 能力自己的选择（效果 / 骰子 / 场所卡）：映射规则统一在 abilityParams。
 		return r.execAbilityParams(pending, option)
 	case model.PromptKleinResolve:
 		return r.applyKleinResolve(pending, option)
@@ -45,6 +47,11 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 			return r.applyTakeAllLoot(pending, option)
 		case "eirin_mirror":
 			return r.applyEirinMirror(pending, option)
+		case kanakoReveal:
+			if *option.Value.Bool {
+				return r.Reveal(pending.Player)
+			}
+			return nil
 		case "kaguya_loot":
 			return r.applyKaguyaLootConfirm(pending, option)
 		default:
@@ -144,8 +151,15 @@ func cloneStringMap(src map[string]string) map[string]string {
 	return dst
 }
 
-// execAbilityParams 用共享的参数映射把一次回应交回它所属的能力 handler。
+// execAbilityParams 续接能力询问；已掷骰的效果不能重新进入发动入口。
 func (r *runner) execAbilityParams(pending *model.Pending, option model.Option) error {
+	ctx := &pending.Context
+	if ctx.Ability == content.AbilityUtsuhoNuclearRampage {
+		if pending.Kind != model.PromptChooseMode || ctx.Reason != postRoll || !r.canExecuteAbility(pending.Player, ctx.Ability) {
+			return fmt.Errorf("engine: nuclear rampage %q: %w", pending.ID, ErrIllegalAction)
+		}
+		return content.ResolveNuclearRampage(r, pending.Player, ctx.D4, ctx.D6, option.Value.Str)
+	}
 	params, ok := abilityParams(pending, option)
 	if !ok {
 		return fmt.Errorf("engine: ability params %q: %w", pending.ID, ErrInvalidOption)
@@ -167,9 +181,6 @@ func (r *runner) execAbilityParams(pending *model.Pending, option model.Option) 
 // 返回值：
 //   - map[string]string：回交 handler 的参数；无参数时为 nil。
 //   - bool：false 表示这次回应不构成能力调用（取值缺失，或这不是一次能力询问）。
-//
-// 注意事项：这是「选项 → 能力参数」的唯一映射：提交路径（applyChoosePlayer / execAbilityParams /
-// applyYesNo）与合法动作枚举的参数试跑（engine/legal.go）共用它，因此两边给出的参数形状必然一致。
 func abilityParams(pending *model.Pending, option model.Option) (map[string]string, bool) {
 	if pending.Context.Ability == "" {
 		return nil, false

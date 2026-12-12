@@ -3,8 +3,8 @@ package engine_test
 import (
 	"errors"
 	"testing"
-	"touranki-core/internal/content"
 
+	"touranki-core/internal/content"
 	"touranki-core/internal/engine"
 	"touranki-core/internal/model"
 )
@@ -76,6 +76,71 @@ func TestArea_EienteiDamageAndHeal(t *testing.T) {
 			t.Errorf("damage after heal = %v, want 2", heal.Data.After)
 		}
 	})
+}
+
+func TestArea_EienteiLethalDamageEndsGame(t *testing.T) {
+	e := newEngine()
+	g := prepareTurn(t, e, 2, 3, model.PlaceEientei, model.Ruleset{Mode: model.ModeNormal})
+	actor := g.Turn.Player
+	others := otherPlayers(g, actor)
+	victim := playerByID(g, others[0])
+	forceRole(g, actor, model.RoleReimu)
+	forceRole(g, others[1], model.RoleKaguya)
+	victim.Role, victim.Damage = model.RoleRemilia, 12
+
+	events := doOK(t, e, g, engine.Action{
+		Type: engine.ActionArea, From: actor, Place: model.PlaceEientei,
+		AreaMode: engine.AreaDamage, Target: victim.ID,
+	})
+	if victim.Alive || g.Phase != model.PhaseFinished || g.Result == nil || g.Result.Reason != model.ReasonBossAllDead {
+		t.Fatalf("victim alive=%t, phase=%s, result=%+v", victim.Alive, g.Phase, g.Result)
+	}
+	if died, ok := findEvent(events, model.EventDied); !ok || died.Data.Player != victim.ID || died.Data.Cause != model.CausePlace {
+		t.Fatalf("missing Eientei death: %v", eventTypes(events))
+	}
+	if _, ok := findEvent(events, model.EventTurnStarted, model.EventTurnEnded); ok {
+		t.Fatalf("advanced turn before finishing: %v", eventTypes(events))
+	}
+}
+
+func TestArea_EienteiMirrorResumesOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		accept bool
+	}{
+		{"decline", false},
+		{"copy_lethal_damage", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEngine()
+			g := prepareTurn(t, e, 2, 4, model.PlaceEientei, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+			actor := g.Turn.Player
+			others := otherPlayers(g, actor)
+			forceRole(g, actor, model.RoleReimu)
+			forceRole(g, others[0], model.RoleRemilia)
+			victim, eirin := playerByID(g, others[1]), playerByID(g, others[2])
+			victim.Role, victim.Damage = model.RoleKomachi, 10
+			eirin.Role, eirin.Revealed, eirin.Damage = model.RoleEirin, true, 7
+
+			doOK(t, e, g, engine.Action{
+				Type: engine.ActionArea, From: actor, Place: model.PlaceEientei,
+				AreaMode: engine.AreaDamage, Target: victim.ID,
+			})
+			if g.Pending == nil || g.Pending.Player != eirin.ID || g.Pending.Context.Reason != "eirin_mirror" {
+				t.Fatalf("pending = %+v, want Eirin's mirror", g.Pending)
+			}
+			doOK(t, e, g, engine.Action{
+				Type: engine.ActionRespond, From: eirin.ID, PromptID: g.Pending.ID, Value: model.OptionValue{Bool: &tc.accept},
+			})
+			if victim.Alive || victim.Damage != 12 || eirin.Alive == tc.accept {
+				t.Fatalf("victim alive=%t damage=%d, Eirin alive=%t", victim.Alive, victim.Damage, eirin.Alive)
+			}
+			if g.Pending != nil || g.Turn.Player != actor || g.Turn.Step != model.StepAttack {
+				t.Fatalf("turn=%+v pending=%+v, want original actor's attack", g.Turn, g.Pending)
+			}
+			doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: actor})
+		})
+	}
 }
 
 func TestArea_MagicForest(t *testing.T) {

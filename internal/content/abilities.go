@@ -122,7 +122,7 @@ func Abilities() map[string]AbilitySpec {
 		// BOSS（被动部分）。
 		AbilityRemiliaVampireFantasy: {
 			Usage:   UsageUnlimited,
-			Passive: true, // 以攻击造成伤害时自回 2（引擎伤害路径）
+			Passive: true, // 攻击结算后，每实际伤害一名其他玩家回复 2
 		},
 		AbilityYukariShinobi: {
 			Usage:   UsageUnlimited,
@@ -130,7 +130,7 @@ func Abilities() map[string]AbilitySpec {
 		},
 		AbilityNueUnknownSeed: {
 			Usage:   UsageUnlimited,
-			Passive: true, // 可不遵循命莲寺卡；未公开也可使用能力
+			Passive: true, // 即使未公开也可不遵循命莲寺卡，不放行其他技能
 		},
 	}
 }
@@ -138,6 +138,11 @@ func Abilities() map[string]AbilitySpec {
 // anyPlayerDead 报告是否已经有玩家退场（幽幽子「開花」的可用条件）。
 func anyPlayerDead(game *model.Game, _ string) bool {
 	return deadPlayerCount(game) > 0
+}
+
+// CanUseRoleSkills 判断角色技能的通用门槛。命莲寺豁免和濒死公开自救由各自的结算窗口处理。
+func CanUseRoleSkills(g *model.Game, p *model.Player) bool {
+	return g != nil && g.Ruleset.Abilities && p != nil && p.Alive && p.Revealed
 }
 
 // AbilityUsableNow 求值某玩家此刻能否**主动**使用某能力，供视图层计算 abilities[].usable
@@ -151,32 +156,19 @@ func anyPlayerDead(game *model.Game, _ string) bool {
 //
 // 返回值：是否可主动使用。
 //
-// 注意事项：求值含规则开关（abilities）、公开要求（鵺「正体不明之种」例外）、拥有关系、
+// 注意事项：求值含规则开关（abilities）、公开要求、拥有关系、
 // 次数与时机窗口、附加可用条件；引擎钩子型（非 TurnStart 的主动能力）与纯被动型恒为
 // false——它们的发动时机由引擎以 pending 询问，不提供主动入口（规则 §三・特殊能力）。
 func AbilityUsableNow(g *model.Game, set *Set, playerID, abilityID string) bool {
-	if g == nil || set == nil {
-		return false
-	}
 	p := findPlayer(g, playerID)
-	if p == nil || !p.Alive {
-		return false
-	}
-	if !g.Ruleset.Abilities {
-		return false
-	}
-	// 未公开不能使用能力；鵺例外（规则 §三・特殊能力、§四・封兽鵺）。
-	if !p.Revealed && !roleHasAbility(set, p.Role, AbilityNueUnknownSeed) {
-		return false
-	}
-	if !roleHasAbility(set, p.Role, abilityID) {
+	if !CanUseRoleSkills(g, p) || set == nil || !roleHasAbility(set, p.Role, abilityID) {
 		return false
 	}
 	spec, ok := set.AbilitySpec(abilityID)
 	if !ok || spec.Handler == nil || (!spec.TurnStart && !spec.OwnTurn) {
 		return false
 	}
-	if g.Turn.Player != playerID {
+	if g.Phase != model.PhaseRunning || g.Pending != nil || g.Turn.Player != playerID {
 		return false
 	}
 	if spec.TurnStart && g.Turn.Step != model.StepTurnStart {
@@ -191,6 +183,15 @@ func AbilityUsableNow(g *model.Game, set *Set, playerID, abilityID string) bool 
 		}
 	}
 	if spec.Available != nil && !spec.Available(g, playerID) {
+		return false
+	}
+	switch abilityID {
+	case AbilityMarisaMasterSpark, AbilitySakuyaEternalMeek, AbilityNueRyuujiBow:
+		for _, other := range g.Players {
+			if other != nil && other != p && other.Alive {
+				return true
+			}
+		}
 		return false
 	}
 	return true

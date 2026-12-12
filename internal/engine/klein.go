@@ -260,6 +260,7 @@ func (r *runner) applyKleinResolve(pending *model.Pending, option model.Option) 
 	}
 
 	r.emit(model.EventKleinResolved, model.VisibilityPublic, nil, model.EventData{
+		By:        pending.Context.Player,
 		Player:    receiver.ID,
 		CardID:    card.ID,
 		Direction: declared,
@@ -275,10 +276,10 @@ func (r *runner) applyKleinResolve(pending *model.Pending, option model.Option) 
 		r.rememberKleinJudgment(judgment.Receiver, model.KleinDirectionReceived, card.ID, source.ReceivedRecord, judgment)
 	}
 
-	ignore := declared == "nothing" &&
-		r.hasAbility(receiver, content.AbilityNueUnknownSeed) &&
-		r.abilitiesUsable(receiver)
-	if !ignore {
+	// 鵺的暗置豁免仅适用于命莲寺宣言。
+	ignore := declared == "nothing" && r.game.Ruleset.Abilities &&
+		r.hasAbility(receiver, content.AbilityNueUnknownSeed)
+	if !ignore || (card.Klein != nil && card.Klein.RevealToGiver) {
 		giver := pending.Context.Player
 		if giver == "" {
 			giver = receiver.ID

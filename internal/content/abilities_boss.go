@@ -50,43 +50,28 @@ func handleUtsuhoMegaFlare(effects Effects, owner string, params map[string]stri
 // handleUtsuhoNuclearRampage 实现空「核热『核反应失控』」（1 次）。
 //
 // 掷骰后由空选择结算或防止伤害；合计 7 没有对应场所，因此不造成伤害。
-func handleUtsuhoNuclearRampage(effects Effects, owner string, params map[string]string) error {
-	if params["d4"] == "" || params["d6"] == "" {
-		d4, d6 := effects.RollDice()
-		params["d4"] = strconv.Itoa(d4)
-		params["d6"] = strconv.Itoa(d6)
-		effects.AddUse(AbilityUtsuhoNuclearRampage)
-		return effects.AskPostRollOption(owner, AbilityUtsuhoNuclearRampage,
-			fmt.Sprintf("骰目为 %d 与 %d：是否防止这次伤害？", d4, d6),
-			[]AbilityOption{
-				{Value: "apply", Label: "造成伤害"},
-				{Value: "prevent", Label: "防止伤害"},
-			})
-	}
-
-	d4, err4 := strconv.Atoi(params["d4"])
-	d6, err6 := strconv.Atoi(params["d6"])
-	if err4 != nil || err6 != nil || d4 < 1 || d4 > 4 || d6 < 1 || d6 > 6 {
-		return fmt.Errorf("%w: nuclear rampage: invalid dice", ErrIllegalAbility)
-	}
-	if params["option"] == "prevent" {
-		effects.Emit(model.EventDamage, model.EventData{
-			Player: owner,
-			Amount: new(0),
-			Cause:  model.CauseAbility,
-			By:     owner,
-			D4:     d4,
-			D6:     d6,
-			Sum:    d4 + d6,
+func handleUtsuhoNuclearRampage(effects Effects, owner string, _ map[string]string) error {
+	d4, d6 := effects.RollDice()
+	effects.AddUse(AbilityUtsuhoNuclearRampage)
+	effects.Emit(model.EventDiceRolled, model.EventData{
+		Player: owner, Cause: model.CauseAbility, Ability: AbilityUtsuhoNuclearRampage,
+		D4: d4, D6: d6, Sum: d4 + d6,
+	})
+	return effects.AskPostRollOption(owner, AbilityUtsuhoNuclearRampage, d4, d6,
+		fmt.Sprintf("骰目为 %d 与 %d：是否防止这次伤害？", d4, d6),
+		[]AbilityOption{
+			{Value: "apply", Label: "造成伤害"},
+			{Value: "prevent", Label: "防止伤害"},
 		})
-		return nil
-	}
-	if params["option"] != "apply" {
-		return fmt.Errorf("%w: nuclear rampage: missing choice", ErrIllegalAbility)
-	}
+}
 
+// ResolveNuclearRampage 只结算引擎保存的骰目，不再发动能力、掷骰或记次。
+func ResolveNuclearRampage(effects Effects, owner string, d4, d6 int, choice string) error {
+	if choice != "apply" && choice != "prevent" {
+		return fmt.Errorf("%w: nuclear rampage: invalid choice", ErrIllegalAbility)
+	}
 	slot, ok := effects.Game().Board.DiceMap[d4+d6]
-	if !ok {
+	if !ok || choice == "prevent" {
 		effects.Emit(model.EventDamage, model.EventData{
 			Player: owner,
 			Amount: new(0),
@@ -98,8 +83,11 @@ func handleUtsuhoNuclearRampage(effects Effects, owner string, params map[string
 		})
 		return nil
 	}
-	for _, id := range effects.Game().PlayerIDsAt(slot) {
-		if err := effects.DamageWithDice(id, nuclearRampageDamage, model.CauseAbility, owner, d4, d6); err != nil {
+	for _, p := range effects.Game().Players {
+		if !p.Alive || p.Slot != slot {
+			continue
+		}
+		if err := effects.DamageWithDice(p.ID, nuclearRampageDamage, model.CauseAbility, owner, d4, d6); err != nil {
 			return err
 		}
 	}

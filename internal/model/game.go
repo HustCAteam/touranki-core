@@ -43,8 +43,7 @@ const (
 //   - error：编码 / 解码失败时非空（正常不可达：存档路径字段全部强类型且可无损 roundtrip）。
 //
 // 注意事项：实现用 JSON 编解码 —— 与「存档 = 一份 Game 的 JSON」是同一份形状，因此不需要
-// 手写易与 model 脱节的逐字段拷贝；store（隔离存储与调用方）与 engine（合法动作枚举的参数
-// 试跑）共用本函数。
+// 手写易与 model 脱节的逐字段拷贝。store 使用它隔离存储与调用方。
 func (g *Game) Clone() (*Game, error) {
 	if g == nil {
 		return nil, errors.New("model: clone: nil game")
@@ -74,8 +73,7 @@ type Game struct {
 	Decks   map[DeckID]*Deck `json:"decks"`   // 三类卡组的剩余牌序与弃牌堆
 	Turn    TurnState        `json:"turn"`    // 当前回合
 	Stack   []Frame          `json:"stack"`   // 结算栈，栈顶为切片最后一个元素
-	// WinCheckNeeded 表示装备所有权转移后有待胜负检查：由调度循环在帧边界消费
-	//（engine/resolve.go 的 run），不在 GainEquipment 里直接压帧，以免打乱当前帧的弹栈顺序。
+	// 死亡或装备转移触发检查；等同一效果的伤害、战利品与吸血结清后消费。
 	WinCheckNeeded bool      `json:"win_check_needed,omitempty"`
 	Pending        *Pending  `json:"pending,omitempty"` // 当前阻塞等待的选择，同一时刻最多 1 个
 	Events         []Event   `json:"events"`            // 事件日志，按 seq 递增追加
@@ -165,22 +163,22 @@ const (
 //   - Card / Ability：本次结算关联的卡牌 id / 能力 id。
 //   - Place / Slot / Deck：场所 id / 场所格编号 / 卡组 id。
 type Frame struct {
-	Kind      FrameKind `json:"kind"`
-	Stage     string    `json:"stage,omitempty"`
-	Player    string    `json:"player,omitempty"`
-	Target    string    `json:"target,omitempty"` // 单一目标玩家 id（场所行动等）
-	Targets   []string  `json:"targets,omitempty"`
-	By        string    `json:"by,omitempty"`
-	Mode      string    `json:"mode,omitempty"` // 帧内的子模式（移动方式 / 永远亭的 damage-heal 等）
-	Amount    int       `json:"amount,omitempty"`
-	Cause     string    `json:"cause,omitempty"`
-	Card      string    `json:"card,omitempty"`
-	Ability   string    `json:"ability,omitempty"`
-	Place     string    `json:"place,omitempty"`
-	Slot      *int      `json:"slot,omitempty"`
-	Deck      DeckID    `json:"deck,omitempty"`
-	D4        int       `json:"d4,omitempty"`        // 本次结算涉及的四面骰骰目（攻击 / 伤害帧记录用，R-3）
-	D6        int       `json:"d6,omitempty"`        // 本次结算涉及的六面骰骰目
-	Triggered bool      `json:"triggered,omitempty"` // 攻击是否至少对一个目标实际造成了伤害
-	Queue     []string  `json:"queue,omitempty"`     // 帧内待处理队列（如回合开始要逐个询问的能力 id）
+	Kind           FrameKind `json:"kind"`
+	Stage          string    `json:"stage,omitempty"`
+	Player         string    `json:"player,omitempty"`
+	Target         string    `json:"target,omitempty"` // 单一目标玩家 id（场所行动等）
+	Targets        []string  `json:"targets,omitempty"`
+	By             string    `json:"by,omitempty"`
+	Mode           string    `json:"mode,omitempty"` // 帧内的子模式（移动方式 / 永远亭的 damage-heal 等）
+	Amount         int       `json:"amount,omitempty"`
+	Cause          string    `json:"cause,omitempty"`
+	Card           string    `json:"card,omitempty"`
+	Ability        string    `json:"ability,omitempty"`
+	Place          string    `json:"place,omitempty"`
+	Slot           *int      `json:"slot,omitempty"`
+	Deck           DeckID    `json:"deck,omitempty"`
+	D4             int       `json:"d4,omitempty"`              // 本次结算涉及的四面骰骰目（攻击 / 伤害帧记录用，R-3）
+	D6             int       `json:"d6,omitempty"`              // 本次结算涉及的六面骰骰目
+	DamagedTargets int       `json:"damaged_targets,omitempty"` // 本次攻击实际伤及的其他角色数
+	Queue          []string  `json:"queue,omitempty"`           // 帧内待处理队列（如回合开始要逐个询问的能力 id）
 }

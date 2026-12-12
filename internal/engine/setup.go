@@ -1,12 +1,15 @@
 package engine
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 
 	"go.uber.org/zap"
 
 	"touranki-core/internal/content"
 	"touranki-core/internal/model"
+	"touranki-core/internal/rng"
 )
 
 // shortTimeMinPlayers 是启用时间缩短规则所需的最少人数（规则 §三：6 人以上）。
@@ -138,7 +141,7 @@ func (r *runner) prepareDecks() {
 
 // dealRoles 发角色卡并返回先手玩家 id。
 //
-// 注意事项：困难 / Lunatic 模式下多出来的角色卡记入 Game.JudgeCards，只对审判员公开。
+// 困难模式在整池洗牌后保留最后一张供审判员确认。
 func (r *runner) dealRoles() (string, error) {
 	roles := r.engine.content.Roles
 	count := len(r.game.Players)
@@ -163,21 +166,20 @@ func (r *runner) dealRoles() (string, error) {
 
 // buildRolePool 组装角色池：普通 / 困难按分配表，Lunatic 按规则 §三・Lunatic。
 func (r *runner) buildRolePool(roles map[string]model.Role, count int) ([]string, error) {
-	if r.game.Ruleset.Mode != model.ModeLunatic {
-		return content.DealPool(roles, count, r.game.Ruleset.Mode == model.ModeHard)
+	var source rng.Source = r.rng
+	if state := r.game.RNG; state.Algorithm == "" {
+		// 显式局把建池与座次、牌序及骰子分流，避免抽样次数影响后续剧本。
+		const domain = "touranki/role-pool/v2"
+		var input [len(domain) + 8]byte
+		copy(input[:], domain)
+		binary.BigEndian.PutUint64(input[len(domain):], uint64(state.Seed))
+		sum := sha256.Sum256(input[:])
+		source = rng.New(int64(binary.BigEndian.Uint64(sum[:8])))
 	}
-
-	grouped := content.RolesByCamp(roles)
-	// 注意事项（R-5）：必须按固定顺序洗牌 —— 直接 range map 会让随机流的消费顺序随
-	// 迭代顺序变化，导致同一种子在不同进程里发出不同的角色（Lunatic 曾因此不确定）。
-	for _, camp := range []model.Camp{model.CampBoss, model.CampJiki, model.CampYajiuma} {
-		ids := grouped[camp]
-		r.rng.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
+	if r.game.Ruleset.Mode == model.ModeLunatic {
+		return content.LunaticPool(roles, count, source)
 	}
-	others := append([]string{}, grouped[model.CampBoss][1:]...)
-	others = append(others, grouped[model.CampJiki][1:]...)
-	others = append(others, grouped[model.CampYajiuma]...)
-	return content.LunaticPool(grouped[model.CampBoss], grouped[model.CampJiki], others, count)
+	return content.DealPool(roles, count, r.game.Ruleset.Mode == model.ModeHard, source)
 }
 
 // pickFirstPlayer 随机决定先手（规则 §二・游戏准备：用适当的方法决定最初行动的玩家）。

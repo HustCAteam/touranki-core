@@ -67,6 +67,8 @@ type PromptContext struct {
 	Owner      string            `json:"owner,omitempty"`  // 卡牌效果原始持有者；可与回答者不同
 	Player     string            `json:"player,omitempty"` // 相关玩家 id
 	Candidates []string          `json:"candidates,omitempty"`
+	Targets    []string          `json:"targets,omitempty"`
+	AttackAll  bool              `json:"attack_all,omitempty"`
 	Place      string            `json:"place,omitempty"`
 	Slot       *int              `json:"slot,omitempty"`
 	D4         int               `json:"d4,omitempty"`

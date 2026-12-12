@@ -8,9 +8,9 @@
 
 ## 0. 先建立三个概念
 
-1. **Core 是库，不是服务**：对外只有 `core.go` 的 `New` / `Handle`，输入输出都是 JSON 字节。
-   `touranki-server` 在进程内调用它；`cmd/touranki-core` 是同一条逻辑的 CLI 壳。
-2. **一次请求 = 一条消息**：无推送、无流式；每次响应都返回**全量状态**。
+1. **Core 是库，不是服务**：Server 在进程内调用根包。管理与查询走 `Handle`，玩家动作走 `HandlePlayer`；
+   `LegalActions` 只读枚举，`DeleteGame` 回收对局，`bot.go` 提供基于单席视图的策略。CLI 走 `Handle`。
+2. **一次请求 = 一条消息**：无推送、无流式；成功响应有当前状态，事件按视角和游标裁剪。
 3. **真值 vs 视角**：`internal/model` 里的是真值（含所有人的角色与手牌），
    对外的 `state` / `views` / `events` 是**投影**。隐藏信息只在投影层被切掉。
 
@@ -34,7 +34,8 @@ go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl
 ```
 
 > 这一步的目的是：先知道"长什么样"，再去看"怎么长出来的"。
-> 顺便体会一下：**同一段输入完全可复现**（`TestScenarioDeterminism` 会用三个全新 Core 重放并逐响应对照）。
+> 剧本显式给了种子，在相同版本下可复现（`TestScenarioDeterminism` 用三个全新 Core 重放并逐响应对照）。
+> 省略 `seed` 或传 `null` 时使用私密随机流，不能从事件取种子重放，详见 [v1 升级与回放](engine.md#v1-升级与回放)。
 
 ---
 
@@ -43,7 +44,7 @@ go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl
 按这个顺序读代码，每一层只读"入口函数 + 它调用的下一层"：
 
 ```
-core.go                       ← 入口：New / Handle
+core.go                       ← 入口：New / Handle / HandlePlayer
   ├─ proto.Decode             ← 信封与 action 校验（第一道关卡）
   ├─ c.lockGame(gameID)       ← 每局一把锁（S-2：同局串行、跨局并行）
   ├─ engine.Do(action)        ← 第二层入口
@@ -51,7 +52,7 @@ core.go                       ← 入口：New / Handle
 ```
 
 读 `core.go` 时只问三个问题：
-- 什么情况下**不改状态**就返回？（失败路径必须原样返回旧状态：E-6）
+- 什么情况下**不改状态**就返回？（拒绝动作不写回存档，失败响应不带旧状态；要看旧状态请用 `state` 查询：E-6）
 - 谁保证 `from` 是真的？（答案：Server；Core 只信任调用方）
 - `create` 与其它 action 有什么不同？（只有它建局；game_id 由调用方生成）
 
@@ -96,12 +97,13 @@ core.go                       ← 入口：New / Handle
 
 | 文件 | 看什么 |
 | :--- | :--- |
-| `internal/proto/view.go` | `BuildState` / `ViewOptions` / `BuildEvents`：真值 → 视角 |
-| `internal/proto/state.go` | 公开状态里每个字段的可见条件（如 `role` / `hp` 只在公开或死亡后出现） |
+| `internal/proto/view.go` | `Build` / `ViewOptions`：广播、玩家与观战视角 |
+| `internal/proto/event.go` / `pending.go` | 事件游标、`event_overrides` 与询问正文的收件人限制 |
+| `internal/proto/state.go` | 正常模式的 `role` / `hp` 在公开、死亡或终局后可见 |
 | `internal/proto/request.go` | 请求校验（哪些字段必须由服务端注入） |
 
-一句话验收：**未公开的身份、手牌、随机流绝不进公开 `state`**；私有信息只进
-`views[player].private` 或 `events[].to` 指定的人。
+**空 `viewer` 不是观战**。广播视图包含每席的 `private`、私有事件和答复者的完整 `pending`；
+命莲寺宣言的递收双方还要按本批原始事件下标应用 `event_overrides`。详见[可见性不变量](engine.md#可见性不变量)。
 
 ---
 
@@ -153,6 +155,6 @@ go test -run 'TestScenarioIntents/s25_privacy_views' -v .
 - `Pending` 只保留在 `kleinji-07` 与 `moriya_pocket_watch` 两张历史测试夹具上；它们不参与发牌。
   新增真实卡若不能完整结算，必须明确标记为不可发牌，不能产生「抽到但无效果」的路径。
 - 命莲寺卡的公开宣言不是真值来源：引擎始终按隐藏阵营与当前 HP 结算卡面条件。
-  只有封兽鵺拥有「正体不明之种」且宣言「什么都不会发生」时可以忽略指示。
+  能力开启时封兽鵺可暗置宣言「什么都不会发生」忽略指示，但不能跳过「南无三」向递卡者私下展示身份，也不能暗置使用恨弓。
 - 命名：`kleinji` = 命莲寺卡组；`hakurei` / `moriya` = 博丽神社 / 守矢神社卡组；
   `jiki` / `boss` / `yajiuma` = 自机 / BOSS / 野次马阵营。

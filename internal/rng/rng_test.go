@@ -2,6 +2,7 @@ package rng_test
 
 import (
 	"encoding/json"
+	"math/rand/v2"
 	"reflect"
 	"testing"
 
@@ -117,11 +118,41 @@ func TestFromState_ContinuesSequence(t *testing.T) {
 		seeded.Intn(9)
 	}
 
-	restored := rng.FromState(seeded.State())
+	restored, err := rng.FromState(seeded.State())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 20; i++ {
 		want := seeded.Intn(9)
 		if got := restored.Intn(9); got != want {
 			t.Fatalf("draw %d: restored = %d, want %d", i, got, want)
+		}
+	}
+}
+
+func TestPrivateStreamRoundTrip(t *testing.T) {
+	var key [32]byte
+	for i := range key {
+		key[i] = byte(i)
+	}
+	source, reference := rng.NewChaCha8(key), rand.NewChaCha8(key)
+	for i := range 130 {
+		s := source.State()
+		if s.Calls != int64(i) || s.Stream == "" || s.Algorithm != "chacha8-v1" {
+			t.Fatal("missing snapshot")
+		}
+		var err error
+		source, err = rng.FromState(s)
+		if err != nil || source.State() != s {
+			t.Fatalf("restore %d: %v", i, err)
+		}
+		if source.Intn(101) != int(reference.Uint64()%101) {
+			t.Fatalf("diverged at %d", i)
+		}
+	}
+	for _, s := range []rng.State{{Algorithm: "chacha8-v2"}, {Algorithm: "chacha8-v1", Stream: "!"}, {Algorithm: "chacha8-v1", Stream: "AQID"}, {Stream: source.State().Stream}, {Calls: -1}} {
+		if _, err := rng.FromState(s); err == nil {
+			t.Error("corrupt state accepted")
 		}
 	}
 }

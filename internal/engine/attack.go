@@ -53,14 +53,15 @@ func (r *runner) execAttack(action Action) error {
 		return fmt.Errorf("engine: attack: turn player %q: %w", r.game.Turn.Player, ErrIllegalAction)
 	}
 
-	mode := ""
+	frame := model.Frame{Kind: model.FrameAttack, Player: attacker.ID}
 	if action.AttackAll {
-		mode = attackModeEquipmentAll
+		frame.Mode = attackModeEquipmentAll
+		// 请求只指定集合；死亡、战利品和首死的顺序一律以座位为准。
+		frame.Targets = rules.LegalAttackTargets(r.game, attacker.ID)
+	} else {
+		frame.Targets = []string{action.Targets[0]}
 	}
-	r.pushFrame(model.Frame{
-		Kind: model.FrameAttack, Player: attacker.ID,
-		Targets: append([]string(nil), action.Targets...), Mode: mode,
-	})
+	r.pushFrame(frame)
 	return nil
 }
 
@@ -109,7 +110,9 @@ func (r *runner) stepAttack() (frameStatus, error) {
 		r.setStage(idx, stageVampire)
 		return frameBusy, nil
 	case stageVampire:
-		r.applyVampireFantasy(frame)
+		if err := r.applyVampireFantasy(frame); err != nil {
+			return frameWaiting, err
+		}
 		r.setStage(idx, stageKomachi)
 		return frameBusy, nil
 	case stageKomachi:
@@ -184,11 +187,7 @@ func (r *runner) attackAmount(attacker *model.Player, d4, d6 int, useEquipment b
 	if r.engine.content.EquipmentUsesD4(attacker) {
 		return rules.ApplyBonus(d4, bonus)
 	}
-	base := rules.Damage(d4, d6)
-	if base == 0 {
-		return 0
-	}
-	return rules.ApplyBonus(base, bonus)
+	return rules.ApplyBonus(rules.Damage(d4, d6), bonus)
 }
 
 // askReimuDreamSeal 处理灵梦「梦想封印」：攻击时改一颗骰子（1 次）。
@@ -293,8 +292,7 @@ func (r *runner) forcedToAttack(p *model.Player) bool {
 	if r.engine.content.EquipmentForcesAttack(p) {
 		return true
 	}
-	return r.game.Ruleset.Abilities &&
-		r.hasAbility(p, content.AbilityCirnoDiamondBlizzard) && p.Revealed
+	return r.abilitiesUsable(p) && r.hasAbility(p, content.AbilityCirnoDiamondBlizzard)
 }
 
 // sameTargetSet 报告 targets 与 want 是否为同一集合（忽略顺序、不允许重复）。

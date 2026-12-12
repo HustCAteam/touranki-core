@@ -1,7 +1,14 @@
 // Package rng 提供可注入、可序列化、算法冻结的随机源：骰子与洗牌都经由这里。
 package rng
 
-import "math"
+import (
+	"encoding/base64"
+	"errors"
+	"math"
+	"math/rand/v2"
+)
+
+const chaCha8 = "chacha8-v1"
 
 // splitmix64 的固定常量；算法冻结后不得改动。
 const (
@@ -16,17 +23,20 @@ type Source interface {
 	Intn(n int) int
 }
 
-// State 是随机源的完整可序列化状态；存档与回放只依赖这两个字段。
+// State 只用于私有存档。空算法表示旧版 SplitMix64。
 // 注意事项：Calls 统计的是「已消耗的原始 64 位输出个数」，一次 Intn 因拒绝采样可能消耗多个。
 type State struct {
-	Seed  int64 `json:"seed"`  // 种子
-	Calls int64 `json:"calls"` // 已消耗的原始输出个数
+	Seed      int64  `json:"seed"`  // 种子
+	Calls     int64  `json:"calls"` // 已消耗的原始输出个数
+	Algorithm string `json:"algorithm,omitempty"`
+	Stream    string `json:"stream,omitempty"`
 }
 
-// Rand 是算法冻结的随机源：第 k 次原始输出恒为 mix64(uint64(Seed) + k*increment)。
-// 注意事项：修改本算法属于破坏性变更——旧存档与旧回放的随机序列会全部失配。
+// Rand 对显式种子使用冻结的 SplitMix64；私密局只从 ChaCha8 读取 Uint64。
 type Rand struct {
-	state State
+	state  State
+	stream *rand.ChaCha8
+	dirty  bool
 }
 
 // New 由种子构造随机源，抽取次数从 0 开始。
@@ -34,19 +44,56 @@ func New(seed int64) *Rand {
 	return &Rand{state: State{Seed: seed}}
 }
 
-// FromState 由存档中的状态恢复随机源，后续序列与中断前完全一致。
-func FromState(state State) *Rand {
-	return &Rand{state: state}
+// NewChaCha8 用边界层提供的熵初始化一局私密随机流。
+func NewChaCha8(key [32]byte) *Rand {
+	return &Rand{state: State{Algorithm: chaCha8}, stream: rand.NewChaCha8(key), dirty: true}
 }
 
-// State 返回当前状态，用于写入存档。
+var errInvalidState = errors.New("rng: invalid or unsupported state")
+
+// FromState 由存档恢复，不把损坏的私密流当作显式零种子。
+func FromState(state State) (*Rand, error) {
+	if state.Calls < 0 {
+		return nil, errInvalidState
+	}
+	r := &Rand{state: state}
+	switch state.Algorithm {
+	case "":
+		if state.Stream != "" {
+			return nil, errInvalidState
+		}
+	case chaCha8:
+		buf, err := base64.StdEncoding.Strict().DecodeString(state.Stream)
+		r.stream = new(rand.ChaCha8)
+		if err != nil || state.Seed != 0 || r.stream.UnmarshalBinary(buf) != nil {
+			return nil, errInvalidState
+		}
+	default:
+		return nil, errInvalidState
+	}
+	return r, nil
+}
+
+// State 仅在随机流推进后重新编码快照。
 func (r *Rand) State() State {
+	if r.dirty {
+		data, err := r.stream.MarshalBinary()
+		if err != nil {
+			panic("rng: cannot serialize ChaCha8")
+		}
+		r.state.Stream = base64.StdEncoding.EncodeToString(data)
+		r.dirty = false
+	}
 	return r.state
 }
 
 // next 消耗一次原始输出并推进抽取计数。
 func (r *Rand) next() uint64 {
 	r.state.Calls++
+	if r.stream != nil {
+		r.dirty = true
+		return r.stream.Uint64()
+	}
 	return mix64(uint64(r.state.Seed) + uint64(r.state.Calls)*increment)
 }
 

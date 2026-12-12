@@ -28,18 +28,9 @@ func (r *runner) hasAbility(p *model.Player, abilityIDs ...string) bool {
 	return false
 }
 
-// abilitiesUsable 报告玩家此刻能否使用特殊能力。
-//
-// 规则依据（§三・特殊能力）：公开自己的角色卡之后才能使用能力；封兽鵺例外，未公开也能使用。
-// 同时要求 ruleset.abilities 开启（G-1）。
+// abilitiesUsable 让引擎的技能钩子与主动技能共用公开、存活和规则开关判定。
 func (r *runner) abilitiesUsable(p *model.Player) bool {
-	if p == nil || !r.game.Ruleset.Abilities {
-		return false
-	}
-	if p.Revealed {
-		return true
-	}
-	return r.hasAbility(p, content.AbilityNueUnknownSeed)
+	return content.CanUseRoleSkills(r.game, p)
 }
 
 // usageAvailable 报告能力的使用次数是否还有余量。
@@ -101,45 +92,26 @@ func (r *runner) askAbility(player, abilityID string) {
 	pending.AllowPass = true
 }
 
-// validateAbility 校验能力的拥有关系、公开要求与次数限制（E-6：在状态变更前完成）。
+// validateAbility 与合法动作、私有视图共用主动发动条件。
 func (r *runner) validateAbility(action Action) error {
-	if !r.game.Ruleset.Abilities {
-		return fmt.Errorf("engine: ability %q: abilities are disabled: %w", action.Ability, ErrIllegalAction)
-	}
-	p := playerByID(r.game, action.From)
-	if p == nil || !p.Alive {
-		return fmt.Errorf("engine: ability %q: player %q: %w", action.Ability, action.From, ErrIllegalAction)
-	}
-	if !r.hasAbility(p, action.Ability) {
-		return fmt.Errorf("engine: ability %q: not owned by %q: %w", action.Ability, p.ID, ErrIllegalAction)
-	}
-
-	spec, ok := r.engine.content.AbilitySpec(action.Ability)
-	if !ok || spec.Handler == nil {
-		return fmt.Errorf("engine: ability %q: not implemented: %w", action.Ability, ErrIllegalAction)
-	}
-	if !r.abilitiesUsable(p) {
-		return fmt.Errorf("engine: ability %q: must reveal first: %w", action.Ability, ErrIllegalAction)
-	}
-	if !r.usageAvailable(p, action.Ability, spec) {
-		return fmt.Errorf("engine: ability %q: no uses left: %w", action.Ability, ErrIllegalAction)
-	}
-	if spec.TurnStart && r.game.Turn.Step != model.StepTurnStart {
-		return fmt.Errorf("engine: ability %q: only usable at turn start: %w", action.Ability, ErrIllegalAction)
-	}
-	if spec.OwnTurn &&
-		(r.game.Turn.Player != action.From ||
-			r.game.Turn.Step == model.StepTurnStart ||
-			r.game.Turn.Step == model.StepTurnEnd) {
-		return fmt.Errorf("engine: ability %q: only usable during own turn: %w", action.Ability, ErrIllegalAction)
-	}
-	if !spec.TurnStart && !spec.OwnTurn {
-		return fmt.Errorf("engine: ability %q: only usable through its reaction window: %w", action.Ability, ErrIllegalAction)
-	}
-	if spec.Available != nil && !spec.Available(r.game, action.From) {
+	if !content.AbilityUsableNow(r.game, r.engine.content, action.From, action.Ability) {
 		return fmt.Errorf("engine: ability %q: currently unavailable: %w", action.Ability, ErrIllegalAction)
 	}
-	return nil
+	for choice := range r.abilityChoices(playerByID(r.game, action.From), action.Ability) {
+		if choice.accepts(action.Params) {
+			return nil
+		}
+	}
+	return fmt.Errorf("engine: ability %q: invalid parameters: %w", action.Ability, ErrIllegalAction)
+}
+
+// canExecuteAbility 续接时复核身份和技能门槛，不重判主动时机或已在发动时消耗的次数。
+func (r *runner) canExecuteAbility(player, ability string) bool {
+	p := playerByID(r.game, player)
+	if ability == content.AbilityCirnoFreezeAtmosphere {
+		return p != nil && p.Alive && r.canCirnoFreeze(p)
+	}
+	return r.abilitiesUsable(p) && r.hasAbility(p, ability)
 }
 
 // execAbility 处理特殊能力的发动：把调用交给 content 注册的 handler。
@@ -147,19 +119,18 @@ func (r *runner) validateAbility(action Action) error {
 // 注意事项：handler 通过 effects.AddUse 记次、effects.AskYesNo / AskPlayer 追加询问；
 // 应答后引擎会再次调用同一个 handler，并在 params 里带上选择结果。
 func (r *runner) execAbility(action Action) error {
+	if !r.canExecuteAbility(action.From, action.Ability) {
+		return fmt.Errorf("engine: ability %q: currently unavailable: %w", action.Ability, ErrIllegalAction)
+	}
 	handler, ok := r.engine.content.AbilityHandler(action.Ability)
 	if !ok {
 		return fmt.Errorf("engine: ability %q: not implemented: %w", action.Ability, ErrIllegalAction)
 	}
 
-	previousOwner, previousAbility, previousParams := r.useOwner, r.abilityID, r.abilityParams
-	params := cloneStringMap(action.Params)
-	r.useOwner, r.abilityID, r.abilityParams = action.From, action.Ability, params
-	defer func() {
-		r.useOwner, r.abilityID, r.abilityParams = previousOwner, previousAbility, previousParams
-	}()
-
-	return handler(r, action.From, params)
+	previousOwner, previousParams := r.useOwner, r.abilityParams
+	r.useOwner, r.abilityParams = action.From, action.Params
+	defer func() { r.useOwner, r.abilityParams = previousOwner, previousParams }()
+	return handler(r, action.From, action.Params)
 }
 
 // applyYesNo 处理 yes_no 的回应：为 true 时再次调用询问对应的能力。

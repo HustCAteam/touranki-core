@@ -1,14 +1,15 @@
 // Package tourankicore 是 touranki-core 的唯一对外门面：JSON 进、JSON 出。
 //
-// Server 只需要 import 本包并调用 New / Handle；对局状态与规则实现全部藏在 internal/ 里（D-3）。
+// Server 只需要 import 本包；对局状态与规则实现全部藏在 internal/ 里（D-3）。
 package tourankicore
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
-	"time"
 
 	"go.uber.org/zap"
 
@@ -17,6 +18,7 @@ import (
 	"touranki-core/internal/log"
 	"touranki-core/internal/model"
 	"touranki-core/internal/proto"
+	"touranki-core/internal/rng"
 	"touranki-core/internal/store"
 )
 
@@ -45,7 +47,12 @@ type Core struct {
 	debug   bool
 
 	mu    sync.Mutex
-	locks map[string]*sync.Mutex
+	locks map[string]*gameLock
+}
+
+type gameLock struct {
+	mu   sync.Mutex
+	refs int // 由 Core.mu 保护，计入持锁者及所有等待者。
 }
 
 // New 构造 Core。
@@ -61,7 +68,7 @@ func New(opts Options) *Core {
 		engine:  engine.New(engine.Options{Content: opts.Content, Logger: engineLogger}),
 		logger:  engineLogger.Named("core"),
 		debug:   opts.Debug,
-		locks:   map[string]*sync.Mutex{},
+		locks:   make(map[string]*gameLock),
 	}
 	if core.store == nil {
 		core.store = store.NewMemory()
@@ -84,6 +91,16 @@ func New(opts Options) *Core {
 //
 // 注意事项：失败请求不改变存储中的状态（E-6）：引擎在副本上工作，只有成功才写回。
 func (c *Core) Handle(ctx context.Context, req []byte) ([]byte, error) {
+	return c.handle(ctx, req, false)
+}
+
+// HandlePlayer 只接受玩家动作。Server 必须用已认证身份构造信封；响应是供
+// Server 分发的广播视图，事件仅含本次提交产生的增量。
+func (c *Core) HandlePlayer(ctx context.Context, req []byte) ([]byte, error) {
+	return c.handle(ctx, req, true)
+}
+
+func (c *Core) handle(ctx context.Context, req []byte, playerOnly bool) ([]byte, error) {
 	decoded, err := proto.Decode(req)
 	if err != nil {
 		c.logger.Warn("bad request",
@@ -93,6 +110,9 @@ func (c *Core) Handle(ctx context.Context, req []byte) ([]byte, error) {
 	}
 
 	requestID, gameID := decoded.Request.RequestID, decoded.Request.GameID
+	if playerOnly && !decoded.PlayerAction {
+		return c.encode(proto.Failure(requestID, gameID, proto.CodeBadRequest))
+	}
 	if decoded.Action.Type == proto.ActionCreate {
 		return c.handleCreate(ctx, requestID, gameID, decoded)
 	}
@@ -114,13 +134,26 @@ func (c *Core) Handle(ctx context.Context, req []byte) ([]byte, error) {
 		return c.encode(proto.Failure(requestID, gameID, proto.CodeBadRequest))
 	}
 
+	opts := c.viewOptions(decoded)
+	if playerOnly {
+		opts.SinceSeq = game.Seq
+	}
 	if _, err := c.engine.Do(game, action); err != nil {
 		return c.fail(ctx, requestID, gameID, err)
 	}
 	if err := c.store.Save(ctx, game); err != nil {
 		return c.fail(ctx, requestID, gameID, err)
 	}
-	return c.encode(proto.Success(requestID, gameID, game, c.content, c.viewOptions(decoded)))
+	return c.encode(proto.Success(requestID, gameID, game, c.content, opts))
+}
+
+// ValidateRuleset 与 create 共用规则校验。未提供或为 null 时采用默认规则。
+func ValidateRuleset(raw json.RawMessage) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var rules proto.RulesetDTO
+	return json.Unmarshal(raw, &rules)
 }
 
 // handleCreate 处理 create：game_id 唯一性检查 + 建立对局。
@@ -138,10 +171,7 @@ func (c *Core) handleCreate(ctx context.Context, requestID, gameID string, decod
 		return c.fail(ctx, requestID, gameID, err)
 	}
 
-	spec := engine.CreateSpec{
-		GameID:       gameID,
-		SeedProvided: decoded.Action.Seed != nil,
-	}
+	spec := engine.CreateSpec{GameID: gameID}
 	// 注意事项：ruleset 可省略（docs/engine.md：字段各有默认值），此时保持零值交给引擎归一
 	// （mode 为空 → basic）。这里必须先判空再取值，否则会解引用空指针。
 	if decoded.Action.Ruleset != nil {
@@ -154,12 +184,14 @@ func (c *Core) handleCreate(ctx context.Context, requestID, gameID string, decod
 		}
 		spec.Players = append(spec.Players, engine.PlayerSpec{ID: p.ID, Name: p.Name, Seat: seat})
 	}
-	if spec.SeedProvided {
-		spec.Seed = *decoded.Action.Seed
+	if seed := decoded.Action.Seed; seed != nil {
+		spec.RNG = rng.New(*seed).State()
 	} else {
-		// 未指定 seed 时由 Core 生成并记入 game_created（docs/engine.md）。
-		// 这是唯一使用时间的地方：随机种子来自边界层，规则路径不读时间（R-1）。
-		spec.Seed = time.Now().UnixNano()
+		var key [32]byte
+		if _, err := rand.Read(key[:]); err != nil {
+			return c.fail(ctx, requestID, gameID, err)
+		}
+		spec.RNG = rng.NewChaCha8(key).State()
 	}
 
 	game, err := c.engine.Create(spec)
@@ -208,18 +240,34 @@ func (c *Core) viewOptions(decoded proto.Decoded) proto.ViewOptions {
 	}
 }
 
+// DeleteGame 与该对局的请求串行，删除不存在的对局也视为成功。
+func (c *Core) DeleteGame(ctx context.Context, gameID string) error {
+	unlock := c.lockGame(gameID)
+	defer unlock()
+	return c.store.Delete(ctx, gameID)
+}
+
 // lockGame 返回某对局的解锁函数；同一 game_id 串行执行（S-2）。
 func (c *Core) lockGame(gameID string) func() {
 	c.mu.Lock()
-	lock, ok := c.locks[gameID]
-	if !ok {
-		lock = &sync.Mutex{}
+	lock := c.locks[gameID]
+	if lock == nil {
+		lock = new(gameLock)
 		c.locks[gameID] = lock
 	}
+	lock.refs++
 	c.mu.Unlock()
 
-	lock.Lock()
-	return lock.Unlock
+	lock.mu.Lock()
+	return func() {
+		lock.mu.Unlock()
+		c.mu.Lock()
+		lock.refs--
+		if lock.refs == 0 {
+			delete(c.locks, gameID)
+		}
+		c.mu.Unlock()
+	}
 }
 
 // LegalAction 是一条「可以把玩家此刻能提交的 action 原样回发」的 JSON 形状。
@@ -241,7 +289,7 @@ type LegalAction = proto.ActionDTO
 //
 // 注意事项：
 //   - 枚举走引擎自己的校验口径（与 Handle 同源），返回的每一条都能被原样提交；
-//   - 对局状态只读：这里只在副本上做能力参数试跑，不会改变存储中的对局。
+//   - 对局状态只读，枚举不执行能力或读取随机流。
 func (c *Core) LegalActions(gameID, playerID string) ([]LegalAction, error) {
 	unlock := c.lockGame(gameID)
 	defer unlock()
@@ -272,7 +320,7 @@ func toActionDTO(action engine.Action) (proto.ActionDTO, error) {
 		Slot:      action.Slot,
 		Place:     string(action.Place),
 		Target:    action.Target,
-		Targets:   append([]string(nil), action.Targets...),
+		Targets:   action.Targets,
 		AttackAll: action.AttackAll,
 		Deck:      string(action.Deck),
 		Card:      action.Card,

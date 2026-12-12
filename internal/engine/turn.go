@@ -26,13 +26,33 @@ func nextStep(step model.Step) model.Step {
 	return model.StepTurnEnd
 }
 
+const kanakoReveal = "kanako_reveal"
+
+// liveTurnPlayer 只用于普通回合操作；救援、战利品等询问由指定玩家独立回答。
+func (r *runner) liveTurnPlayer(id string) *model.Player {
+	if id != r.game.Turn.Player {
+		return nil
+	}
+	p := playerByID(r.game, id)
+	if p == nil || !p.Alive {
+		return nil
+	}
+	return p
+}
+
 // stepTurn 处理回合帧。
 func (r *runner) stepTurn() (frameStatus, error) {
 	idx := len(r.game.Stack) - 1
 	frame := r.game.Stack[idx]
+	p := r.liveTurnPlayer(frame.Player)
+	if p == nil {
+		// 回到回合帧时，死亡、战利品和胜负检查都已结清。
+		r.game.Turn.ExtraTurns = 0
+		r.game.Turn.Step = model.StepTurnEnd
+	}
 	switch r.game.Turn.Step {
 	case model.StepTurnStart:
-		return r.stepTurnStart(idx, frame)
+		return r.stepTurnStart(idx, frame, p)
 	case model.StepMove, model.StepArea, model.StepAttack:
 		// 移动必须进行、场所行动与攻击可选：进入步骤后等待玩家发动作（或 pass）。
 		r.setStage(idx, stageAwaiting)
@@ -43,10 +63,6 @@ func (r *runner) stepTurn() (frameStatus, error) {
 	return frameWaiting, fmt.Errorf("engine: turn: unknown step %q: %w", r.game.Turn.Step, ErrIllegalAction)
 }
 
-// stepTurnStart 处理回合开始：先逐个询问回合开始可用的能力，再进入移动步骤。
-//
-// 能力强问队列存在回合帧的 Queue 里：每问完一个能力就弹一个 yes_no，
-// 玩家 respond 之后继续问下一个（Phase 7 提供队列内容）。
 // turnStartCards 返回该玩家回合开始时要触发的装备卡（EquipEffect.TurnStart 非空，按装备顺序）。
 //
 // 注意事项：卡牌数据来自 content，引擎只认 handler id，不写死具体卡面（G-1）。
@@ -74,7 +90,8 @@ func (r *runner) runTurnStartCard(player, cardID string) error {
 	return r.applyCardHandler(card, card.Equip.TurnStart, player, nil)
 }
 
-func (r *runner) stepTurnStart(idx int, frame model.Frame) (frameStatus, error) {
+// stepTurnStart 只在首次进入时发事件、重置次数；回答公开询问后直接续接能力和装备队列。
+func (r *runner) stepTurnStart(idx int, frame model.Frame, p *model.Player) (frameStatus, error) {
 	switch frame.Stage {
 	case stageQueue, stageTurnStartCards:
 		// 已进入回合开始：继续逐个询问能力 / 触发装备卡。
@@ -84,11 +101,15 @@ func (r *runner) stepTurnStart(idx int, frame model.Frame) (frameStatus, error) 
 			Round:  r.game.Round,
 		})
 		// 每回合一次的能力计数在自己回合开始时重置（如帕露西「嫉妒」）。
-		if p := playerByID(r.game, frame.Player); p != nil {
-			r.resetTurnUses(p)
-		}
+		r.resetTurnUses(p)
 		r.setStage(idx, stageQueue)
 		r.setQueue(idx, r.turnStartAbilities(frame.Player))
+		if r.game.Ruleset.RevealCondition && p.Role == model.RoleKanako && !p.Revealed &&
+			!p.RevealPermission && rules.CanReveal(r.game, r.engine.content.Roles, p.ID) {
+			r.pushPrompt(model.PromptYesNo, p.ID, "回合开始时装备着御柱，是否公开身份？",
+				[]model.Option{boolOption(true, "公开"), boolOption(false, "不公开")},
+				model.PromptContext{Reason: kanakoReveal})
+		}
 		return frameBusy, nil
 	}
 
@@ -131,7 +152,7 @@ func (r *runner) stepExtraTurn() (frameStatus, error) {
 	frame := r.top()
 	r.popFrame()
 
-	if r.game.Turn.ExtraTurns > 0 {
+	if r.game.Turn.ExtraTurns > 0 && r.liveTurnPlayer(frame.Player) != nil {
 		r.game.Turn.ExtraTurns--
 		r.emit(model.EventExtraTurn, model.VisibilityPublic, nil, model.EventData{
 			Player: frame.Player,
@@ -140,6 +161,7 @@ func (r *runner) stepExtraTurn() (frameStatus, error) {
 		r.startTurn(frame.Player)
 		return frameBusy, nil
 	}
+	r.game.Turn.ExtraTurns = 0
 	for len(r.game.Turn.ExtraTurnQueue) > 0 {
 		playerID := r.game.Turn.ExtraTurnQueue[0]
 		r.game.Turn.ExtraTurnQueue = r.game.Turn.ExtraTurnQueue[1:]
@@ -158,12 +180,12 @@ func (r *runner) stepExtraTurn() (frameStatus, error) {
 		return frameBusy, nil
 	}
 
-	if resume := r.game.Turn.ExtraTurnResume; resume != "" {
-		r.game.Turn.ExtraTurnResume = ""
-		r.advanceTurnFrom(resume)
-		return frameBusy, nil
+	resume := r.game.Turn.ExtraTurnResume
+	if resume == "" {
+		resume = frame.Player
 	}
-	r.advanceTurn()
+	r.game.Turn.ExtraTurnResume = ""
+	r.advanceTurnFrom(resume)
 	return frameBusy, nil
 }
 
@@ -193,50 +215,22 @@ func (r *runner) startTurn(player string) {
 	r.pushFrame(model.Frame{Kind: model.FrameTurn, Player: player})
 }
 
-// advanceTurn 把回合交给当前玩家之后的下一位存活玩家。
-func (r *runner) advanceTurn() {
-	r.advanceTurnFrom(r.game.Turn.Player)
-}
-
+// advanceTurnFrom 从原回合拥有者的座位继续；插入回合及其间的死亡不改变轮转起点。
 func (r *runner) advanceTurnFrom(current string) {
-	next := r.nextAlivePlayer(current)
-	if next == "" {
-		next = current
-	}
-	if seatOf(r.game, next) <= seatOf(r.game, current) {
-		r.game.Round++
-	}
-	r.startTurn(next)
-}
-
-// nextAlivePlayer 返回按座位顺序排在 id 之后的下一位存活玩家；没有其他存活玩家时返回空串。
-func (r *runner) nextAlivePlayer(id string) string {
 	players := r.game.Players
-	if len(players) == 0 {
-		return ""
-	}
-	start := 0
-	for i, p := range players {
-		if p != nil && p.ID == id {
-			start = i
-			break
-		}
-	}
+	start := indexOfPlayer(players, current)
 	for step := 1; step <= len(players); step++ {
-		p := players[(start+step)%len(players)]
-		if p != nil && p.Alive && p.ID != id {
-			return p.ID
+		idx := (start + step) % len(players)
+		next := players[idx]
+		if next == nil || !next.Alive {
+			continue
 		}
+		if idx <= start {
+			r.game.Round++
+		}
+		r.startTurn(next.ID)
+		return
 	}
-	return ""
-}
-
-// seatOf 返回玩家的座位号；不存在时返回 0。
-func seatOf(g *model.Game, id string) int {
-	if p := playerByID(g, id); p != nil {
-		return p.Seat
-	}
-	return 0
 }
 
 // validateReveal 校验公开身份：未公开过且未被公开限制阻止（E-6）。

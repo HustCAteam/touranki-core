@@ -83,7 +83,7 @@ func (r *runner) stepMove() (frameStatus, error) {
 // rollMove 决定移动去处。
 //
 // mode=dice：掷 d4 + d6，合计 7 时挂起 choose_place；否则按骰目分布移动，
-// 目的地等于当前场所格时记为原地（stay）。
+// 目的地等于当前场所时重掷。
 // mode=adjacent：仅拥有相邻移动能力的角色可用，目标必须是相邻场所（Q6：可跨射程）。
 func (r *runner) rollMove(idx int, frame model.Frame, p *model.Player) (frameStatus, error) {
 	if MoveMode(frame.Cause) == MoveAdjacent {
@@ -101,51 +101,21 @@ func (r *runner) rollMove(idx int, frame model.Frame, p *model.Player) (frameSta
 		return r.rollPendulumMove(idx, p)
 	}
 
-	from := p.Slot
-
-	// 掷骰直到离开当前场所：落回原场所的那次作废并重掷（事件流里留一条 reroll，前端可显示）。
-	var d4, d6, sum, slot int
-	for attempt := 0; ; attempt++ {
-		d4, d6 = r.RollDice()
-		r.Emit(model.EventDiceRolled, model.EventData{
-			Player: p.ID, Cause: model.CauseMove, D4: d4, D6: d6, Sum: d4 + d6,
-		})
-		sum = d4 + d6
-		if sum == freeChoiceSum {
-			ctx := model.PromptContext{Slot: new(from), D4: d4, D6: d6}
-			r.pushPrompt(model.PromptChoosePlace, p.ID,
-				"骰目合计为 7：请选择移动目的地（不可原地）", r.placeOptions(from), ctx)
-			r.setStage(idx, stagePrompt)
-			return frameBusy, nil
-		}
-
-		mapped, ok := r.game.Board.DiceMap[sum]
-		if !ok {
-			return frameWaiting, fmt.Errorf("engine: move: dice sum %d is not on the board: %w", sum, ErrIllegalAction)
-		}
-		if mapped != from {
-			slot = mapped
-			break
-		}
-
-		r.emit(model.EventReroll, model.VisibilityPublic, nil, model.EventData{
-			Player:   p.ID,
-			FromSlot: new(from),
-			ToSlot:   new(mapped),
-			D4:       d4,
-			D6:       d6,
-			Sum:      sum,
-		})
-		if attempt+1 >= maxMoveRerolls {
-			ctx := model.PromptContext{Slot: new(from), D4: d4, D6: d6}
-			r.pushPrompt(model.PromptChoosePlace, p.ID,
-				"连续掷回原场所：请选择移动目的地（不可原地）", r.placeOptions(from), ctx)
-			r.setStage(idx, stagePrompt)
-			return frameBusy, nil
-		}
+	roll, err := r.rollDestination(p)
+	if err != nil {
+		return frameWaiting, err
 	}
-
-	r.applyMove(p, slot, d4, d6, "dice")
+	if roll.Slot == slotOffBoard {
+		text := "骰目合计为 7：请选择移动目的地（不可原地）"
+		if roll.D4+roll.D6 != freeChoiceSum {
+			text = "连续掷回原场所：请选择移动目的地（不可原地）"
+		}
+		r.pushPrompt(model.PromptChoosePlace, p.ID, text, r.placeOptions(p.Slot),
+			model.PromptContext{Slot: new(p.Slot), D4: roll.D4, D6: roll.D6})
+		r.setStage(idx, stagePrompt)
+		return frameBusy, nil
+	}
+	r.applyMove(p, roll.Slot, roll.D4, roll.D6, "dice")
 	r.finishStep()
 	r.popFrame()
 	return frameBusy, nil
@@ -153,18 +123,27 @@ func (r *runner) rollMove(idx int, frame model.Frame, p *model.Player) (frameSta
 
 // rollPendulumMove 掷两次移动骰，并让持有者在两次结果能到达的场所中选择。
 func (r *runner) rollPendulumMove(idx int, p *model.Player) (frameStatus, error) {
-	rolls := append(r.pendulumOutcome(p), r.pendulumOutcome(p)...)
-	if len(rolls) == 0 {
-		return frameWaiting, fmt.Errorf("engine: pendulum produced no destination: %w", ErrIllegalAction)
+	unique := make([]model.MoveRoll, 0, len(r.game.Board.Places))
+	var seen [6]bool
+	add := func(roll model.MoveRoll) {
+		if roll.Slot != p.Slot && !seen[roll.Slot] {
+			seen[roll.Slot] = true
+			unique = append(unique, roll)
+		}
 	}
-	unique := make([]model.MoveRoll, 0, len(rolls))
-	seen := make(map[int]bool, len(rolls))
-	for _, roll := range rolls {
-		if roll.Slot == p.Slot || seen[roll.Slot] {
+	for range 2 {
+		roll, err := r.rollDestination(p)
+		if err != nil {
+			return frameWaiting, err
+		}
+		if roll.Slot != slotOffBoard {
+			add(roll)
 			continue
 		}
-		seen[roll.Slot] = true
-		unique = append(unique, roll)
+		for slot := range r.game.Board.Places {
+			roll.Slot = slot
+			add(roll)
+		}
 	}
 	if len(unique) == 1 {
 		roll := unique[0]
@@ -184,36 +163,35 @@ func (r *runner) rollPendulumMove(idx int, p *model.Player) (frameStatus, error)
 	return frameBusy, nil
 }
 
-func (r *runner) pendulumOutcome(p *model.Player) []model.MoveRoll {
+// rollDestination 保留实际末次骰面；Slot=-1 表示任选非原地。
+func (r *runner) rollDestination(p *model.Player) (model.MoveRoll, error) {
 	from := p.Slot
-	for range maxMoveRerolls {
+	for attempt := 1; ; attempt++ {
 		d4, d6 := r.RollDice()
 		r.Emit(model.EventDiceRolled, model.EventData{
 			Player: p.ID, Cause: model.CauseMove, D4: d4, D6: d6, Sum: d4 + d6,
 		})
 		sum := d4 + d6
+		roll := model.MoveRoll{Slot: slotOffBoard, D4: d4, D6: d6}
 		if sum == freeChoiceSum {
-			rolls := make([]model.MoveRoll, 0, len(r.game.Board.Places)-1)
-			for slot := range r.game.Board.Places {
-				if slot != from {
-					rolls = append(rolls, model.MoveRoll{Slot: slot, D4: d4, D6: d6})
-				}
-			}
-			return rolls
+			return roll, nil
 		}
 		mapped, ok := r.game.Board.DiceMap[sum]
 		if !ok {
-			return nil
+			return model.MoveRoll{}, fmt.Errorf("engine: move: dice sum %d is not on the board: %w", sum, ErrIllegalAction)
 		}
 		if mapped != from {
-			return []model.MoveRoll{{Slot: mapped, D4: d4, D6: d6}}
+			roll.Slot = mapped
+			return roll, nil
 		}
 		r.emit(model.EventReroll, model.VisibilityPublic, nil, model.EventData{
 			Player: p.ID, FromSlot: new(from), ToSlot: new(mapped),
 			D4: d4, D6: d6, Sum: sum,
 		})
+		if attempt == maxMoveRerolls {
+			return roll, nil
+		}
 	}
-	return nil
 }
 
 // applyMove 把玩家移动到目标场所格并记录 move 事件。

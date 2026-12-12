@@ -1,6 +1,9 @@
 package proto
 
 import (
+	"slices"
+	"sort"
+
 	"touranki-core/internal/model"
 )
 
@@ -49,7 +52,6 @@ type EventData struct {
 	Winners []WinnerState `json:"winners,omitempty"`
 	Judge   string        `json:"judge,omitempty"`
 	Round   int           `json:"round,omitempty"`
-	Seed    *int64        `json:"seed,omitempty"`
 }
 
 // CardBrief 是卡牌引用 DTO：id + 卡面文本。
@@ -78,41 +80,43 @@ const (
 //   - sinceSeq int64：只返回 seq 大于该值的事件（0 表示全部）。
 //   - visibility EventVisibility：过滤策略，见 EventsAll 等取值。
 func BuildEvents(g *model.Game, sinceSeq int64, visibility EventVisibility) []Event {
-	events := make([]Event, 0, len(g.Events))
-	for _, event := range g.Events {
-		if event.Seq <= sinceSeq {
-			continue
-		}
-		if !eventVisible(event, visibility) {
-			continue
-		}
-		events = append(events, buildEvent(event))
-	}
-	return events
+	return projectEvents(g, sinceSeq, visibility, "", nil)
 }
 
-// eventVisible 报告事件在给定策略下是否可见。
-//
-// 注意事项：visibleFor 仅在玩家视角下使用；其余策略与玩家 id 无关。
-func eventVisible(event model.Event, visibility EventVisibility, visibleFor ...string) bool {
-	if event.Visibility == model.VisibilityPublic {
-		return true
-	}
-	switch visibility {
-	case EventsAll:
-		return true
-	case EventsVisibleTo:
-		for _, playerID := range visibleFor {
-			for _, to := range event.To {
-				if to == playerID {
-					return true
+func projectEvents(g *model.Game, sinceSeq int64, visibility EventVisibility, viewer string, views map[string]View) []Event {
+	start := sort.Search(len(g.Events), func(i int) bool { return g.Events[i].Seq > sinceSeq })
+	tail := g.Events[start:]
+	events := make([]Event, 0, len(tail))
+	for i := range tail {
+		event := &tail[i]
+		if event.Visibility != model.VisibilityPublic && visibility != EventsAll &&
+			!(visibility == EventsVisibleTo && viewer != "" && slices.Contains(event.To, viewer)) {
+			continue
+		}
+		built := buildEvent(*event)
+		if event.Type == model.EventKleinResolved {
+			giver, receiver := event.Data.By, event.Data.Player
+			built.Data.By = ""
+			if views != nil {
+				for _, id := range [...]string{giver, receiver} {
+					view, ok := views[id]
+					if !ok {
+						continue
+					}
+					if view.EventOverrides == nil {
+						view.EventOverrides = make(map[int]Event)
+						views[id] = view
+					}
+					view.EventOverrides[len(events)] = built
 				}
 			}
+			if viewer == "" || (viewer != giver && viewer != receiver) {
+				built.Data.CardID = ""
+			}
 		}
-		return false
-	default: // EventsPublicOnly
-		return false
+		events = append(events, built)
 	}
+	return events
 }
 
 // buildEvent 转换单条事件。
@@ -153,7 +157,6 @@ func buildEventData(data model.EventData) EventData {
 		Reason:    data.Reason,
 		Judge:     data.Judge,
 		Round:     data.Round,
-		Seed:      data.Seed,
 	}
 	if data.Card != nil {
 		built.Card = &CardBrief{ID: data.Card.ID, Text: data.Card.Text}
@@ -168,5 +171,5 @@ func buildEventData(data model.EventData) EventData {
 }
 
 // 关于角色信息：公开的 revealed 事件不带角色 id（角色信息从 state 读取，避免投影层两处漂移）；
-// 只有**私有** revealed 事件（南无三，发给递卡者与收卡者本人）才带 Role —— 它是这张卡的唯一
+// 只有**私有** revealed 事件（南无三，只发给递卡者）才带 Role —— 它是这张卡的唯一
 // 交付途径，收卡者不会因此变成公开状态（见 engine.ShowRoleTo）。

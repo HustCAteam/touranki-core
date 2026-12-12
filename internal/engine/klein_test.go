@@ -295,8 +295,8 @@ func TestKleinji_RevealToGiver(t *testing.T) {
 	if revealed.Visibility != model.VisibilityPrivate {
 		t.Errorf("revealed visibility = %q, want private（只有递卡者能看到）", revealed.Visibility)
 	}
-	if len(revealed.To) != 2 || !containsPlayerID(revealed.To, target) || !containsPlayerID(revealed.To, giver) {
-		t.Errorf("revealed to = %v, want {%s, %s}（只看给递卡者与收卡者，其他玩家看不到）", revealed.To, target, giver)
+	if len(revealed.To) != 1 || revealed.To[0] != giver {
+		t.Errorf("revealed to = %v, want {%s}", revealed.To, giver)
 	}
 	if revealed.Data.Player != target || revealed.Data.Role != model.RoleRemilia {
 		t.Errorf("revealed data = %+v, want player=%s role=%s", revealed.Data, target, model.RoleRemilia)
@@ -476,12 +476,19 @@ func TestKleinji_DeckIsFullyImplemented(t *testing.T) {
 	}
 }
 
-// containsPlayerID 报告 ids 里是否含 id。
-func containsPlayerID(ids []string, id string) bool {
-	for _, candidate := range ids {
-		if candidate == id {
-			return true
-		}
+func TestKleinji_NueNothingStillShowsRoleToGiver(t *testing.T) {
+	e := newEngine()
+	g, giver, target := kleinSetup(t, e, 105, model.RoleNue)
+	drawKleinji(t, e, g, "kleinji_namusam", target)
+	events := respondKlein(t, e, g, "nothing")
+	assertEventCount(t, events, model.EventKleinResolved, 1)
+	resolved, _ := findEvent(events, model.EventKleinResolved)
+	if resolved.Data.Direction != "nothing" || resolved.Data.By != giver || resolved.Data.Player != target || resolved.Data.CardID != "kleinji_namusam" {
+		t.Fatalf("wrong declaration: %+v", resolved)
 	}
-	return false
+	assertEventCount(t, events, model.EventRevealed, 1)
+	reveal, _ := findEvent(events, model.EventRevealed)
+	if reveal.Visibility != model.VisibilityPrivate || !reflect.DeepEqual(reveal.To, []string{giver}) || reveal.Data.Role != model.RoleNue || playerByID(g, target).Revealed {
+		t.Fatalf("wrong private reveal: %+v", reveal)
+	}
 }

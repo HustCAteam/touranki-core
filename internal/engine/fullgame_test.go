@@ -9,6 +9,7 @@ import (
 	"touranki-core/internal/content"
 	"touranki-core/internal/engine"
 	"touranki-core/internal/model"
+	"touranki-core/internal/rng"
 	"touranki-core/internal/rules"
 )
 
@@ -84,11 +85,10 @@ func playGame(t *testing.T, seed int64, players int, rs model.Ruleset) (*model.R
 	}
 
 	game, err := run.Create(engine.CreateSpec{
-		GameID:       "g-1",
-		Players:      specs,
-		Ruleset:      rs,
-		Seed:         seed,
-		SeedProvided: true,
+		GameID:  "g-1",
+		Players: specs,
+		Ruleset: rs,
+		RNG:     rng.New(seed).State(),
 	})
 	if err != nil {
 		return nil, false, false

@@ -8,6 +8,7 @@ import (
 	"touranki-core/internal/content"
 	"touranki-core/internal/engine"
 	"touranki-core/internal/model"
+	"touranki-core/internal/rng"
 )
 
 // newAbilityGame 建立一局 3 人普通对局并开始，返回引擎与对局。
@@ -27,11 +28,10 @@ func newAbilityGame(t *testing.T, seed int64, players int) (*engine.Engine, *mod
 		})
 	}
 	g, err := e.Create(engine.CreateSpec{
-		GameID:       "g-1",
-		Players:      specs,
-		Ruleset:      model.Ruleset{Mode: model.ModeNormal, Abilities: true},
-		Seed:         seed,
-		SeedProvided: true,
+		GameID:  "g-1",
+		Players: specs,
+		Ruleset: model.Ruleset{Mode: model.ModeNormal, Abilities: true},
+		RNG:     rng.New(seed).State(),
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -51,15 +51,17 @@ func newAbilityGame(t *testing.T, seed int64, players int) (*engine.Engine, *mod
 	return e, g
 }
 
-// TestAbilityUsableNow 表驱动验证 usable 求值：规则开关、公开要求（鵺例外）、
+// TestAbilityUsableNow 表驱动验证 usable 求值：规则开关、公开要求、
 // 次数窗口与时机窗口（docs/engine.md 的语义与引擎询问队列同源）。
 func TestAbilityUsableNow(t *testing.T) {
 	set := content.Default()
 	build := func(rs model.Ruleset, revealed bool, step model.Step, turnOf string, uses int, role string, ability string) bool {
 		g := &model.Game{
+			Phase:   model.PhaseRunning,
 			Ruleset: rs,
 			Players: []*model.Player{
 				{ID: "p-1", Name: "A", Seat: 0, Alive: true, Role: role, Revealed: revealed},
+				{ID: "p-2", Name: "B", Seat: 1, Alive: true},
 			},
 			Turn: model.TurnState{Player: turnOf, Step: step},
 		}
@@ -87,8 +89,10 @@ func TestAbilityUsableNow(t *testing.T) {
 		{name: "hidden_role", rs: turnStart, reveal: false, step: model.StepTurnStart, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
 		{name: "abilities_disabled", rs: model.Ruleset{Mode: model.ModeBasic}, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
 		{name: "per_turn_use_consumed", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", uses: 1, role: model.RoleMarisa, ability: content.AbilityMarisaMasterSpark, want: false},
-		{name: "nue_hidden_during_own_turn", rs: turnStart, reveal: false, step: model.StepMove, turn: "p-1", role: model.RoleNue, ability: content.AbilityNueRyuujiBow, want: true},
-		{name: "nue_not_at_turn_start", rs: turnStart, reveal: false, step: model.StepTurnStart, turn: "p-1", role: model.RoleNue, ability: content.AbilityNueRyuujiBow, want: false},
+		{name: "nue_hidden_during_own_turn", rs: turnStart, reveal: false, step: model.StepMove, turn: "p-1", role: model.RoleNue, ability: content.AbilityNueRyuujiBow, want: false},
+		{name: "nue_revealed_during_own_turn", rs: turnStart, reveal: true, step: model.StepMove, turn: "p-1", role: model.RoleNue, ability: content.AbilityNueRyuujiBow, want: true},
+		{name: "nue_disabled", rs: model.Ruleset{Mode: model.ModeNormal}, reveal: true, step: model.StepMove, turn: "p-1", role: model.RoleNue, ability: content.AbilityNueRyuujiBow, want: false},
+		{name: "nue_not_at_turn_start", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleNue, ability: content.AbilityNueRyuujiBow, want: false},
 		{name: "passive_never_usable", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleYukari, ability: content.AbilityYukariShinobi, want: false},
 		{name: "hook_ability_never_usable", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleYoumu, ability: content.AbilityYoumuSatelliteSlash, want: false},
 		{name: "not_owned", rs: turnStart, reveal: true, step: model.StepTurnStart, turn: "p-1", role: model.RoleMarisa, ability: content.AbilityNueRyuujiBow, want: false},

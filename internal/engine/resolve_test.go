@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"touranki-core/internal/content"
 	"touranki-core/internal/engine"
 	"touranki-core/internal/model"
 )
@@ -43,6 +44,39 @@ func findSeedForPlainMove(t *testing.T) (*engine.Engine, *model.Game, []model.Ev
 	}
 	t.Fatal("no seed produced a plain move within 500 seeds")
 	return nil, nil, nil
+}
+
+func TestAbilityBatchSettlesBeforeGameOver(t *testing.T) {
+	e := newEngine()
+	g := startQuiet(t, e, 7)
+	owner := playerByID(g, g.Turn.Player)
+	for _, p := range g.Players {
+		switch p.Seat {
+		case owner.Seat:
+			p.Role = model.RoleUtsuho
+		case (owner.Seat + 1) % 3:
+			p.Role = model.RoleMarisa
+		default:
+			p.Role = model.RoleKaguya
+		}
+		p.Slot, p.Revealed, p.Damage = 0, true, e.Content().Roles[p.Role].HP-1
+	}
+	events := doOK(t, e, g, engine.Action{Type: engine.ActionAbility, From: owner.ID, Ability: content.AbilityUtsuhoMegaFlare, Params: map[string]string{"slot": "0"}})
+	dead, finished := 0, 0
+	for _, ev := range events {
+		switch ev.Type {
+		case model.EventDied:
+			dead++
+		case model.EventGameOver:
+			if dead != 3 {
+				t.Errorf("game ended after only %d deaths", dead)
+			}
+			finished++
+		}
+	}
+	if finished != 1 || g.Result == nil || g.Result.Reason != model.ReasonJikiAllDead || len(g.Result.Winners) != 2 {
+		t.Fatalf("unexpected simultaneous outcome: %+v, ends=%d", g.Result, finished)
+	}
 }
 
 func TestMove_DiceMove(t *testing.T) {

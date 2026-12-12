@@ -32,7 +32,7 @@ const (
 	AbilitySanaeMiracleFruit   = "sanae_miracle_fruit"    // 奇迹「Miracle Fruit」：以等量回复替代攻击
 
 	// BOSS。
-	AbilityRemiliaVampireFantasy = "remilia_vampire_fantasy" // 神术「吸血鬼幻想」：攻击造成伤害后回复 2
+	AbilityRemiliaVampireFantasy = "remilia_vampire_fantasy" // 神术「吸血鬼幻想」：每伤及一名其他角色回复 2
 	AbilityYuyukoBloom           = "yuyuko_bloom"            // 樱符「完全墨染的樱花」：按死亡人数追加回合
 	AbilityYukariShinobi         = "yukari_shinobi"          // 罔两「八云紫的神隐」：攻击无视领域
 	AbilityUtsuhoMegaFlare       = "utsuho_mega_flare"       // 爆符「千兆耀斑」：指定场所全员受 1

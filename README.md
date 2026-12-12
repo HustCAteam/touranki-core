@@ -16,13 +16,14 @@ go build ./cmd/touranki-core
 ```
 
 可直接回放现有输入：`go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl`。
-库接入示例、请求格式与测试命令见[引擎说明](docs/engine.md)。
+日常对局请省略 `action.seed`；显式种子（含 `0`）用于同版重放，知道种子的人可预测牌序和骰子。
+升级前请看 [v1 迁移说明](docs/engine.md#v1-升级与回放)；剧本用法见[测试指南](docs/testing.md)。
 
 ## 注意事项与已知限制
 
 - 默认使用内存存储；CLI 退出即丢失对局，同一会话的请求须交给同一进程。
-- Core 信任调用方身份；Server 必须逐人拆分私有视图和事件，不能整包广播 Core 响应。
-- `--debug` 会暴露所有玩家的私有信息，仅供本地调试。
+- Core 信任调用方身份；Server 绑定真实身份后用 `HandlePlayer` 接收玩家动作，管理与查询用 `Handle`。
+- 广播视图含所有人的私有数据，即使不开 `--debug` 也不能整包转发。按[可见性规则](docs/engine.md#可见性不变量)逐席分发。
 - 当前只接入已审核的 16 名角色与 45 张基础卡；其他角色与 DLC 尚未接入。
 - 困难 / Lunatic 的审判员机制尚无完整规则效果；`abort` 仍为预留动作。
 

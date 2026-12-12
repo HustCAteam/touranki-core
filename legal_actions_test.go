@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
+	"strconv"
 	"testing"
 
 	"go.uber.org/zap"
@@ -124,22 +126,34 @@ func (f *legalFixture) actions(t *testing.T, playerID string) []tourankicore.Leg
 	return actions
 }
 
+func (f *legalFixture) submit(t *testing.T, playerID string, action tourankicore.LegalAction) proto.Response {
+	t.Helper()
+	request := fmt.Sprintf(`{"protocol":1,"request_id":"r-legal","game_id":%q,"from":%q,"action":%s}`,
+		legalGameID, playerID, encodeAction(action))
+	return handle(t, f.core, request)
+}
+
 // accept 把每条候选原样提交给 Handle（提交前恢复模板状态），每条都必须被接受。
 func (f *legalFixture) accept(t *testing.T, playerID string, actions []tourankicore.LegalAction) {
 	t.Helper()
 
 	for _, action := range actions {
 		f.restore(t)
-		raw, err := json.Marshal(action)
-		if err != nil {
-			t.Fatalf("marshal action %+v: %v", action, err)
+		if response := f.submit(t, playerID, action); !response.OK {
+			t.Fatalf("候选动作被 Handle 拒绝: %s → %+v", encodeAction(action), response.Error)
 		}
-		request := fmt.Sprintf(`{"protocol":1,"request_id":"r-legal","game_id":%q,"from":%q,"action":%s}`,
-			legalGameID, playerID, raw)
-		response := handle(t, f.core, request)
-		if !response.OK {
-			t.Fatalf("候选动作被 Handle 拒绝: %s → %+v", raw, response.Error)
-		}
+	}
+}
+
+func (f *legalFixture) rejectIllegal(t *testing.T, playerID string, action tourankicore.LegalAction) {
+	t.Helper()
+	before := f.raw(t)
+	response := f.submit(t, playerID, action)
+	if response.OK || response.Error == nil || response.Error.Code != proto.CodeIllegalAction {
+		t.Fatalf("%s: want ILLEGAL_ACTION, got %+v", encodeAction(action), response.Error)
+	}
+	if after := f.raw(t); after != before {
+		t.Fatalf("被拒绝的动作 %s 改动了对局状态:\n前 %s\n后 %s", encodeAction(action), before, after)
 	}
 }
 
@@ -619,14 +633,16 @@ func TestLegalActions_AbilityStep(t *testing.T) {
 			game.Players[0].Role = model.RoleMarisa
 			game.Players[0].Revealed = false
 		})
-		actions := fixture.enumerate(t, "p-1")
+		actions := fixture.actions(t, "p-1")
 
 		onlyTypes(t, actions, "reveal")
-		lacks(t, actions, tourankicore.LegalAction{
+		has(t, actions, tourankicore.LegalAction{Type: "reveal"})
+		fixture.rejectIllegal(t, "p-1", tourankicore.LegalAction{
 			Type:    "ability",
 			Ability: "marisa_master_spark",
 			Params:  map[string]string{"target": "p-2"},
 		})
+		fixture.accept(t, "p-1", actions)
 	})
 
 	t.Run("鵺能力：自己回合内选择其他目标，首次可伤害或回复", func(t *testing.T) {
@@ -634,11 +650,11 @@ func TestLegalActions_AbilityStep(t *testing.T) {
 			settle(game)
 			game.Turn.Step = model.StepMove
 			game.Players[0].Role = model.RoleNue
-			game.Players[0].Revealed = false
+			game.Players[0].Revealed = true
 		})
 		actions := fixture.enumerate(t, "p-1")
 
-		onlyTypes(t, actions, "ability", "move", "reveal")
+		onlyTypes(t, actions, "ability", "move")
 		for _, target := range []string{"p-2", "p-3"} {
 			for _, option := range []string{"damage", "heal"} {
 				has(t, actions, tourankicore.LegalAction{
@@ -654,4 +670,137 @@ func TestLegalActions_AbilityStep(t *testing.T) {
 			Params:  map[string]string{"target": "p-1", "option": "damage"},
 		})
 	})
+}
+
+func TestLegalActions_NoHiddenReactionOracle(t *testing.T) {
+	f := newLegalFixture(t)
+	var first []tourankicore.LegalAction
+	for i, role := range []string{model.RoleCirno, model.RoleReimu} {
+		f.patch(t, func(g *model.Game) {
+			settle(g)
+			g.Players[0].Role, g.Players[0].Revealed = model.RoleUtsuho, true
+			g.Players[1].Role, g.Players[1].Damage = role, 8
+			g.Players[2].Role = model.RoleMarisa
+			g.RNG.Seed = int64(i)
+		})
+		actions := f.enumerate(t, "p-1")
+		for n := range 6 {
+			has(t, actions, tourankicore.LegalAction{Type: "ability", Ability: content.AbilityUtsuhoMegaFlare, Params: map[string]string{"slot": strconv.Itoa(n)}})
+		}
+		if i == 0 {
+			first = actions
+		} else if !reflect.DeepEqual(actions, first) {
+			t.Fatal("choice set depends on hidden rescue or upcoming dice")
+		}
+		f.restore(t)
+		for _, bad := range []string{"-1", "6", "1.0", "01", ""} {
+			f.rejectIllegal(t, "p-1", tourankicore.LegalAction{Type: "ability", Ability: content.AbilityUtsuhoMegaFlare, Params: map[string]string{"slot": bad}})
+		}
+	}
+}
+
+func TestAbilityParameterPrefixes(t *testing.T) {
+	f := newLegalFixture(t)
+	card := equipmentCardID(t)
+	f.patch(t, func(g *model.Game) {
+		settle(g)
+		g.Turn.Step = model.StepTurnStart
+		g.Players[0].Role, g.Players[0].Revealed = model.RoleSakuya, true
+		g.Players[1].Equipment = []string{card}
+	})
+	action := func(params map[string]string) tourankicore.LegalAction {
+		return tourankicore.LegalAction{Type: "ability", Ability: content.AbilitySakuyaEternalMeek, Params: params}
+	}
+	actions := f.enumerate(t, "p-1")
+	has(t, actions, action(map[string]string{"option": "equipment", "target": "p-2", "card": card}))
+	f.restore(t)
+	for _, params := range []map[string]string{
+		{"target": "p-2"}, {"option": "equipment", "target": "p-3", "card": card}, {"option": "damage", "card": card, "target": "p-2"},
+		{"option": "damage", "target": "p-1"}, {"option": "equipment", "card": card}, {"option": "damage", "target": "p-3", "d4": "3"},
+	} {
+		f.rejectIllegal(t, "p-1", action(params))
+	}
+	for i, params := range []map[string]string{nil, {"option": "equipment"}, {"option": "equipment", "target": "p-2"}} {
+		f.restore(t)
+		res := f.submit(t, "p-1", action(params))
+		if !res.OK || res.Pending == nil || res.Pending.Kind != []string{"choose_mode", "choose_player", "choose_equipment"}[i] {
+			t.Fatalf("prefix %v: %+v", params, res.Pending)
+		}
+		for _, a := range res.Views["p-1"].Private.Abilities {
+			if a.Usable {
+				t.Fatal("active skill offered during prompt")
+			}
+		}
+	}
+}
+
+func TestLegalActions_NueRevealGate(t *testing.T) {
+	for _, tt := range []struct {
+		name              string
+		revealed, enabled bool
+	}{
+		{name: "hidden", enabled: true},
+		{name: "disabled", revealed: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newLegalFixture(t)
+			setGate := func(g *model.Game) {
+				g.Ruleset.Abilities = tt.enabled
+				g.Players[0].Revealed = tt.revealed
+			}
+			f.patch(t, func(g *model.Game) {
+				settle(g)
+				g.Players[0].Role = model.RoleNue
+				g.Players[1].Damage = 2
+				setGate(g)
+			})
+			actions := f.actions(t, "p-1")
+			onlyTypes(t, actions, "move", "reveal")
+			if !tt.revealed {
+				has(t, actions, tourankicore.LegalAction{Type: "reveal"})
+			}
+			for _, params := range []map[string]string{
+				nil,
+				{"target": "p-2"},
+				{"target": "p-2", "option": "damage"},
+				{"target": "p-2", "option": "heal"},
+			} {
+				f.rejectIllegal(t, "p-1", tourankicore.LegalAction{
+					Type: "ability", Ability: content.AbilityNueRyuujiBow, Params: params,
+				})
+			}
+
+			// 先取得真实询问，再模拟存档中的技能门槛已不满足。合法枚举和续接都必须复核。
+			for _, prompt := range []struct {
+				params map[string]string
+				kind   model.PromptKind
+				value  string
+			}{
+				{nil, model.PromptChoosePlayer, `"p-2"`},
+				{map[string]string{"target": "p-2"}, model.PromptChooseMode, `"heal"`},
+			} {
+				f.patch(t, func(g *model.Game) {
+					g.Ruleset.Abilities = true
+					g.Players[0].Revealed = true
+					g.Pending = nil
+				})
+				start := tourankicore.LegalAction{Type: "ability", Ability: content.AbilityNueRyuujiBow, Params: prompt.params}
+				if response := f.submit(t, "p-1", start); !response.OK {
+					t.Fatalf("start: %+v", response.Error)
+				}
+				g := f.load(t)
+				if g.Pending == nil || g.Pending.Kind != prompt.kind {
+					t.Fatalf("pending=%+v, want %s", g.Pending, prompt.kind)
+				}
+				answer := tourankicore.LegalAction{
+					Type: "respond", PromptID: g.Pending.ID, Value: json.RawMessage(prompt.value),
+				}
+				f.template = g
+				has(t, f.actions(t, "p-1"), answer)
+				f.patch(t, setGate)
+				lacks(t, f.actions(t, "p-1"), answer)
+				f.rejectIllegal(t, "p-1", answer)
+			}
+		})
+	}
 }

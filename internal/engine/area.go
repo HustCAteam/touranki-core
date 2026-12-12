@@ -220,7 +220,7 @@ func (r *runner) areaHumanVillage(idx int, frame model.Frame) (frameStatus, erro
 // areaEientei 处理永远亭：对指定玩家造成 2 点伤害或回复 1 点（可选自己）。
 func (r *runner) areaEientei(idx int, frame model.Frame) (frameStatus, error) {
 	if frame.Stage == stagePrompt {
-		r.finishArea()
+		r.finishAreaAt(idx)
 		return frameBusy, nil
 	}
 
@@ -246,12 +246,11 @@ func (r *runner) areaEientei(idx int, frame model.Frame) (frameStatus, error) {
 		return frameWaiting, fmt.Errorf("engine: eientei mode %q: %w", frame.Mode, ErrIllegalAction)
 	}
 	r.offerEirinMirror()
-
 	if r.game.Pending != nil {
 		r.setStage(idx, stagePrompt)
 		return frameBusy, nil
 	}
-	r.finishArea()
+	r.finishAreaAt(idx)
 	return frameBusy, nil
 }
 

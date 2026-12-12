@@ -57,12 +57,6 @@ type Action struct {
 	Type ActionType // 操作类型
 	From string     // 发起玩家 id；create / state 不使用
 
-	// create
-	Players      []PlayerSpec  // 玩家列表
-	Ruleset      model.Ruleset // 本局规则开关
-	Seed         int64         // 随机种子
-	SeedProvided bool          // 是否由调用方指定了 seed（未指定时 Core 生成并记入 game_created）
-
 	// move
 	MoveMode MoveMode // 移动方式
 	Slot     *int     // adjacent 移动的目标场所格

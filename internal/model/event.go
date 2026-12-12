@@ -14,7 +14,7 @@ type EventType string
 
 // 事件种类取值。
 const (
-	EventGameCreated     EventType = "game_created"     // 对局建立（记录 Core 生成的种子）
+	EventGameCreated     EventType = "game_created"     // 私密随机对局建立
 	EventGameStarted     EventType = "game_started"     // 准备阶段完成，进入第一回合
 	EventTurnStarted     EventType = "turn_started"     // 回合开始
 	EventTurnEnded       EventType = "turn_ended"       // 回合结束
@@ -27,7 +27,7 @@ const (
 	EventEquipmentLost   EventType = "equipment_lost"   // 失去装备
 	EventKleinDrawn      EventType = "klein_drawn"      // 抽到命莲寺卡（仅抽卡者可见）
 	EventKleinGiven      EventType = "klein_given"      // 命莲寺卡已交付（仅抽卡者与被交付者可见）
-	EventKleinResolved   EventType = "klein_resolved"   // 命莲寺卡处理结果（宣言内容公开）
+	EventKleinResolved   EventType = "klein_resolved"   // 公开 Player、Direction；By 记录递卡者，CardID 只投影给双方
 	EventDamage          EventType = "damage"           // 伤害
 	EventHeal            EventType = "heal"             // 回复
 	EventRevealed        EventType = "revealed"         // 公开角色卡
@@ -80,7 +80,6 @@ type EventData struct {
 	Winners   []Winner `json:"winners,omitempty"`   // 终局胜者列表
 	Judge     string   `json:"judge,omitempty"`     // 审判员玩家 id
 	Round     int      `json:"round,omitempty"`     // 轮次
-	Seed      *int64   `json:"seed,omitempty"`      // Core 生成的种子（仅在未指定 seed 的 create 里记录）
 }
 
 // Event 是一条领域事件；Events 日志只追加。

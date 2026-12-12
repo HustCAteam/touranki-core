@@ -46,6 +46,12 @@ type Pending struct {
 // PendingContext 只投影前端定位交互对象所需的信息，不传内部结算参数。
 type PendingContext struct {
 	Ability   string           `json:"ability,omitempty"`
+	Reason    string           `json:"reason,omitempty"`
+	Player    string           `json:"player,omitempty"`
+	Amount    int              `json:"amount,omitempty"`
+	Effect    string           `json:"effect,omitempty"`
+	Targets   []string         `json:"targets,omitempty"`
+	AttackAll bool             `json:"attack_all,omitempty"`
 	D4        int              `json:"d4,omitempty"`
 	D6        int              `json:"d6,omitempty"`
 	MoveRolls []model.MoveRoll `json:"move_rolls,omitempty"`
@@ -77,28 +83,28 @@ func BuildPending(pending *model.Pending, viewer string) *Pending {
 	}
 
 	built := &Pending{
-		PromptID:  pending.ID,
-		Player:    pending.Player,
-		Kind:      string(pending.Kind),
-		Text:      pending.Text,
-		AllowPass: pending.AllowPass,
-		Options:   make([]Option, 0, len(pending.Options)),
+		PromptID: pending.ID,
+		Player:   pending.Player,
+		Kind:     string(pending.Kind),
+		Options:  []Option{},
 	}
+	if viewer != "" && viewer != pending.Player {
+		return built
+	}
+	built.Text = pending.Text
+	built.AllowPass = pending.AllowPass
+	built.Options = make([]Option, 0, len(pending.Options))
 	for _, option := range pending.Options {
 		built.Options = append(built.Options, Option{Value: optionValue(option.Value), Label: option.Label})
 	}
-	if viewer == "" || viewer == pending.Player {
-		context := pending.Context
-		if context.Ability != "" || context.D4 != 0 || context.D6 != 0 || len(context.MoveRolls) > 0 {
-			built.Context = &PendingContext{
-				Ability:   context.Ability,
-				D4:        context.D4,
-				D6:        context.D6,
-				MoveRolls: context.MoveRolls,
-			}
+	ctx := &pending.Context
+	if ctx.Ability != "" || ctx.Reason != "" || ctx.Player != "" || ctx.Effect != "" || ctx.D4 != 0 || ctx.D6 != 0 || len(ctx.MoveRolls) > 0 {
+		built.Context = &PendingContext{
+			Ability: ctx.Ability, Reason: ctx.Reason, Player: ctx.Player, Effect: ctx.Effect, Amount: ctx.Amount,
+			Targets: ctx.Targets, AttackAll: ctx.AttackAll, D4: ctx.D4, D6: ctx.D6, MoveRolls: ctx.MoveRolls,
 		}
 	}
-	if pending.Context.Card != nil && (viewer == "" || viewer == pending.Player) {
+	if pending.Context.Card != nil {
 		built.PrivateInfo = &PrivateInfo{
 			Card: &CardBrief{ID: pending.Context.Card.ID, Text: pending.Context.Card.Text},
 			Held: pending.Kind != model.PromptKleinResolve &&

@@ -22,7 +22,7 @@
 | 包 | 职责 | 允许依赖 |
 | :--- | :--- | :--- |
 | `internal/model` | 纯数据结构：`Game` / `Player` / `Board` / `Card` / `Role` / `Ruleset` / `Pending` / `Event` / `Deck` | 无（最底层） |
-| `internal/rng` | 可序列化随机流 `mulberry32-v1`（splitmix64 播种） | 无 |
+| `internal/rng` | 私密局使用 ChaCha8，显式种子局使用 SplitMix64；随机状态只用于私有存档 | 无 |
 | `internal/rules` | 规则求值：伤害、射程、胜利条件、公开限制 | `model` |
 | `internal/content` | 内容数据与效果注册：`roles` / `cards` / `places` / `abilities*` / `cardhandlers` / `deal` / `deck` / `Set` | `model`（**不 import engine**） |
 | `internal/engine` | 结算：回合步骤机、移动/场所/攻击/死亡/胜负、分辨率、prompt、能力与命莲寺流程、准备 | `content` `model` `rng` `rules` `log` |
@@ -30,7 +30,7 @@
 | `internal/store` | 对局存储接口、内存实现、深拷贝 | `model` |
 | `internal/log`（+`logtest`） | zap 封装与测试用日志器 | — |
 | `cmd/touranki-core` | JSONL CLI：stdin 一行请求 → stdout 一行响应 | 根包 |
-| 根目录 `core.go` | **唯一对外门面**：`New` / `Handle`、每局锁、创建与分发、错误码映射 | 全部 internal |
+| 根包 `core.go` / `bot.go` | `Handle` / `HandlePlayer`、规则校验、合法动作、按局回收及单席策略入口 | internal |
 
 **根目录的测试**：`core_test.go`（协议级行为）、`core_e2e_test.go`（14 组输入剧本的跨实例确定性）、`scenario_intents_test.go`（剧本的可观察行为）、`legal_actions_test.go`（合法动作枚举）；剧本只保存 `test/scenarios/*.in.jsonl`（见[测试指南](testing.md)）。
 
@@ -56,7 +56,7 @@ JSON 请求
   → JSON 响应
 ```
 
-**视角语义**：`viewer` 为空是广播模式（含全部玩家的私有视图，由 Server 按收件人切分）；`viewer` 指定时只含该玩家视角（观战查询则只含公开信息）。私有信息一律不进公开 `state`。
+**视角语义**：`viewer` 为空是广播模式（含全部玩家的私有视图，由 Server 按收件人切分）；`viewer` 指定时只含该玩家视角（观战查询则只含公开信息）。私有信息一律不进公开 `state`。玩家入口、增量事件与收件人替换规则见[引擎说明](engine.md#可见性不变量)。以下 §4 为历史记录，旧种子不作为当前版本重放依据。
 
 ---
 
@@ -341,8 +341,8 @@ go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl
    在判空之前被求值。已改为先判空再取值（省略 / `null` / `{}` 都归一为 `mode: basic`）。
    回归用例：`TestHandle_CreateWithoutRuleset`（root，三种取值 + 建局后必须能 `start`）。
 2. **Lunatic 模式发牌不确定** —— `internal/engine/setup.go` 用 `for range map` 洗各阵营池，
-   随机流的消费顺序随 map 迭代顺序变化（R-5 违规）。已改为按 `boss → jiki → yajiuma`
-   固定顺序洗牌。回归用例：`TestSetup_DeterministicAcrossRuns`（四种模式 × 每种重复 5 次对照角色/棋盘/牌序/先手）。
+   随机流的消费顺序随 map 迭代顺序变化（R-5 违规）。当前从稳定分组中先各抽一名 BOSS 和自机，
+   再从混合余池无放回抽样。回归用例：`TestSetup_DeterministicAcrossRuns`。
    两处修复都用「还原注入」验证过：还原后用例分别 panic 与报「角色分配不同」，恢复后全绿。
 
 ### 仍然存在
@@ -358,9 +358,9 @@ go run ./cmd/touranki-core < test/scenarios/s02_readme_walkthrough.in.jsonl
 - **依赖方向**：`content` 是否仍然不 import `engine`？handler 是否只通过 `Effects` 改世界？
 - **数据出处**：每张卡的 `Text` 应能在卡面上逐字找到；`Copies` 应与卡面张数标注一致；`Deck` 应与卡面页眉一致。
 - **`Pending` 的语义**：`Pending` 非空的卡绝不进入发牌；当前仅两张历史测试夹具保留该字段，审核卡均完整实现。
-- **命莲寺真值**：公开宣言不是判定来源；引擎按隐藏阵营与当前 HP 结算。只有封兽鵺拥有「正体不明之种」且宣言「什么都不会发生」时忽略指示。
-- **阵营配额**：角色按池随机发出，没有按人数/模式规定自机与 BOSS 的数量；本轮仅实现已审核的 16 名角色。
+- **命莲寺真值**：公开宣言不是判定来源；引擎按隐藏阵营与当前 HP 结算。开启能力时鵺可宣言「什么都不会发生」忽略指示，但「南无三」仍须向递卡者私下展示身份。
+- **阵营配额**：基础、普通与困难按人数抽样；困难整池洗后留一张，极难保证 BOSS 和自机各至少一人。见[发牌规则](engine.md#发牌与移动)。
 - **卡牌询问的判据**：`PromptContext.Card` 非空 ⇒ 这条 `choose_player` / `choose_equipment` 属于**卡牌效果**（回交 `applyCardChoice`），否则属于能力或战利品；新增询问时不要绕过这条判据。
 - **确定性**：新增的遍历是否都排序？新增的随机消费是否只在 RNG 流上（不得用 `map` 迭代顺序、时间或全局状态）。
-- **私有信息**：新增的 prompt / 事件是否只在应当看到的人视角里出现（`views[player].private`、`events[].to`）。
+- **私有信息**：询问正文、私有视图、私有事件与按人替换的事件载荷是否只对该收件人可见，终局回放是否仍遵守这一限制。
 - **测试**：剧本只保存输入；规则变化后同时检查跨实例确定性与剧本声明的可观察行为，不固化完整响应快照。

@@ -67,8 +67,8 @@ type Effects interface {
 	AskPlaceCard(owner, abilityID, text string, slots []int) error
 	// AskOption 挂起「从给定选项里选一个」的询问；回应后以 params["option"]（与之前选定的 target）再次调用 handler。
 	AskOption(owner, abilityID, target, text string, options []AbilityOption) error
-	// AskPostRollOption 与 AskOption 相同，但标记为掷骰后的选择，合法动作探测不得提前展开。
-	AskPostRollOption(owner, abilityID, text string, options []AbilityOption) error
+	// AskPostRollOption 把已掷骰目保存在询问上下文；玩家只决定是否结算。
+	AskPostRollOption(owner, abilityID string, d4, d6 int, text string, options []AbilityOption) error
 	// AskDice 挂起「选骰子与点数」的询问；回应后以 params["die"]/["face"] 再次调用 handler。
 	AskDice(owner, abilityID string, d4, d6 int) error
 	// ModifyAttackDice 改写当前攻击帧的一颗骰子并按新骰目重算伤害（灵梦「夢想封印」）。

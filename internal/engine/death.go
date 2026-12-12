@@ -169,7 +169,7 @@ func (r *runner) finishDeathLoot(victim *model.Player) (frameStatus, error) {
 		r.discardRemainingHand(victim)
 	}
 	r.popFrame()
-	r.pushFrame(model.Frame{Kind: model.FrameWinCheck})
+	r.game.WinCheckNeeded = true
 	return frameBusy, nil
 }
 
@@ -178,7 +178,7 @@ func (r *runner) discardRemainingHand(victim *model.Player) {
 	if victim == nil || len(victim.Hand) == 0 {
 		return
 	}
-	cards := append([]string(nil), victim.Hand...)
+	cards := victim.Hand
 	victim.Hand = nil
 	for i := range victim.KleinMemory {
 		victim.KleinMemory[i].Held = false
@@ -190,7 +190,7 @@ func (r *runner) discardRemainingHand(victim *model.Player) {
 
 // recordKill 记录一次由攻击造成的击杀（小町的杀害计数与神奈子的 HP 门槛判定依赖它）。
 func (r *runner) recordKill(frame model.Frame, victim *model.Player) {
-	if frame.Cause != model.CauseAttack || frame.By == "" {
+	if frame.Cause != model.CauseAttack || frame.By == "" || frame.By == victim.ID {
 		return
 	}
 	killer := playerByID(r.game, frame.By)
@@ -311,7 +311,7 @@ func (r *runner) discardRemainingEquipment(victim *model.Player) {
 	if victim == nil || len(victim.Equipment) == 0 {
 		return
 	}
-	cards := append([]string(nil), victim.Equipment...)
+	cards := victim.Equipment
 	victim.Equipment = nil
 	for _, cardID := range cards {
 		deck := model.DeckMoriya
