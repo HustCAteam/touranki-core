@@ -34,12 +34,12 @@ func TestEvaluate_CampConditions(t *testing.T) {
 			wantReason: model.ReasonBossAllDead,
 		},
 		{
-			name: "both_camps_satisfy_conditions",
+			name: "both_camps_wiped_only_boss_wins",
 			setup: func(g *model.Game) {
 				kill(g, "p-1")
 				kill(g, "p-2")
 			},
-			wantIDs:    []string{"p-1", "p-2"},
+			wantIDs:    []string{"p-1"},
 			wantReason: model.ReasonJikiAllDead,
 		},
 		{
@@ -108,7 +108,7 @@ func TestEvaluate_BossWinsByYajiumaDeaths(t *testing.T) {
 	}
 }
 
-func TestEvaluate_IndependentWinners(t *testing.T) {
+func TestEvaluate_YajiumaPriority(t *testing.T) {
 	tests := []struct {
 		name       string
 		campWins   bool
@@ -128,17 +128,17 @@ func TestEvaluate_IndependentWinners(t *testing.T) {
 			wantReason: model.ReasonYajiumaWin,
 		},
 		{
-			name:       "camp_and_individual_trigger_together",
+			name:       "individual_excludes_winning_camp",
 			campWins:   true,
-			wantIDs:    []string{"p-1", "p-2"},
-			wantReason: model.ReasonBossAllDead,
+			wantIDs:    []string{"p-1"},
+			wantReason: model.ReasonYajiumaWin,
 		},
 		{
-			name:       "camp_terminal_adds_all_satisfied_individuals",
+			name:       "only_qualified_individuals_share_terminal_win",
 			campWins:   true,
 			gameEnd:    true,
-			wantIDs:    []string{"p-1", "p-2", "p-4"},
-			wantReason: model.ReasonBossAllDead,
+			wantIDs:    []string{"p-1", "p-4"},
+			wantReason: model.ReasonYajiumaWin,
 		},
 	}
 	for _, tt := range tests {
@@ -168,6 +168,30 @@ func TestEvaluate_IndependentWinners(t *testing.T) {
 				t.Errorf("reason = %q, want %q", outcome.Reason, tt.wantReason)
 			}
 		})
+	}
+}
+
+func TestEvaluate_ThirdYajiumaDeathConflicts(t *testing.T) {
+	game := newGame(
+		newPlayer("boss", model.RoleRemilia, 0, 0),
+		newPlayer("jiki", model.RoleReimu, 1, 1),
+		newPlayer("dead-jiki", model.RoleMarisa, 2, 1),
+		newPlayer("a", model.RoleKaguya, 3, 2),
+		newPlayer("b", model.RoleKomachi, 4, 3),
+		newPlayer("c", model.RoleParsee, 5, 4),
+		newPlayer("cirno", model.RoleCirno, 6, 5),
+	)
+	for _, id := range []string{"dead-jiki", "a", "b", "c", "boss"} {
+		kill(game, id)
+	}
+	// 同一批满足 BOSS 全灭和第三名野次马死亡：只选自机，包含先前退场的队友。
+	out, ok := rules.Evaluate(game, fixedRoles(), false)
+	if !ok || out.Reason != model.ReasonBossAllDead || !slices.Equal(winnerIDs(out), []string{"jiki", "dead-jiki"}) {
+		t.Fatalf("camp priority: %+v", out)
+	}
+	out, ok = rules.Evaluate(game, fixedRoles(), true)
+	if !ok || out.Reason != model.ReasonYajiumaWin || !slices.Equal(winnerIDs(out), []string{"cirno"}) {
+		t.Fatalf("end-only victory: %+v", out)
 	}
 }
 
@@ -443,17 +467,16 @@ func TestEvaluate_EirinFollow(t *testing.T) {
 		}
 	})
 
-	t.Run("camp_win_includes_eirin", func(t *testing.T) {
+	t.Run("eirin_follows_qualifying_camp_without_sharing_its_win", func(t *testing.T) {
 		game, _ := build(model.RoleMarisa)
-		kill(game, "p-3") // BOSS 全灭；右手边自机获胜，因此永琳也满足胜利条件。
+		kill(game, "p-3") // 右邻自机达标，永琳以个人条件获胜。
 
 		outcome, ok := rules.Evaluate(game, fixedRoles(), false)
 		if !ok {
 			t.Fatal("expected winners")
 		}
-		want := []string{"p-1", "p-2", "p-4"}
-		if got := winnerIDs(outcome); !reflect.DeepEqual(got, want) {
-			t.Errorf("winners = %v, want %v", got, want)
+		if outcome.Reason != model.ReasonYajiumaWin || !slices.Equal(winnerIDs(outcome), []string{"p-1"}) {
+			t.Errorf("expected only Eirin, got %+v", outcome)
 		}
 	})
 

@@ -92,7 +92,7 @@ S02 依次建局、开局、掷出 7、选命莲寺、抽牌入手、主动打�
 | S18 | `sanae_heal_replacement` | 早苗在普通攻击与“回复一名玩家等于本次攻击伤害”之间选择 | 由 `TestAbilitySanaeMiracleFruit` 覆盖 |
 | S19 | `komachi_second_strike` | 小町自伤 2 再攻同目标；自伤致死则不再攻（规则 §四·小町；歧义 6） | 由 `TestAbilityKomachiHiganRetour*` 覆盖 |
 | S20 | `s20_short_time_round` | 时间缩短：6 人各结算一张命莲寺卡，全部完成后才进入正式回合 | ✅ |
-| S21 | `win_checks` | BOSS 两分支 / 自机 / 野次马个人胜利；满足各自条件者可共同获胜，终局补算存活条件与跟随胜者 | 由 `internal/rules` 的角色正反例、独立胜者检查及 `internal/engine` 的阵营与琪露诺共同终局覆盖，并在 S23/S24 整局场景重现 |
+| S21 | `win_checks` | 自机与 BOSS 互斥；达标野次马可同胜并排除阵营，终局补算存活、场所与跟随条件 | `internal/rules` 验证阵营冲突和多名野次马同胜，`internal/engine` 验证群攻双灭、琪露诺独胜及终局事件，S23/S24 覆盖整局 |
 | S22 | `s22_ability_windows` | 魔理沙在自己的移动步骤，公开前、后尝试回合开始技能 `marisa_master_spark` 均为 `ILLEGAL_ACTION`；中间有 `revealed`，与装备群攻无关 | ✅ |
 
 ### P0：整局与专项

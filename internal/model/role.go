@@ -63,10 +63,10 @@ const (
 	WinParseeFirstOrTwo = "parsee_first_or_two" // 帕露西：最先死亡，或场上只剩 2 人
 )
 
-// 公开限制 id（仅在 reveal_condition 开关开启时生效），对应 rules/win.go 的求值分支。
+// 公开限制 id。蕾米莉亚的通常能力始终生效，其余限制由 reveal_condition 开启。
 const (
 	RevealYoumuDamage   = "youmu_damage"   // 妖梦：伤害不属于 4,5,6,8,9 时不能主动公开
-	RevealRemiliaDamage = "remilia_damage" // 蕾米莉亚：伤害 9 以下时不能主动公开
+	RevealRemiliaDamage = "remilia_damage" // 蕾米莉亚：当前伤害不足 9 时不能主动公开
 	RevealYukariDamage  = "yukari_damage"  // 八云紫：伤害 8~9 时必须公开
 	RevealKanakoLimit   = "kanako_limit"   // 神奈子：击杀 HP 12 以下角色时必须公开，且平时无法公开
 )

@@ -299,6 +299,82 @@ func TestCards_TargetChoices(t *testing.T) {
 	})
 }
 
+func TestRemiliaCardReveal(t *testing.T) {
+	for _, tc := range []struct {
+		card   string
+		deck   model.DeckID
+		place  model.PlaceID
+		damage int
+		offer  bool
+	}{
+		{"hakurei_shaved_ice", model.DeckHakurei, model.PlaceHakurei, 3, false},
+		{"moriya_incident_occurs", model.DeckMoriya, model.PlaceMoriya, 8, false},
+		{"moriya_incident_occurs", model.DeckMoriya, model.PlaceMoriya, 9, true},
+		{"hakurei_satori_third_eye", model.DeckHakurei, model.PlaceHakurei, 3, false},
+	} {
+		t.Run(tc.card, func(t *testing.T) {
+			e := newEngine()
+			g := prepareTurn(t, e, 18, 3, tc.place, model.Ruleset{Mode: model.ModeNormal})
+			me := playerByID(g, g.Turn.Player)
+			me.Role, me.Damage, me.Revealed = model.RoleRemilia, tc.damage, false
+			drawCard(t, e, g, tc.deck, tc.card)
+			if (g.Pending != nil) != tc.offer {
+				t.Fatalf("damage=%d pending=%+v", tc.damage, g.Pending)
+			}
+			if tc.offer {
+				doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: me.ID, PromptID: g.Pending.ID, Value: model.OptionValue{Bool: new(true)}})
+				if !me.Revealed || me.Damage != 0 {
+					t.Fatalf("reveal and reset: revealed=%t damage=%d", me.Revealed, me.Damage)
+				}
+			} else if me.Revealed != (tc.card == "hakurei_satori_third_eye") || me.Damage != tc.damage {
+				t.Fatalf("unexpected card outcome: revealed=%t damage=%d", me.Revealed, me.Damage)
+			}
+		})
+	}
+}
+
+func TestRemiliaMustStillHaveNineDamageWhenRevealing(t *testing.T) {
+	e := newEngine()
+	g := prepareTurn(t, e, 18, 3, model.PlaceHakurei, model.Ruleset{Mode: model.ModeNormal})
+	me := playerByID(g, g.Turn.Player)
+	me.Role, me.Damage, me.Revealed = model.RoleRemilia, 10, false
+	drawCard(t, e, g, model.DeckHakurei, "hakurei_sake")
+	if me.Damage != 8 {
+		t.Fatalf("damage after healing = %d", me.Damage)
+	}
+	if _, err := e.Do(g, engine.Action{Type: engine.ActionReveal, From: me.ID}); !errors.Is(err, engine.ErrIllegalAction) {
+		t.Fatalf("earlier damage should not unlock reveal after healing: %v", err)
+	}
+}
+
+func TestServantFlierPermissionEndsWithDrawersTurn(t *testing.T) {
+	for _, accept := range []bool{false, true} {
+		e := newEngine()
+		g := prepareTurn(t, e, 13, 3, model.PlaceMoriya, model.Ruleset{Mode: model.ModeNormal})
+		drawer := playerByID(g, g.Turn.Player)
+		remilia := g.Players[(drawer.Seat+1)%len(g.Players)]
+		remilia.Role, remilia.Damage, remilia.Revealed = model.RoleRemilia, 1, false
+		drawCard(t, e, g, model.DeckMoriya, "moriya_servant_flier")
+		doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: drawer.ID, PromptID: g.Pending.ID, Value: model.OptionValue{Str: remilia.ID}})
+		if g.Pending == nil || g.Pending.Player != remilia.ID || !remilia.RevealPermission || remilia.Damage != 3 {
+			t.Fatalf("expected immediate exception at damage 3: %+v", g.Pending)
+		}
+		if _, err := e.Do(g, engine.Action{Type: engine.ActionReveal, From: remilia.ID}); !errors.Is(err, engine.ErrIllegalAction) {
+			t.Fatalf("standalone reveal bypassed the choice: %v", err)
+		}
+		doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: remilia.ID, PromptID: g.Pending.ID, Value: model.OptionValue{Bool: &accept}})
+		doOK(t, e, g, engine.Action{Type: engine.ActionPass, From: drawer.ID})
+		if g.Turn.Player != remilia.ID || remilia.Revealed != accept || remilia.RevealPermission {
+			t.Fatalf("next turn: player=%s revealed=%t permission=%t", g.Turn.Player, remilia.Revealed, remilia.RevealPermission)
+		}
+		if !accept {
+			if _, err := e.Do(g, engine.Action{Type: engine.ActionReveal, From: remilia.ID}); !errors.Is(err, engine.ErrIllegalAction) {
+				t.Fatalf("expired permission allowed early reveal: %v", err)
+			}
+		}
+	}
+}
+
 // TestHakureiIncidentResolved 验收人工复核后的卡面规则：只允许自机公开并清空伤害。
 func TestHakureiIncidentResolved(t *testing.T) {
 	ruleset := model.Ruleset{Mode: model.ModeNormal, Abilities: false}

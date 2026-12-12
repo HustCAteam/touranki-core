@@ -74,7 +74,8 @@ func TestAbilityBatchSettlesBeforeGameOver(t *testing.T) {
 			finished++
 		}
 	}
-	if finished != 1 || g.Result == nil || g.Result.Reason != model.ReasonJikiAllDead || len(g.Result.Winners) != 2 {
+	if finished != 1 || g.Result == nil || g.Result.Reason != model.ReasonJikiAllDead ||
+		len(g.Result.Winners) != 1 || g.Result.Winners[0].Player != owner.ID {
 		t.Fatalf("unexpected simultaneous outcome: %+v, ends=%d", g.Result, finished)
 	}
 }

@@ -96,6 +96,52 @@ func TestBotCoreRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRemiliaBotAndPlayerShareRevealThreshold(t *testing.T) {
+	policy := core.NewBotPolicy()
+	for _, tc := range []struct {
+		damage  int
+		gungnir bool
+		allowed bool
+	}{
+		{3, false, false}, {8, false, false}, {9, false, true}, {10, false, true}, {3, true, true},
+	} {
+		t.Run(fmt.Sprintf("damage_%d/gungnir_%t", tc.damage, tc.gungnir), func(t *testing.T) {
+			f := newLegalFixture(t)
+			f.patch(t, func(g *model.Game) {
+				settle(g)
+				g.Turn.Step = model.StepAttack
+				g.Stack = []model.Frame{{Kind: model.FrameTurn, Player: g.Turn.Player}}
+				me, target := g.Players[0], g.Players[1]
+				me.Role, me.Damage = model.RoleRemilia, tc.damage
+				if tc.gungnir {
+					me.Equipment = []string{model.CardGungnir}
+				}
+				target.Role, target.Revealed, target.Slot = model.RoleMarisa, true, me.Slot
+				g.Players[2].Role = model.RoleKaguya
+			})
+			v := botView(t, f, f.submit(t, "", proto.ActionDTO{Type: proto.ActionState}), proto.RulesetDTO{Mode: "normal", Abilities: true})
+			reveal := core.LegalAction{Type: proto.ActionReveal}
+			choice := botChoice(t, policy, v)
+			if !tc.allowed {
+				lacks(t, v.Legal, reveal)
+				f.rejectIllegal(t, v.PlayerID, reveal)
+				if choice.Type != proto.ActionAttack {
+					t.Fatalf("expected a hidden attack, got %s", encodeAction(choice))
+				}
+			} else {
+				has(t, v.Legal, reveal)
+				if choice.Type != proto.ActionReveal {
+					t.Fatalf("expected to reveal for healing, got %s", encodeAction(choice))
+				}
+			}
+			result := playBotChoice(t, f, v, choice)
+			if result.State.Players[0].Revealed != tc.allowed {
+				t.Fatalf("incorrect public identity after %s", encodeAction(choice))
+			}
+		})
+	}
+}
+
 func TestBotAttackTieUsesRelativeSeats(t *testing.T) {
 	policy := core.NewBotPolicy()
 	f := newLegalFixture(t)

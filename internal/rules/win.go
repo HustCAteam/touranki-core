@@ -10,7 +10,7 @@ const (
 	KomachiKillsAdjust        = 2  // 小町：调整规则下本人攻击的击杀人数下限
 	KanakoKillMinHP           = 13 // 神奈子：需要击杀的 HP 下限
 	KanakoForcedRevealMaxHP   = 12 // 神奈子：击杀该 HP 以下角色时被迫公开
-	RemiliaRevealMinDamage    = 10 // 蕾米莉亚：可以主动公开所需的伤害下限
+	RemiliaRevealMinDamage    = 9  // 蕾米莉亚：当前伤害达到 9 即可主动公开
 	YukariMustRevealMinDamage = 8  // 八云紫：必须公开的伤害区间下限
 	YukariMustRevealMaxDamage = 9  // 八云紫：必须公开的伤害区间上限
 )
@@ -25,6 +25,21 @@ type Outcome struct {
 	Reason  string
 }
 
+// CampVictory 选出唯一候选阵营。整批结算同时全灭时，沿用自机全灭优先的顺序。
+// 这里只处理阵营条件，达成个人条件的野次马会在终局裁决时优先获胜。
+func CampVictory(jikiWiped, bossWiped bool, yajiumaDeaths int) (model.Camp, string) {
+	switch {
+	case jikiWiped:
+		return model.CampBoss, model.ReasonJikiAllDead
+	case bossWiped:
+		return model.CampJiki, model.ReasonBossAllDead
+	case yajiumaDeaths >= BossYajiumaDeathThreshold:
+		return model.CampBoss, model.ReasonYajiumaDeaths
+	default:
+		return "", ""
+	}
+}
+
 // Evaluate 在检查点求值胜负。
 //
 // 参数：
@@ -37,46 +52,30 @@ type Outcome struct {
 //   - Outcome：胜者列表与结束原因。
 //   - bool：是否有玩家达成胜利条件；false 时 Outcome 为零值。
 //
-// 注意事项：每名玩家的胜利条件独立求值；结束原因的固定顺序不限制胜者集合。
+// 注意事项：先计算达标者，再按野次马个人胜利优先裁决；不同阵营不会共享胜利。
 func Evaluate(g *model.Game, roles map[string]model.Role, gameEnd bool) (Outcome, bool) {
 	if g == nil {
 		return Outcome{}, false
 	}
 	cp := &checkpoint{game: g, roles: roles, gameEnd: gameEnd}
+	camp, reason := CampVictory(cp.campWipedOut(model.CampJiki), cp.campWipedOut(model.CampBoss), cp.deadCount(model.CampYajiuma))
 	winners := make(map[string]bool)
-	reason := ""
-
-	// 阵营条件独立累加；同时成立时沿用自机全灭、BOSS 全灭、野次马死亡的原因顺序。
-	if cp.campWipedOut(model.CampJiki) {
-		cp.addCamp(winners, model.CampBoss)
-		reason = model.ReasonJikiAllDead
-	}
-	if cp.campWipedOut(model.CampBoss) {
-		cp.addCamp(winners, model.CampJiki)
-		if reason == "" {
-			reason = model.ReasonBossAllDead
-		}
-	}
-	if cp.deadCount(model.CampYajiuma) >= BossYajiumaDeathThreshold {
-		cp.addCamp(winners, model.CampBoss)
-		if reason == "" {
-			reason = model.ReasonYajiumaDeaths
-		}
-	}
-
-	// 个人条件与阵营条件可同时成立，且不自动授予其他野次马胜利。
 	for _, p := range g.Players {
-		if p == nil || !cp.personalWin(p) {
-			continue
-		}
-		winners[p.ID] = true
-		if reason == "" {
-			reason = model.ReasonYajiumaWin
+		if p != nil && cp.personalWin(p) {
+			winners[p.ID] = true
 		}
 	}
+	if camp == "" && len(winners) == 0 {
+		return Outcome{}, false
+	}
 
-	// 跟随型条件在全部直接胜者确定后迭代到不动点。
-	cp.resolveFollow(winners)
+	// 永琳看的是邻座是否达标；不能先把阵营从候选中移除，也不能把邻座整队带入最终名单。
+	cp.resolveFollow(winners, camp)
+	if len(winners) > 0 {
+		reason = model.ReasonYajiumaWin
+	} else {
+		cp.addCamp(winners, camp)
+	}
 
 	if len(winners) == 0 {
 		return Outcome{}, false
@@ -91,7 +90,7 @@ func Evaluate(g *model.Game, roles map[string]model.Role, gameEnd bool) (Outcome
 //   - roles map[string]model.Role：角色表。
 //   - playerID string：玩家 id。
 //
-// 返回值：是否允许主动公开；开关 reveal_condition 关闭或角色无公开限制时恒为 true。
+// 返回值：是否允许主动公开。蕾米莉亚的通常能力不受可选规则 reveal_condition 控制。
 //
 // 注意事项：本函数只回答「公开限制是否允许」；是否已公开、是否存活、是否轮到自己由调用方判断。
 func CanReveal(g *model.Game, roles map[string]model.Role, playerID string) bool {
@@ -99,7 +98,7 @@ func CanReveal(g *model.Game, roles map[string]model.Role, playerID string) bool
 	if p == nil {
 		return false
 	}
-	if !g.Ruleset.RevealCondition || p.RevealPermission {
+	if p.RevealPermission || (!g.Ruleset.RevealCondition && p.Role != model.RoleRemilia) {
 		return true
 	}
 	role, ok := roles[p.Role]
@@ -337,8 +336,8 @@ func (cp *checkpoint) parseeLastTwo(p *model.Player) bool {
 	return p.Alive && cp.aliveCount() == 2
 }
 
-// resolveFollow 按固定座位跟随胜者，不跳过死者。只有新增胜者才迭代，因此互相跟随也会终止。
-func (cp *checkpoint) resolveFollow(winners map[string]bool) {
+// resolveFollow 按固定座位跟随达标的个人或候选阵营成员，不跳过死者。
+func (cp *checkpoint) resolveFollow(winners map[string]bool, camp model.Camp) {
 	players := cp.game.Players
 	for changed := true; changed; {
 		changed = false
@@ -354,7 +353,8 @@ func (cp *checkpoint) resolveFollow(winners map[string]bool) {
 			if p.Uses(model.AbilityEirinChuutenNoTenchi) > 0 {
 				target = (i + 1) % len(players)
 			}
-			if neighbor := players[target]; neighbor != nil && winners[neighbor.ID] {
+			neighbor := players[target]
+			if neighbor != nil && (winners[neighbor.ID] || camp != "" && cp.roles[neighbor.Role].Camp == camp) {
 				winners[p.ID] = true
 				changed = true
 			}

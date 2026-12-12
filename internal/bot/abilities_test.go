@@ -68,9 +68,11 @@ func TestRemiliaRevealsForActualHealingBeforeAttack(t *testing.T) {
 	v := abilityView(model.RoleRemilia)
 	v.State.Turn.Step = string(model.StepAttack)
 	v.State.Players[1].Slot = v.State.Players[0].Slot
-	v.Legal = append(v.Legal, proto.ActionDTO{Type: proto.ActionAttack, Targets: []string{"jiki"}})
+	v.Legal = []proto.ActionDTO{{Type: proto.ActionPass}, {Type: proto.ActionAttack, Targets: []string{"jiki"}}}
+	v.State.Players[0].Damage = 3
 	pickAbility(t, v, Competitive, proto.ActionAttack)
-	v.State.Players[0].Damage = 5
+	v.State.Players[0].Damage = 9
+	v.Legal = append(v.Legal, proto.ActionDTO{Type: proto.ActionReveal})
 	pickAbility(t, v, Competitive, proto.ActionReveal)
 	v.State.Players[1].AttackImmune = true
 	pickAbility(t, v, Competitive, proto.ActionPass)

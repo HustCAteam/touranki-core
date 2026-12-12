@@ -58,8 +58,9 @@ func TestFullGame(t *testing.T) {
 					t.Fatalf("seed %d: finished without winners", seed)
 				}
 				for _, winner := range result.Winners {
-					if winner.Player == "" || winner.Camp == "" {
-						t.Errorf("seed %d: malformed winner %+v", seed, winner)
+					if winner.Player == "" || winner.Camp == "" || winner.Camp != result.Winners[0].Camp ||
+						(winner.Camp == model.CampYajiuma) != (result.Reason == model.ReasonYajiumaWin) {
+						t.Errorf("seed %d: inconsistent winners %+v", seed, result)
 					}
 				}
 				if finished >= 3 {

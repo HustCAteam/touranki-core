@@ -189,9 +189,8 @@ func TestAttack_AllDeathsSettleBeforeGameOver(t *testing.T) {
 			if tc.lethalSelf {
 				assertEventCount(t, events, model.EventDied, 3)
 				assertVampireHeal(t, events, a, 0, 13)
-				if len(winners) != 2 || !slices.ContainsFunc(winners, func(w model.Winner) bool { return w.Player == first.ID }) ||
-					!slices.ContainsFunc(winners, func(w model.Winner) bool { return w.Player == a.ID }) {
-					t.Errorf("winners = %+v, want both camps, not Parsee", winners)
+				if len(winners) != 1 || winners[0].Player != a.ID || winners[0].Camp != model.CampBoss {
+					t.Errorf("winners = %+v, want only BOSS after both camps fall", winners)
 				}
 			} else {
 				assertEventCount(t, events, model.EventDied, 2)

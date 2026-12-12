@@ -144,7 +144,7 @@ func (d *decision) afterAttack(v *volley, self int) float64 {
 }
 
 // 多人同时死亡时，单独击杀每个目标的分值不能相加代替最终胜负。
-// 例如击杀最后两名自机即使同时自伤退场，BOSS 仍是胜者。
+// 例如击杀最后两名自机，即使自伤退场也可能胜出，但不能与达标的野次马同胜。
 func (d *decision) volleyOutcome(v *volley, lethal bool) float64 {
 	dead := lethal && !(d.me.role.ID == model.RoleCirno && !d.me.Revealed && d.abilities())
 	goal := d.me
@@ -199,11 +199,10 @@ func (d *decision) volleyOutcome(v *volley, lethal bool) float64 {
 			}
 		}
 	}
-	bossWins := !jikiAlive || bystanders >= rules.BossYajiumaDeathThreshold
-	jikiWins := !bossAlive
+	camp, _ := rules.CampVictory(!jikiAlive, !bossAlive, bystanders)
 	parseeWins := parseeFirst || parseeAlive && alive == 2
-	ended := bossWins || jikiWins || parseeWins
-	won := goal.role.Camp == model.CampBoss && bossWins || goal.role.Camp == model.CampJiki && jikiWins
+	ended := camp != "" || parseeWins
+	won := d.winsWithCamp(goal, camp, v.killed, alive, parseeWins)
 	switch goal.role.ID {
 	case model.RoleKomachi:
 		if goal == d.me {
@@ -216,7 +215,7 @@ func (d *decision) volleyOutcome(v *volley, lethal bool) float64 {
 	case model.RoleKaguya:
 		won = goalAlive && len(goal.Equipment)+loot >= d.threshold()
 	case model.RoleKanako:
-		won = goal == d.me && highHP || ended && d.place(goal.Slot) == string(model.PlaceMoriya)
+		won = goal == d.me && highHP || ended && d.kanakoAtShrine(goal)
 	case model.RoleCirno:
 		won = ended && goalAlive
 	case model.RoleParsee:

@@ -105,7 +105,7 @@ func (r *runner) stepTurnStart(idx int, frame model.Frame, p *model.Player) (fra
 		r.setStage(idx, stageQueue)
 		r.setQueue(idx, r.turnStartAbilities(frame.Player))
 		if r.game.Ruleset.RevealCondition && p.Role == model.RoleKanako && !p.Revealed &&
-			!p.RevealPermission && rules.CanReveal(r.game, r.engine.content.Roles, p.ID) {
+			!p.RevealPermission && r.CanReveal(p.ID) {
 			r.pushPrompt(model.PromptYesNo, p.ID, "回合开始时装备着御柱，是否公开身份？",
 				[]model.Option{boolOption(true, "公开"), boolOption(false, "不公开")},
 				model.PromptContext{Reason: kanakoReveal})
@@ -138,7 +138,8 @@ func (r *runner) stepTurnStart(idx int, frame model.Frame, p *model.Player) (fra
 
 // stepTurnEnd 处理回合结束：发出 turn_ended 后交给额外回合帧决定续接还是换人。
 func (r *runner) stepTurnEnd(frame model.Frame) (frameStatus, error) {
-	if player := playerByID(r.game, frame.Player); player != nil {
+	// Servant flier 的受伤者可以不是回合拥有者，许可只持续到本回合结束。
+	for _, player := range r.game.Players {
 		player.RevealPermission = false
 	}
 	r.emit(model.EventTurnEnded, model.VisibilityPublic, nil, model.EventData{Player: frame.Player})
@@ -233,6 +234,11 @@ func (r *runner) advanceTurnFrom(current string) {
 	}
 }
 
+// CanReveal 供主动动作和卡牌的可选公开共用。
+func (r *runner) CanReveal(player string) bool {
+	return rules.CanReveal(r.game, r.engine.content.Roles, player)
+}
+
 // validateReveal 校验公开身份：未公开过且未被公开限制阻止（E-6）。
 func (r *runner) validateReveal(action Action) error {
 	p := playerByID(r.game, action.From)
@@ -242,7 +248,7 @@ func (r *runner) validateReveal(action Action) error {
 	if p.Revealed {
 		return fmt.Errorf("engine: reveal %q: already revealed: %w", action.From, ErrIllegalAction)
 	}
-	if !rules.CanReveal(r.game, r.engine.content.Roles, action.From) {
+	if !r.CanReveal(action.From) {
 		return fmt.Errorf("engine: reveal %q: blocked by reveal condition: %w", action.From, ErrIllegalAction)
 	}
 	return nil

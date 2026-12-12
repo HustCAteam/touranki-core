@@ -6,6 +6,7 @@ import (
 
 	"touranki-core/internal/content"
 	"touranki-core/internal/model"
+	"touranki-core/internal/proto"
 )
 
 func (d *decision) deck(deck string) float64 {
@@ -75,6 +76,12 @@ func (d *decision) moriyaHit(p *seat, amount int) float64 {
 
 func (d *decision) shrineDraw(handler string) float64 {
 	me := d.me
+	switch handler {
+	case content.HandlerHakureiShavedIce, content.HandlerHakureiIncidentResolved, content.HandlerMoriyaIncidentOccurs:
+		if !me.Revealed && !slices.ContainsFunc(d.view.Legal, func(a proto.ActionDTO) bool { return a.Type == proto.ActionReveal }) {
+			return 0
+		}
+	}
 	switch handler {
 	case content.HandlerMoriyaKaguyaTreasure:
 		return d.bestSteal()

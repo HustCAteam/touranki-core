@@ -132,8 +132,21 @@ func TestCombatAvoidsSurvivingYoumuCounter(t *testing.T) {
 	wantCombat(t, v, Competitive, "a")
 }
 
-func TestCombatJointWipeWinsEvenIfAttackerDies(t *testing.T) {
+func TestCombatDoesNotGiveSurvivingCirnoTheWin(t *testing.T) {
 	v := combatView(model.RoleYuyuko, model.RoleMarisa, model.RoleSakuya, model.RoleNue, model.RoleCirno)
+	withSpark(&v)
+	v.State.Players[0].Equipment = append(v.State.Players[0].Equipment, model.CardExpandedOnbashira)
+	v.State.Players[1].Damage, v.State.Players[2].Damage = 11, 13
+	wantCombat(t, v, Competitive, "single")
+	v.State.Players[2].Alive = false
+	v.Legal = v.Legal[1:3] // 只剩击杀最后一名自机或放弃，击杀会让琪露诺独胜。
+	wantCombat(t, v, Competitive, "pass")
+	v.State.Players[4].Alive = false
+	wantCombat(t, v, Competitive, "a")
+}
+
+func TestCombatJointWipeWinsEvenIfAttackerDies(t *testing.T) {
+	v := combatView(model.RoleYuyuko, model.RoleMarisa, model.RoleSakuya, model.RoleNue, model.RoleKaguya)
 	withSpark(&v)
 	v.State.Players[0].Equipment = append(v.State.Players[0].Equipment, model.CardExpandedOnbashira)
 	v.State.Players[0].Damage = 13

@@ -51,7 +51,9 @@ func TestCanReveal_Remilia(t *testing.T) {
 		revealPermitted bool
 		want            bool
 	}{
-		{name: "damage_9_blocked", damage: 9, want: false},
+		{name: "damage_3_blocked", damage: 3, want: false},
+		{name: "damage_8_blocked", damage: 8, want: false},
+		{name: "damage_9_allowed", damage: 9, want: true},
 		{name: "damage_10_allowed", damage: 10, want: true},
 		{name: "servant_fly_permission", damage: 0, revealPermitted: true, want: true},
 	}
@@ -62,8 +64,11 @@ func TestCanReveal_Remilia(t *testing.T) {
 			remilia.Damage = tt.damage
 			remilia.RevealPermission = tt.revealPermitted
 
-			if got := rules.CanReveal(game, fixedRoles(), "p-1"); got != tt.want {
-				t.Errorf("CanReveal = %v, want %v", got, tt.want)
+			for _, restricted := range []bool{false, true} {
+				game.Ruleset.RevealCondition = restricted
+				if got := rules.CanReveal(game, fixedRoles(), "p-1"); got != tt.want {
+					t.Errorf("reveal_condition=%t: CanReveal = %v, want %v", restricted, got, tt.want)
+				}
 			}
 		})
 	}

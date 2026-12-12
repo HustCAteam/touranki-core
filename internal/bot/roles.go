@@ -220,6 +220,37 @@ func (d *decision) heal(p *seat, amount int) float64 {
 	return -10 * float64(min(p.Damage, amount)) * p.enemy
 }
 
+// 阵营达标不等于获胜。只用本席已经知道的身份判断终局个人条件，不猜暗牌。
+func (d *decision) winsWithCamp(goal *seat, camp model.Camp, killed uint, alive int, parseeWins bool) bool {
+	if camp == "" || goal.role.Camp != camp {
+		return false
+	}
+	if goal != d.me {
+		return true // 永琳跟随达标的邻座，本人按野次马个人条件获胜。
+	}
+	if parseeWins {
+		return false
+	}
+	for i := range d.players {
+		p := &d.players[i]
+		switch p.role.ID {
+		case model.RoleCirno:
+			if p.Alive && killed&(1<<i) == 0 {
+				return false
+			}
+		case model.RoleParsee:
+			if alive == 2 && p.Alive && killed&(1<<i) == 0 {
+				return false
+			}
+		case model.RoleKanako:
+			if d.kanakoAtShrine(p) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (d *decision) killValue(p *seat, role model.Role, attack bool, hostility float64) float64 {
 	me := d.me
 	deaths := d.view.Memory.Deaths
@@ -279,7 +310,8 @@ func (d *decision) killValue(p *seat, role model.Role, attack bool, hostility fl
 			}
 		}
 	}
-	if winning != "" || role.ID == model.RoleParsee && deaths == 0 {
+	parseeFirst := role.ID == model.RoleParsee && deaths == 0
+	if winning != "" || parseeFirst {
 		goal := me
 		if me.role.ID == model.RoleEirin {
 			goal = d.follow(d.used(content.AbilityEirinChuutenNoTenchi))
@@ -287,7 +319,9 @@ func (d *decision) killValue(p *seat, role model.Role, attack bool, hostility fl
 				return 50 * hostility
 			}
 		}
-		if winning != "" && goal.role.Camp == winning || goal.role.ID == model.RoleCirno && goal.Alive && goal.ID != p.ID || goal.role.ID == model.RoleKanako && d.kanakoAtShrine(goal) {
+		if d.winsWithCamp(goal, winning, 1<<p.Seat, d.alive-1, parseeFirst) ||
+			goal.role.ID == model.RoleCirno && goal.Alive && goal.ID != p.ID ||
+			goal.role.ID == model.RoleKanako && d.kanakoAtShrine(goal) {
 			return 5000
 		}
 		return -5000

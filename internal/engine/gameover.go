@@ -8,7 +8,7 @@ import (
 // stepWinCheck 处理胜负检查帧：有玩家达成胜利条件时结束对局。
 //
 // 注意事项：这里按「非终局检查点」求值；Finish 再以终局检查点补算只在游戏结束时
-// 成立的个人条件；所有满足自身胜利条件的玩家（包括跟随者）可共同获胜。
+// 成立的个人条件。野次马达标时，最终胜者与原因都以个人胜利为准。
 func (r *runner) stepWinCheck() (frameStatus, error) {
 	r.popFrame()
 	if r.game.Phase != model.PhaseRunning {

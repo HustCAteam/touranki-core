@@ -233,7 +233,8 @@ func (r *runner) validate(action Action) error {
 			return nil
 		case ActionReveal:
 			// 公开本身就是此次选择的一部分，不能绕过回答单独公开。
-			if g.Pending.Context.Ability == content.AbilityCirnoFreezeAtmosphere || g.Pending.Context.Reason == kanakoReveal {
+			if g.Pending.Context.Ability == content.AbilityCirnoFreezeAtmosphere || g.Pending.Context.Reason == kanakoReveal ||
+				(g.Pending.Kind == model.PromptYesNo && g.Pending.Context.Handler == content.HandlerMoriyaServantFlier) {
 				return ErrIllegalAction
 			}
 			return r.validateReveal(action)

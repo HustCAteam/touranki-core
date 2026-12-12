@@ -375,7 +375,7 @@ func TestGameOver_BossWinsAllJikiDead(t *testing.T) {
 	}
 }
 
-func TestGameOver_CampWinIncludesSurvivingCirno(t *testing.T) {
+func TestGameOver_SurvivingCirnoOverridesCamp(t *testing.T) {
 	e := newEngine()
 	g := startGame(t, e, 41, 4, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
 	clearPending(t, e, g)
@@ -404,18 +404,13 @@ func TestGameOver_CampWinIncludesSurvivingCirno(t *testing.T) {
 	if g.Phase != model.PhaseFinished {
 		t.Fatalf("phase = %q, want finished", g.Phase)
 	}
-	if g.Result.Reason != model.ReasonJikiAllDead {
-		t.Errorf("reason = %q, want %q", g.Result.Reason, model.ReasonJikiAllDead)
+	want := model.Winner{Player: rest[2], Camp: model.CampYajiuma}
+	if g.Result.Reason != model.ReasonYajiumaWin || len(g.Result.Winners) != 1 || g.Result.Winners[0] != want {
+		t.Fatalf("expected Cirno alone, got %+v", g.Result)
 	}
-	want := map[string]bool{boss: true, rest[2]: true}
-	for _, winner := range g.Result.Winners {
-		if !want[winner.Player] {
-			t.Errorf("unexpected winner %q", winner.Player)
-		}
-		delete(want, winner.Player)
-	}
-	if len(want) != 0 {
-		t.Errorf("missing winners: %v", want)
+	event, ok := findEvent(g.Events, model.EventGameOver)
+	if !ok || event.Data.Reason != g.Result.Reason || len(event.Data.Winners) != 1 || event.Data.Winners[0] != want {
+		t.Fatalf("game_over disagrees with settlement: %+v", event)
 	}
 }
 

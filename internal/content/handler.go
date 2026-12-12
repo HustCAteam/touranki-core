@@ -38,6 +38,8 @@ type Effects interface {
 	ImmuneToCurrentCard(player string) bool
 	// Move 把玩家移动到指定场所格。
 	Move(player string, slot int) error
+	// CanReveal 检查主动公开的限制；强制公开不受此门槛影响。
+	CanReveal(player string) bool
 	// Reveal 公开玩家的角色卡。
 	Reveal(player string) error
 	// Draw 从卡组抽一张牌交给玩家，返回抽到的卡牌引用；卡组耗尽时按规则决定是否补充。

@@ -109,15 +109,7 @@ func handleShavedIce(effects Effects, card model.Card, owner string, params map[
 	if role.HP-player.Damage > limit {
 		return nil
 	}
-	if params["confirm"] != "true" {
-		return effects.AskCardYesNo(owner, card.ID, "是否公开身份并将伤害值置为 0？")
-	}
-	if !player.Revealed {
-		if err := effects.Reveal(owner); err != nil {
-			return err
-		}
-	}
-	return resetDamage(effects, owner)
+	return offerRevealAndReset(effects, card, player, params)
 }
 
 // handleSatoriThirdEye 实现博丽神社卡「觉的第三只眼睛」：BOSS 阵营（封兽鵺除外）必须立即公开身份。
@@ -179,15 +171,23 @@ func revealCampAndReset(effects Effects, card model.Card, owner string, camp mod
 	if role, ok := Roles()[player.Role]; !ok || role.Camp != camp {
 		return nil
 	}
+	return offerRevealAndReset(effects, card, player, params)
+}
+
+// 「可以公开」不是无视公开限制。已经公开的角色仍可选择归零。
+func offerRevealAndReset(effects Effects, card model.Card, player *model.Player, params map[string]string) error {
+	if !player.Revealed && !effects.CanReveal(player.ID) {
+		return nil
+	}
 	if params["confirm"] != "true" {
-		return effects.AskCardYesNo(owner, card.ID, "是否公开身份并将伤害值置为 0？")
+		return effects.AskCardYesNo(player.ID, card.ID, "是否公开身份并将伤害值置为 0？")
 	}
 	if !player.Revealed {
-		if err := effects.Reveal(owner); err != nil {
+		if err := effects.Reveal(player.ID); err != nil {
 			return err
 		}
 	}
-	return resetDamage(effects, owner)
+	return resetDamage(effects, player.ID)
 }
 
 // resetDamage 把玩家的伤害值置为 0。
@@ -272,7 +272,7 @@ func handleServantFlier(effects Effects, card model.Card, owner string, params m
 	if err := effects.Heal(owner, servantFlierHeal, model.CauseCard, owner); err != nil {
 		return err
 	}
-	if targetPlayer != nil && targetPlayer.Role == model.RoleRemilia && targetPlayer.Damage > before {
+	if targetPlayer != nil && targetPlayer.Role == model.RoleRemilia && !targetPlayer.Revealed && targetPlayer.Damage > before {
 		effects.GrantRevealPermission(target)
 		params["resolved"] = "true"
 		return effects.AskCardYesNo(target, card.ID, "是否立即公开蕾米莉亚的身份？")
