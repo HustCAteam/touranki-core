@@ -2,6 +2,9 @@ package engine_test
 
 import (
 	"errors"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"touranki-core/internal/content"
@@ -299,35 +302,46 @@ func TestCards_TargetChoices(t *testing.T) {
 	})
 }
 
-func TestRemiliaCardReveal(t *testing.T) {
+func TestCardRevealConditions(t *testing.T) {
 	for _, tc := range []struct {
+		role   string
 		card   string
 		deck   model.DeckID
 		place  model.PlaceID
 		damage int
 		offer  bool
 	}{
-		{"hakurei_shaved_ice", model.DeckHakurei, model.PlaceHakurei, 3, false},
-		{"moriya_incident_occurs", model.DeckMoriya, model.PlaceMoriya, 8, false},
-		{"moriya_incident_occurs", model.DeckMoriya, model.PlaceMoriya, 9, true},
-		{"hakurei_satori_third_eye", model.DeckHakurei, model.PlaceHakurei, 3, false},
+		{model.RoleYoumu, "hakurei_shaved_ice", model.DeckHakurei, model.PlaceHakurei, 3, false},
+		{model.RoleYoumu, "hakurei_incident_resolved", model.DeckHakurei, model.PlaceHakurei, 7, false},
+		{model.RoleYoumu, "hakurei_incident_resolved", model.DeckHakurei, model.PlaceHakurei, 8, true},
+		{model.RoleRemilia, "hakurei_shaved_ice", model.DeckHakurei, model.PlaceHakurei, 3, false},
+		{model.RoleRemilia, "moriya_incident_occurs", model.DeckMoriya, model.PlaceMoriya, 8, false},
+		{model.RoleRemilia, "moriya_incident_occurs", model.DeckMoriya, model.PlaceMoriya, 9, true},
+		{model.RoleRemilia, "hakurei_satori_third_eye", model.DeckHakurei, model.PlaceHakurei, 3, false},
 	} {
 		t.Run(tc.card, func(t *testing.T) {
 			e := newEngine()
 			g := prepareTurn(t, e, 18, 3, tc.place, model.Ruleset{Mode: model.ModeNormal})
 			me := playerByID(g, g.Turn.Player)
-			me.Role, me.Damage, me.Revealed = model.RoleRemilia, tc.damage, false
+			me.Role, me.Damage, me.Revealed = tc.role, tc.damage, false
 			drawCard(t, e, g, tc.deck, tc.card)
-			if (g.Pending != nil) != tc.offer {
-				t.Fatalf("damage=%d pending=%+v", tc.damage, g.Pending)
-			}
 			if tc.offer {
+				if g.Pending == nil || g.Pending.Kind != model.PromptYesNo {
+					t.Fatalf("damage=%d pending=%+v, want reveal choice", tc.damage, g.Pending)
+				}
 				doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: me.ID, PromptID: g.Pending.ID, Value: model.OptionValue{Bool: new(true)}})
 				if !me.Revealed || me.Damage != 0 {
 					t.Fatalf("reveal and reset: revealed=%t damage=%d", me.Revealed, me.Damage)
 				}
-			} else if me.Revealed != (tc.card == "hakurei_satori_third_eye") || me.Damage != tc.damage {
-				t.Fatalf("unexpected card outcome: revealed=%t damage=%d", me.Revealed, me.Damage)
+			} else if tc.card == "hakurei_satori_third_eye" {
+				if g.Pending != nil || !me.Revealed || me.Damage != tc.damage {
+					t.Fatalf("forced reveal: pending=%+v revealed=%t damage=%d", g.Pending, me.Revealed, me.Damage)
+				}
+			} else {
+				discardIneffective(t, e, g, tc.deck, tc.card, "公开身份")
+				if me.Revealed || me.Damage != tc.damage {
+					t.Fatalf("unexpected card outcome: revealed=%t damage=%d", me.Revealed, me.Damage)
+				}
 			}
 		})
 	}
@@ -344,6 +358,165 @@ func TestRemiliaMustStillHaveNineDamageWhenRevealing(t *testing.T) {
 	}
 	if _, err := e.Do(g, engine.Action{Type: engine.ActionReveal, From: me.ID}); !errors.Is(err, engine.ErrIllegalAction) {
 		t.Fatalf("earlier damage should not unlock reveal after healing: %v", err)
+	}
+}
+
+func TestServantFlierSelfDamageAllowsCirnoRescueBeforeHeal(t *testing.T) {
+	for _, rescue := range []bool{true, false} {
+		e := newEngine()
+		g := prepareTurn(t, e, 21, 3, model.PlaceMoriya, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+		me := playerByID(g, g.Turn.Player)
+		others := otherPlayers(g, me.ID)
+		me.Role, me.Revealed, me.Damage = model.RoleCirno, false, 7
+		forceRole(g, others[0], model.RoleReimu)
+		forceRole(g, others[1], model.RoleRemilia)
+		drawCard(t, e, g, model.DeckMoriya, "moriya_servant_flier")
+		events := doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: me.ID, PromptID: g.Pending.ID, Value: model.OptionValue{Str: me.ID}})
+		assertEventCount(t, events, model.EventHeal, 0)
+		if g.Pending == nil || g.Pending.Context.Ability != content.AbilityCirnoFreezeAtmosphere || !me.Alive || me.Damage != 9 {
+			t.Fatalf("missed rescue: pending=%+v damage=%d alive=%t", g.Pending, me.Damage, me.Alive)
+		}
+		doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: me.ID, PromptID: g.Pending.ID, Value: model.OptionValue{Bool: &rescue}})
+		if me.Alive != rescue || (rescue && (!me.Revealed || me.Damage != 0)) || (!rescue && me.Damage != 9) {
+			t.Fatalf("rescue=%t, Cirno=%+v", rescue, me)
+		}
+	}
+}
+
+func TestHealChecksYukariReveal(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		place           model.PlaceID
+		initial, want   int
+		enabled, reveal bool
+	}{
+		{"eientei_to_9", model.PlaceEientei, 10, 9, true, true},
+		{"sake_to_8", model.PlaceHakurei, 10, 8, true, true},
+		{"below_window", model.PlaceHakurei, 9, 7, true, false},
+		{"disabled", model.PlaceHakurei, 10, 8, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEngine()
+			g := prepareTurn(t, e, 21, 3, tc.place, model.Ruleset{Mode: model.ModeNormal, Abilities: true, RevealCondition: tc.enabled})
+			p := playerByID(g, g.Turn.Player)
+			p.Role, p.Revealed, p.Damage = model.RoleYukari, false, tc.initial
+			if tc.place == model.PlaceEientei {
+				doOK(t, e, g, engine.Action{Type: engine.ActionArea, From: p.ID, Place: tc.place, Target: p.ID, AreaMode: engine.AreaHeal})
+			} else {
+				drawCard(t, e, g, model.DeckHakurei, "hakurei_sake")
+			}
+			if p.Damage != tc.want || p.Revealed != tc.reveal || p.ForcedReveal != tc.reveal {
+				t.Fatalf("Yukari after heal: %+v", p)
+			}
+		})
+	}
+}
+
+func TestLastJudgementResolvedBeforeGameOverAfterEirinMirror(t *testing.T) {
+	const card = "hakurei_last_judgement"
+	for _, place := range []model.PlaceID{model.PlaceHakurei, model.PlaceHumanVillage} {
+		for _, accept := range []bool{false, true} {
+			e := newEngine()
+			g := prepareTurn(t, e, 21, 3, place, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+			owner := g.Turn.Player
+			others := otherPlayers(g, owner)
+			forceRole(g, owner, model.RoleReimu)
+			boss, eirin := playerByID(g, others[0]), playerByID(g, others[1])
+			boss.Role, boss.Damage = model.RoleRemilia, 12
+			eirin.Role, eirin.Revealed = model.RoleEirin, true
+			deck := g.Decks[model.DeckHakurei]
+			deck.Cards = []string{card}
+			start := len(g.Events)
+			doOK(t, e, g, engine.Action{Type: engine.ActionArea, From: owner, Place: place, Deck: deck.ID})
+			if g.Pending == nil || g.Pending.Player != eirin.ID || g.Pending.Context.Reason != "eirin_mirror" || len(deck.Discard) != 0 {
+				t.Fatalf("missing mirror before discard: %+v", g.Pending)
+			}
+			doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: eirin.ID, PromptID: g.Pending.ID, Value: model.OptionValue{Bool: &accept}})
+			events := g.Events[start:]
+			assertEventCount(t, events, model.EventCardResolved, 1)
+			ev, ok := findEvent(events, model.EventCardResolved)
+			if !ok || ev.Data.Player != owner || ev.Data.Card.ID != card || !slices.Equal(deck.Discard, []string{card}) ||
+				g.Phase != model.PhaseFinished || events[len(events)-1].Type != model.EventGameOver || (eirin.Damage == 2) != accept {
+				t.Fatalf("place=%s accept=%t discard=%v events=%v", place, accept, deck.Discard, eventTypes(events))
+			}
+		}
+	}
+}
+
+func TestHiddenRevealEligibilityDoesNotLeakInPublicResolution(t *testing.T) {
+	for _, tc := range []struct{ card, eligible, ineligible string }{
+		{"hakurei_shaved_ice", model.RoleCirno, model.RoleRemilia},
+		{"hakurei_incident_resolved", model.RoleReimu, model.RoleKaguya},
+		{"moriya_incident_occurs", model.RoleYukari, model.RoleReimu},
+	} {
+		t.Run(tc.card, func(t *testing.T) {
+			e := newEngine()
+			card := content.Cards()[tc.card]
+			resolve := func(role string, kind model.PromptKind) []model.Event {
+				g := prepareTurn(t, e, 21, 3, model.PlaceID(card.Deck), model.Ruleset{Mode: model.ModeNormal})
+				me := playerByID(g, g.Turn.Player)
+				me.Role, me.Revealed = role, false
+				drawCard(t, e, g, card.Deck, tc.card)
+				p := g.Pending
+				if p == nil || p.Kind != kind {
+					t.Fatalf("%s: pending=%+v want %s", role, p, kind)
+				}
+				value := p.Options[0].Value
+				if kind == model.PromptYesNo {
+					value = model.OptionValue{Bool: new(false)}
+				}
+				events := doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: me.ID, PromptID: p.ID, Value: value})
+				if me.Revealed || len(events) != 1 || events[0].Type != model.EventCardResolved || events[0].Visibility != model.VisibilityPublic {
+					t.Fatalf("unexpected public resolution: %+v", events)
+				}
+				return events
+			}
+			declined := resolve(tc.eligible, model.PromptYesNo)
+			discarded := resolve(tc.ineligible, model.PromptDiscardCard)
+			if !reflect.DeepEqual(declined, discarded) {
+				t.Fatalf("identity exposed: declined=%+v, discarded=%+v", declined, discarded)
+			}
+		})
+	}
+}
+
+func TestEienteiHealSinglePublicRoll(t *testing.T) {
+	for _, state := range []string{"healthy", "immune", "injured"} {
+		t.Run(state, func(t *testing.T) {
+			const card = "hakurei_eientei_heal"
+			e := newEngine()
+			g := prepareTurn(t, e, 21, 3, model.PlaceHakurei, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+			owner := g.Turn.Player
+			others := otherPlayers(g, owner)
+			forceRole(g, owner, model.RoleReimu)
+			target := playerByID(g, others[0])
+			target.Role, target.Revealed = model.RoleRemilia, false
+			forceRole(g, others[1], model.RoleKaguya)
+			if state == "immune" {
+				target.Role, target.Revealed = model.RoleEirin, true
+				setDamage(t, g, others[1], 4)
+			} else if state == "injured" {
+				target.Damage = 8
+			}
+			start := len(g.Events)
+			drawCard(t, e, g, model.DeckHakurei, card)
+			if state != "healthy" {
+				doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: owner, PromptID: g.Pending.ID, Value: model.OptionValue{Str: target.ID}})
+			}
+			roll, ok := findEvent(g.Events[start:], model.EventDiceRolled)
+			if !ok || roll.Visibility != model.VisibilityPublic || roll.Data.Player != owner || roll.Data.CardID != card ||
+				roll.Data.D6 < 1 || roll.Data.D6 > 6 || roll.Data.Sum != roll.Data.D6 {
+				t.Fatalf("missing public D6: %+v", roll)
+			}
+			if state == "injured" {
+				if target.Damage != 8-roll.Data.D6 || g.Pending != nil {
+					t.Fatalf("incorrect heal: damage=%d, roll=%+v", target.Damage, roll)
+				}
+			} else {
+				discardIneffective(t, e, g, model.DeckHakurei, card, "治疗")
+			}
+			assertEventCount(t, g.Events[start:], model.EventDiceRolled, 1)
+		})
 	}
 }
 
@@ -414,6 +587,7 @@ func TestHakureiIncidentResolved(t *testing.T) {
 		setDamage(t, g, drawer, 3)
 
 		drawCard(t, e, g, model.DeckHakurei, "hakurei_incident_resolved")
+		discardIneffective(t, e, g, model.DeckHakurei, "hakurei_incident_resolved", "阵营")
 
 		if player.Revealed {
 			t.Error("非自机不应因异变解决公开身份")
@@ -445,8 +619,178 @@ func TestCards_TargetChoiceSkippedWhenUnique(t *testing.T) {
 	}
 }
 
+func discardIneffective(t *testing.T, e *engine.Engine, g *model.Game, deck model.DeckID, card, reason string) {
+	t.Helper()
+	p := g.Pending
+	if p == nil || p.Kind != model.PromptDiscardCard || p.Player != g.Turn.Player ||
+		!strings.Contains(p.Text, reason) || strings.Contains(p.Text, "弃牌") || p.AllowPass ||
+		p.Context.Card == nil || p.Context.Card.ID != card || p.Context.Card.Text == "" ||
+		len(p.Options) != 1 || p.Options[0].Value.Str != "discard" || p.Options[0].Label != "弃牌" {
+		t.Fatalf("%s: expected discard explaining %q, got %+v", card, reason, p)
+	}
+	if g.Turn.Step != model.StepArea || len(g.Decks[deck].Discard) != 0 {
+		t.Fatalf("advanced before confirmation: step=%s discard=%v", g.Turn.Step, g.Decks[deck].Discard)
+	}
+	before := g.RNG
+	events := doOK(t, e, g, engine.Action{
+		Type: engine.ActionRespond, From: p.Player, PromptID: p.ID, Value: p.Options[0].Value,
+	})
+	if len(events) != 1 || events[0].Type != model.EventCardResolved ||
+		events[0].Data.Card == nil || events[0].Data.Card.ID != card || events[0].Data.Deck != deck ||
+		events[0].Data.Player != p.Player || events[0].Visibility != model.VisibilityPublic || events[0].Data.Reason != "ineffective" {
+		t.Fatalf("expected only the original card resolution, got %+v", events)
+	}
+	if g.RNG != before || g.Pending != nil || g.Turn.Step != model.StepAttack ||
+		len(g.Decks[deck].Discard) != 1 || g.Decks[deck].Discard[0] != card {
+		t.Fatalf("discard did not finish once: step=%s pending=%+v discard=%v", g.Turn.Step, g.Pending, g.Decks[deck].Discard)
+	}
+}
+
+func TestDiscardCard_Conditions(t *testing.T) {
+	for _, tc := range []struct {
+		card, role, reason string
+		revealed           bool
+	}{
+		{"hakurei_shaved_ice", model.RoleRemilia, "HP", false},
+		{"hakurei_satori_third_eye", model.RoleNue, "范围", false},
+		{"hakurei_satori_third_eye", model.RoleRemilia, "已经公开", true},
+		{"hakurei_incident_resolved", model.RoleReimu, "已是 0", true},
+		{"hakurei_eientei_heal", model.RoleReimu, "无伤", false},
+		{"hakurei_sake", model.RoleReimu, "已是 0", false},
+		{"hakurei_sake", model.RoleEirin, "免疫", true},
+		{"hakurei_pocket_watch", model.RoleEirin, "免疫", true},
+		{"hakurei_sangetsu_hideout", model.RoleEirin, "免疫", true},
+		{"moriya_incident_occurs", model.RoleReimu, "阵营", false},
+		{"moriya_kaguya_treasure", model.RoleReimu, "装备", false},
+	} {
+		t.Run(tc.card+"/"+tc.role, func(t *testing.T) {
+			e := newEngine()
+			card := content.Cards()[tc.card]
+			g := prepareTurn(t, e, 21, 3, model.PlaceID(card.Deck), model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+			me := playerByID(g, g.Turn.Player)
+			me.Role, me.Revealed = tc.role, tc.revealed
+			me.Equipment = []string{model.CardPendulum}
+			events := drawCard(t, e, g, card.Deck, card.ID)
+			assertEventCount(t, events, model.EventCardDrawn, 1)
+			assertEventCount(t, events, model.EventCardResolved, 0)
+			discardIneffective(t, e, g, card.Deck, card.ID, tc.reason)
+			if me.Revealed != tc.revealed || me.AttackImmuneUntilMove || g.Turn.ExtraTurns != 0 {
+				t.Fatal("ineffective card changed reveal, immunity or extra turns")
+			}
+		})
+	}
+}
+
+func TestDiscardCard_NoOtherSurvivor(t *testing.T) {
+	for _, id := range []string{"hakurei_last_judgement", "hakurei_eientei_heal", "moriya_patchouli_magic", "moriya_cursed_doll", "moriya_little_devil"} {
+		t.Run(id, func(t *testing.T) {
+			e := newEngine()
+			card := content.Cards()[id]
+			g := prepareTurn(t, e, 21, 3, model.PlaceID(card.Deck), model.Ruleset{Mode: model.ModeNormal})
+			for _, other := range otherPlayers(g, g.Turn.Player) {
+				playerByID(g, other).Alive = false
+			}
+			me := playerByID(g, g.Turn.Player)
+			me.Equipment = []string{model.CardPendulum, model.CardGungnir}
+			before := g.RNG
+			drawCard(t, e, g, card.Deck, id)
+			discardIneffective(t, e, g, card.Deck, id, "其他存活玩家")
+			if g.RNG != before || me.Damage != 0 || len(me.Equipment) != 2 {
+				t.Fatal("card with no target consumed dice, caused damage or took equipment")
+			}
+		})
+	}
+}
+
+func TestDiscardCard_AfterTarget(t *testing.T) {
+	for _, tc := range []struct {
+		card, reason string
+		damage       int
+	}{
+		{"hakurei_eientei_heal", "免疫", 1},
+		{"hakurei_eientei_malpractice", "已是 7", 7},
+		{"moriya_servant_flier", "免疫", 1},
+		{"moriya_cursed_doll", "免疫", 1},
+	} {
+		t.Run(tc.card, func(t *testing.T) {
+			e := newEngine()
+			card := content.Cards()[tc.card]
+			g := prepareTurn(t, e, 21, 3, model.PlaceID(card.Deck), model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+			others := otherPlayers(g, g.Turn.Player)
+			target := playerByID(g, others[0])
+			target.Role, target.Revealed, target.Damage = model.RoleReimu, true, tc.damage
+			if tc.card == "hakurei_eientei_heal" {
+				target.Role = model.RoleEirin
+			}
+			expected, err := rng.FromState(g.RNG)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch card.ID {
+			case "hakurei_eientei_heal":
+				expected.Dice6()
+			case "moriya_servant_flier":
+				target.Equipment = []string{model.CardOfferingBox}
+			case "moriya_cursed_doll":
+				victim := target
+				if expected.Dice6() > 4 {
+					victim = playerByID(g, g.Turn.Player)
+				}
+				victim.Equipment = []string{model.CardOfferingBox}
+			}
+			setDamage(t, g, others[1], 3)
+			drawCard(t, e, g, card.Deck, card.ID)
+			p := g.Pending
+			if p == nil || p.Kind != model.PromptChoosePlayer {
+				t.Fatalf("missing target choice: %+v", p)
+			}
+			events := doOK(t, e, g, engine.Action{
+				Type: engine.ActionRespond, From: p.Player, PromptID: p.ID, Value: model.OptionValue{Str: target.ID},
+			})
+			assertEventCount(t, events, model.EventCardResolved, 0)
+			discardIneffective(t, e, g, card.Deck, card.ID, tc.reason)
+			if target.Damage != tc.damage || g.RNG != expected.State() {
+				t.Fatalf("unexpected damage or dice consumption: damage=%d rng=%+v", target.Damage, g.RNG)
+			}
+		})
+	}
+}
+
+func TestDiscardCard_PartialAndOptionalEffects(t *testing.T) {
+	e := newEngine()
+	for _, card := range []string{"moriya_servant_flier", "moriya_patchouli_magic", "moriya_kaguya_treasure"} {
+		t.Run(card, func(t *testing.T) {
+			g := prepareTurn(t, e, 21, 3, model.PlaceMoriya, model.Ruleset{Mode: model.ModeNormal})
+			me := playerByID(g, g.Turn.Player)
+			me.Damage = 2
+			target := playerByID(g, otherPlayers(g, me.ID)[0])
+			target.Equipment = []string{model.CardOfferingBox}
+			drawCard(t, e, g, model.DeckMoriya, card)
+			want := 2
+			switch card {
+			case "moriya_servant_flier":
+				respondChoice(t, e, g, target.ID)
+				want--
+			case "moriya_patchouli_magic":
+				respondChoice(t, e, g, target.ID)
+				want += 2
+			default:
+				p := g.Pending
+				if p == nil || p.Kind != model.PromptYesNo {
+					t.Fatalf("missing optional choice: %+v", p)
+				}
+				doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: p.Player, PromptID: p.ID, Value: model.OptionValue{Bool: new(false)}})
+			}
+			if g.Pending != nil || me.Damage != want || target.Damage != 0 || !target.HasEquipment(model.CardOfferingBox) ||
+				len(g.Decks[model.DeckMoriya].Discard) != 1 {
+				t.Fatalf("unexpected result: pending=%+v damage=%d/%d", g.Pending, me.Damage, target.Damage)
+			}
+		})
+	}
+}
+
 func TestUndergroundRose_OwnerRoll(t *testing.T) {
-	for _, outcome := range []string{"occupied", "empty", "seven"} {
+	for _, outcome := range []string{"occupied", "empty", "seven", "immune"} {
 		t.Run(outcome, func(t *testing.T) {
 			e := newEngine()
 			g := prepareTurn(t, e, 21, 3, model.PlaceMoriya, model.Ruleset{Mode: model.ModeNormal})
@@ -475,6 +819,11 @@ func TestUndergroundRose_OwnerRoll(t *testing.T) {
 				if outcome == "occupied" && player.ID != owner {
 					player.Slot = targetSlot
 				}
+			}
+			if outcome == "immune" {
+				target := playerByID(g, otherPlayers(g, owner)[0])
+				target.Slot = targetSlot
+				target.Equipment = []string{model.CardOfferingBox}
 			}
 			beforeRoll := g.RNG
 			discardBefore := len(g.Decks[model.DeckMoriya].Discard)
@@ -537,7 +886,21 @@ func TestUndergroundRose_OwnerRoll(t *testing.T) {
 				Type: engine.ActionRespond, From: owner, PromptID: pending.ID, Value: pending.Options[0].Value,
 			})
 			assertEventCount(t, events, model.EventDiceRolled, 1)
-			assertEventCount(t, events, model.EventCardResolved, 1)
+			if outcome == "occupied" {
+				assertEventCount(t, events, model.EventCardResolved, 1)
+			} else {
+				assertEventCount(t, events, model.EventCardResolved, 0)
+				if g.RNG != afterRoll || g.Pending == nil || g.Pending.ID == pending.ID {
+					t.Fatalf("expected fresh prompt after one roll: %+v", g.Pending)
+				}
+				if _, err := e.Do(g, engine.Action{
+					Type: engine.ActionRespond, From: owner, PromptID: pending.ID, Value: pending.Options[0].Value,
+				}); !errors.Is(err, engine.ErrWrongPrompt) {
+					t.Fatalf("stale roll accepted: %v", err)
+				}
+				reason := map[string]string{"seven": "7", "empty": "没有存活玩家", "immune": "免疫"}[outcome]
+				discardIneffective(t, e, g, model.DeckMoriya, "moriya_underground_rose", reason)
+			}
 			if len(g.Decks[model.DeckMoriya].Discard) != discardBefore+1 {
 				t.Fatal("resolved Rose must be discarded exactly once")
 			}
@@ -561,7 +924,7 @@ func TestUndergroundRose_OwnerRoll(t *testing.T) {
 					t.Errorf("%s damage=%d, want %d", player.ID, player.Damage, want)
 				}
 			}
-			if outcome != "occupied" {
+			if outcome == "empty" || outcome == "seven" {
 				assertEventCount(t, events, model.EventDamage, 0)
 			}
 			_, err := e.Do(g, engine.Action{

@@ -18,9 +18,10 @@ func (d *decision) hourin(target *seat) float64 {
 	return d.drawValue(model.DeckKleinji, target)
 }
 
-// 只扣除明装及自己手里的副本；弃牌只知道数量，不能据此猜确定的下一张。
+// 神社明弃牌在补堆前不可抽到，补堆时只从这些副本中抽。命莲寺仍只扣除明装及自己的手牌。
 func (d *decision) drawValue(deck model.DeckID, target *seat) float64 {
-	if info, ok := d.view.State.Decks[string(deck)]; ok && info.Remaining == 0 && (info.Discard == 0 || d.view.Ruleset.NoDeckRefill) {
+	info, ok := d.view.State.Decks[string(deck)]
+	if ok && info.Remaining == 0 && (info.Discard == 0 || d.view.Ruleset.NoDeckRefill) {
 		return 0
 	}
 	var sum, count int
@@ -41,6 +42,19 @@ func (d *decision) drawValue(deck model.DeckID, target *seat) float64 {
 				if held.ID == card.ID {
 					copies--
 				}
+			}
+		}
+		if info.DiscardVisible {
+			discarded := 0
+			for _, id := range info.DiscardCards {
+				if id == card.ID {
+					discarded++
+				}
+			}
+			if info.Remaining == 0 {
+				copies = discarded
+			} else {
+				copies -= discarded
 			}
 		}
 		if copies <= 0 {
@@ -71,7 +85,19 @@ func (d *decision) moriyaHit(p *seat, amount int) float64 {
 	if slices.Contains(p.Equipment, model.CardOfferingBox) {
 		return 0
 	}
-	return d.harm(p, amount, false)
+	return d.harm(p, amount)
+}
+
+// 可选公开由引擎在合法动作和询问中裁定，已公开时归零不再消耗公开机会。
+func (d *decision) resetValue() float64 {
+	gain := d.heal(d.me, d.me.Damage)
+	if d.me.Revealed {
+		return gain
+	}
+	if d.mode == Conservative || d.me.role.ID == model.RoleCirno && d.abilities() {
+		return -1
+	}
+	return gain - exposureCost
 }
 
 func (d *decision) shrineDraw(handler string) float64 {
@@ -93,26 +119,33 @@ func (d *decision) shrineDraw(handler string) float64 {
 		for _, id := range me.Equipment {
 			loss = min(loss, d.equipment(id))
 		}
-		return -loss
-	case content.HandlerMoriyaUndergroundRose, content.HandlerHakureiLastJudgement:
-		var score float64
+		best := math.Inf(-1)
 		for i := range d.players {
+			if p := &d.players[i]; p.Alive && p != me {
+				best = max(best, d.giveEquipment(p))
+			}
+		}
+		return best - loss
+	case content.HandlerHakureiLastJudgement:
+		var b damageBatch
+		for i := len(d.players) - 1; i >= 0; i-- {
 			p := &d.players[i]
-			if !p.Alive {
-				continue
+			if p != me && !d.risingGame(p) {
+				d.hit(&b, p, 2)
 			}
-			if handler == content.HandlerHakureiLastJudgement {
-				if p != me && !d.risingGame(p) {
-					score += d.harm(p, 2, false)
+		}
+		return d.settle(&b)
+	case content.HandlerMoriyaUndergroundRose:
+		var score float64
+		for _, place := range d.view.State.Board.Places {
+			var b damageBatch
+			for i := len(d.players) - 1; i >= 0; i-- {
+				p := &d.players[i]
+				if p.Slot == place.Slot && !slices.Contains(p.Equipment, model.CardOfferingBox) {
+					d.hit(&b, p, 3)
 				}
-				continue
 			}
-			for _, place := range d.view.State.Board.Places {
-				if place.Slot == p.Slot {
-					score += rollWeight(place.Numbers) * d.moriyaHit(p, 3) / 24
-					break
-				}
-			}
+			score += rollWeight(place.Numbers) * d.settle(&b) / 24
 		}
 		return score
 	case content.HandlerMoriyaServantFlier, content.HandlerMoriyaPatchouliMagic, content.HandlerMoriyaCursedDoll,
@@ -128,8 +161,6 @@ func (d *decision) shrineDraw(handler string) float64 {
 		switch handler {
 		case content.HandlerMoriyaServantFlier:
 			return best + d.heal(me, 1)
-		case content.HandlerMoriyaPatchouliMagic:
-			return best + d.moriyaHit(me, 2)
 		case content.HandlerMoriyaCursedDoll:
 			return best + d.moriyaHit(me, 3)/3
 		}
@@ -140,7 +171,7 @@ func (d *decision) shrineDraw(handler string) float64 {
 		}
 	case content.HandlerMoriyaIncidentOccurs:
 		if me.role.Camp == model.CampBoss {
-			return d.heal(me, me.Damage)
+			return max(0, d.resetValue())
 		}
 	}
 	if d.risingGame(me) {
@@ -155,7 +186,7 @@ func (d *decision) shrineDraw(handler string) float64 {
 		return 20
 	case content.HandlerHakureiIncidentResolved:
 		if me.role.Camp == model.CampJiki {
-			return d.heal(me, me.Damage)
+			return max(0, d.resetValue())
 		}
 	case content.HandlerHakureiShavedIce:
 		limit := 10
@@ -163,17 +194,33 @@ func (d *decision) shrineDraw(handler string) float64 {
 			limit = 9
 		}
 		if me.hp-me.Damage <= limit {
-			return d.heal(me, me.Damage)
+			return max(0, d.resetValue())
 		}
 	}
 	return 0
 }
 
-// 只评价因选择目标而改变的部分，自伤或抽卡者的回复由 shrineDraw 计入。
+func (d *decision) giveEquipment(p *seat) float64 {
+	if p.role.ID == model.RoleKaguya && len(p.Equipment)+1 >= d.threshold() {
+		return d.terminal("", 1<<p.Seat, &damageBatch{})
+	}
+	return -15 * p.enemy
+}
+
 func (d *decision) shrineTarget(handler string, p *seat) float64 {
 	switch handler {
-	case content.HandlerMoriyaServantFlier, content.HandlerMoriyaPatchouliMagic:
+	case content.HandlerMoriyaServantFlier:
 		return d.moriyaHit(p, 2)
+	case content.HandlerMoriyaPatchouliMagic:
+		// 自伤先压栈，目标先退场。必须合并判断首死和双方全灭。
+		var b damageBatch
+		if !slices.Contains(p.Equipment, model.CardOfferingBox) {
+			d.hit(&b, p, 2)
+		}
+		if !slices.Contains(d.me.Equipment, model.CardOfferingBox) {
+			d.hit(&b, d.me, 2)
+		}
+		return d.settle(&b)
 	case content.HandlerMoriyaCursedDoll:
 		return d.moriyaHit(p, 3) * 2 / 3
 	}
@@ -249,7 +296,7 @@ func (d *decision) klein(effect *model.KleinEffect, giver, receiver *seat) float
 	case instruction.GiveEquipment && giver != nil && !canIgnore:
 		return d.kleinTransfer(receiver, giver, receiver)
 	case instruction.Damage > 0 && !canIgnore:
-		return d.harm(receiver, instruction.Damage, false)
+		return d.harm(receiver, instruction.Damage)
 	case instruction.Heal > 0:
 		return d.heal(receiver, instruction.Heal)
 	}
@@ -258,6 +305,9 @@ func (d *decision) klein(effect *model.KleinEffect, giver, receiver *seat) float
 
 // E 系列总是由收卡者挑装备：被索取时交出价值最低的，反拿时取最好的。
 func (d *decision) kleinTransfer(from, to, chooser *seat) float64 {
+	if to.role.ID == model.RoleKaguya && len(to.Equipment)+1 >= d.threshold() {
+		return d.terminal("", 1<<to.Seat, &damageBatch{})
+	}
 	best := math.Inf(-1)
 	var score float64
 	for _, id := range from.Equipment {

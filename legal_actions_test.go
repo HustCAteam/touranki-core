@@ -429,6 +429,97 @@ func TestLegalActions_AreaStep(t *testing.T) {
 	})
 }
 
+func TestLegalActions_DiscardCard(t *testing.T) {
+	for _, card := range []string{"hakurei_sake", "moriya_kaguya_treasure"} {
+		t.Run(card, func(t *testing.T) {
+			f := newLegalFixture(t)
+			deck := content.Cards()[card].Deck
+			f.patch(t, func(g *model.Game) {
+				settle(g)
+				g.Turn.Step = model.StepArea
+				g.Players[0].Role = model.RoleReimu
+				g.Players[0].Slot = slotOf(t, g, model.PlaceHumanVillage)
+				g.Players[0].Hand = []string{"kleinji_a1"}
+				g.Decks[deck].Cards = []string{card}
+			})
+			draw := f.submit(t, "p-1", proto.ActionDTO{Type: "area", Place: "human_village", Deck: string(deck)})
+			p := draw.Pending
+			if !draw.OK || p == nil || p.Kind != proto.PromptDiscardCard || p.Player != "p-1" || p.Text == "" ||
+				p.PrivateInfo == nil || p.PrivateInfo.Held || p.PrivateInfo.Card == nil || p.PrivateInfo.Card.ID != card ||
+				p.AllowPass || len(p.Options) != 1 || p.Options[0].Value != "discard" || p.Options[0].Label != "弃牌" {
+				t.Fatalf("draw: pending=%+v error=%+v", p, draw.Error)
+			}
+			before := f.raw(t)
+			waiting := f.load(t)
+			if len(waiting.Decks[deck].Cards) != 0 || len(waiting.Decks[deck].Discard) != 0 ||
+				!reflect.DeepEqual(waiting.Players[0].Hand, []string{"kleinji_a1"}) {
+				t.Fatal("pending card must leave its deck but not enter either discard or persistent hand")
+			}
+			// 重新构造 Core，只从存储恢复待弃牌及其场所帧。
+			f.core = tourankicore.New(tourankicore.Options{Logger: zap.NewNop(), Store: f.memory})
+			query := proto.ActionDTO{Type: "state", Viewer: "p-1", SinceSeq: draw.Seq}
+			resumed := f.submit(t, "", query)
+			if !resumed.OK || resumed.Seq != draw.Seq || !reflect.DeepEqual(resumed.Pending, p) || len(resumed.Events) != 0 {
+				t.Fatalf("lost pending on reconnect: %+v", resumed)
+			}
+			query.Viewer = "p-2"
+			other := f.submit(t, "", query)
+			if !other.OK || other.Pending == nil || other.Pending.Text != "" || len(other.Pending.Options) != 0 ||
+				other.Pending.PrivateInfo != nil || other.Pending.Context != nil {
+				t.Fatalf("other seat saw the private reason or card context: %+v", other.Pending)
+			}
+			view := botView(t, f, resumed, proto.RulesetDTO{Mode: "normal", Abilities: true})
+			want := proto.ActionDTO{Type: "respond", PromptID: p.PromptID, Value: []byte(`"discard"`)}
+			if len(view.Legal) != 1 || !reflect.DeepEqual(view.Legal[0], want) {
+				t.Fatalf("legal: %s", actionList(view.Legal))
+			}
+			if actions, err := f.core.LegalActions(legalGameID, "p-2"); err != nil || len(actions) != 0 {
+				t.Fatalf("other seat actions=%v err=%v", actions, err)
+			}
+			policy := tourankicore.NewBotPolicy()
+			for _, mode := range []tourankicore.AutomationMode{tourankicore.Competitive, tourankicore.Conservative} {
+				if order := policy.Rank(view, mode); !reflect.DeepEqual(order, []int{0}) {
+					t.Fatalf("bot or timeout cannot discard: %v", order)
+				}
+			}
+			for _, bad := range []struct {
+				from   string
+				action proto.ActionDTO
+				code   proto.ErrorCode
+			}{
+				{"p-2", want, proto.CodeNotYourTurn},
+				{"p-1", proto.ActionDTO{Type: "respond", PromptID: "stale", Value: want.Value}, proto.CodeWrongPrompt},
+				{"p-1", proto.ActionDTO{Type: "respond", PromptID: p.PromptID, Value: []byte(`true`)}, proto.CodeInvalidOption},
+				{"p-1", proto.ActionDTO{Type: "respond", PromptID: p.PromptID, Value: []byte(`"pass"`)}, proto.CodeInvalidOption},
+				{"p-1", proto.ActionDTO{Type: "pass", PromptID: p.PromptID}, proto.CodeIllegalAction},
+				{"p-1", proto.ActionDTO{Type: "reveal"}, proto.CodeIllegalAction},
+			} {
+				r := f.submit(t, bad.from, bad.action)
+				if r.OK || r.Error == nil || r.Error.Code != bad.code || f.raw(t) != before {
+					t.Fatalf("query/invalid reply changed pending or failed incorrectly: %+v => %+v", bad, r.Error)
+				}
+			}
+			request := fmt.Sprintf(`{"protocol":1,"request_id":"discard","game_id":%q,"from":"p-1","action":{"type":"respond","prompt_id":%q,"value":"discard","extension":42}}`, legalGameID, p.PromptID)
+			done := handle(t, f.core, request)
+			after := f.load(t)
+			if !done.OK || done.Pending != nil || done.Seq != draw.Seq+1 || after.Turn.Step != model.StepAttack ||
+				after.RNG != waiting.RNG || !reflect.DeepEqual(after.Decks[deck].Discard, []string{card}) ||
+				!reflect.DeepEqual(after.Players[0].Hand, waiting.Players[0].Hand) {
+				t.Fatalf("discard: error=%+v pending=%+v step=%s discard=%v", done.Error, done.Pending, after.Turn.Step, after.Decks[deck].Discard)
+			}
+			visible := f.submit(t, "", query)
+			if !visible.OK || len(visible.Events) != 1 || visible.Events[0].Type != "card_resolved" ||
+				visible.Events[0].Data.Reason != "ineffective" || visible.Events[0].Data.Deck != string(deck) {
+				t.Fatalf("public resolution should disclose only the ineffective marker: %+v", visible.Events)
+			}
+			saved := f.raw(t)
+			if replay := f.submit(t, "p-1", want); replay.OK || replay.Error == nil || replay.Error.Code != proto.CodeNoPending || f.raw(t) != saved {
+				t.Fatalf("replayed discard: %+v", replay.Error)
+			}
+		})
+	}
+}
+
 // TestLegalActions_AttackStep 覆盖攻击步骤：合法单目标、射程内全体、强制攻击时没有 pass。
 func TestLegalActions_AttackStep(t *testing.T) {
 	fixture := newLegalFixture(t)

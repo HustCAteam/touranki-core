@@ -145,6 +145,76 @@ func TestCombatDoesNotGiveSurvivingCirnoTheWin(t *testing.T) {
 	wantCombat(t, v, Competitive, "a")
 }
 
+func TestEirinFollowsActualWinnerNotCandidateCamp(t *testing.T) {
+	v := combatView(model.RoleEirin, model.RoleCirno, model.RoleMarisa, model.RoleNue, model.RoleYuyuko)
+	v.Ruleset.Mode, v.State.Mode = string(model.ModeLunatic), string(model.ModeLunatic)
+	v.State.Players[1].Slot = 1
+	v.Legal = v.Legal[:2] // 击杀最后一名自机，或放弃。
+	v.State.Players[2].Damage = 11
+	v.State.Players[0].Equipment = []string{model.CardExpandedOnbashira}
+	wantCombat(t, v, Competitive, "pass")
+	v.Private.Abilities = []proto.AbilityState{{ID: content.AbilityEirinChuutenNoTenchi, Uses: 1}}
+	wantCombat(t, v, Competitive, "b") // 左邻琪露诺存活。
+	v.State.Players[1].Alive = false
+	wantCombat(t, v, Competitive, "pass") // 左邻已死，不能跳到下一席。
+	v.Private.Abilities = nil
+	v.State.Players[4].Alive = false
+	wantCombat(t, v, Competitive, "b") // 右邻已死，仍属于达标阵营。
+}
+
+func TestEirinJointWipeLosesToPersonalWinner(t *testing.T) {
+	v := combatView(model.RoleEirin, model.RoleMarisa, model.RoleSakuya, model.RoleKanako, model.RoleYuyuko)
+	v.Ruleset.Mode, v.State.Mode = string(model.ModeLunatic), string(model.ModeLunatic)
+	v.State.Board.Places = []proto.PlaceState{{Slot: 1, Place: string(model.PlaceMoriya)}}
+	v.State.Players[1].Damage, v.State.Players[2].Damage = 11, 13
+	withSpark(&v)
+	v.State.Players[0].Equipment = append(v.State.Players[0].Equipment, model.CardExpandedOnbashira)
+	wantCombat(t, v, Competitive, "single")
+	v.State.Board.Places[0].Slot = 3
+	v.State.Players[0].Damage = 7
+	wantCombat(t, v, Competitive, "all") // 同批自伤退场不影响跟随右邻。
+}
+
+func TestEirinCanSecureParseesFirstDeath(t *testing.T) {
+	v := combatView(model.RoleEirin, model.RoleParsee, model.RoleMarisa, model.RoleNue, model.RoleYuyuko)
+	v.Ruleset.Mode, v.State.Mode = string(model.ModeLunatic), string(model.ModeLunatic)
+	v.Private.Abilities = []proto.AbilityState{{ID: content.AbilityEirinChuutenNoTenchi, Used: true}}
+	v.State.Players[0].Equipment = []string{model.CardExpandedOnbashira}
+	v.State.Players[1].Damage = 10
+	v.State.Players[1].Role, v.State.Players[1].HP, v.State.Players[1].Revealed = nil, nil, false
+	v.Memory.Roles = map[string]string{"a": model.RoleParsee}
+	v.State.Players[2].Slot = 1
+	v.Legal = v.Legal[1:]
+	wantCombat(t, v, Competitive, "a")
+	v.State.Players[3].Alive = false
+	wantCombat(t, v, Competitive, "pass")
+}
+
+func TestParseesLastTwoIncludesWholeAttack(t *testing.T) {
+	v := combatView(model.RoleEirin, model.RoleMarisa, model.RoleYuyuko, model.RoleKaguya, model.RoleParsee)
+	v.Ruleset.Mode, v.State.Mode = string(model.ModeLunatic), string(model.ModeLunatic)
+	v.State.Players[1].Damage, v.State.Players[2].Damage = 11, 13
+	v.State.Players[3].Alive = false
+	withSpark(&v)
+	v.State.Players[0].Equipment = append(v.State.Players[0].Equipment, model.CardExpandedOnbashira)
+	wantCombat(t, v, Competitive, "all") // 两人都退场，恰好剩下帕露西与永琳。
+	v.State.Players[0].Damage = 7
+	wantCombat(t, v, Competitive, "pass") // 最后自伤，帕露西独活不算最后两人。
+}
+
+func TestKanakoCannotCountExpansionAfterForcedReveal(t *testing.T) {
+	v := boardView(model.RoleKanako, model.RoleMarisa, model.RoleYuyuko)
+	v.Ruleset.RevealCondition = true
+	me := &v.State.Players[0]
+	me.Role, me.Revealed, v.Private.RoleCard.Revealed = nil, false, false
+	me.Equipment = []string{model.CardExpandedOnbashira}
+	me.Slot, v.State.Players[1].Slot, v.State.Players[1].Damage = 2, 2, 11
+	v.Legal = []proto.ActionDTO{{Type: proto.ActionAttack, Targets: []string{"next"}}, {Type: proto.ActionPass}}
+	wantCombat(t, v, Competitive, "pass")
+	v.Ruleset.RevealCondition = false
+	wantCombat(t, v, Competitive, "next")
+}
+
 func TestCombatJointWipeWinsEvenIfAttackerDies(t *testing.T) {
 	v := combatView(model.RoleYuyuko, model.RoleMarisa, model.RoleSakuya, model.RoleNue, model.RoleKaguya)
 	withSpark(&v)

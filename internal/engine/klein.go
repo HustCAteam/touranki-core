@@ -325,6 +325,9 @@ func (r *runner) applyCardHandler(card model.Card, handlerID, owner string, para
 			zap.String("card_id", card.ID),
 			zap.String("handler", handlerID),
 		)
+		if card.Kind == model.CardOnce && (card.Deck == model.DeckHakurei || card.Deck == model.DeckMoriya) {
+			return r.AskCardDiscard(owner, card.ID, "当前规则没有可执行的卡牌效果。")
+		}
 		return nil
 	}
 	previousHandler, previousCard := r.handlerID, r.cardID

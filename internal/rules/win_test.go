@@ -480,6 +480,27 @@ func TestEvaluate_EirinFollow(t *testing.T) {
 		}
 	})
 
+	t.Run("left_hand_boss_loses_to_personal_winner", func(t *testing.T) {
+		game, eirin := build(model.RoleKaguya)
+		eirin.AddUse(model.AbilityEirinChuutenNoTenchi)
+		game.Players[1].Role, game.Players[2].Role = model.RoleRemilia, model.RoleReimu
+		game.Players[3].Equipment = []string{"a", "b", "c", "d"}
+		kill(game, "p-3")
+		outcome, ok := rules.Evaluate(game, fixedRoles(), true)
+		if !ok || outcome.Reason != model.ReasonYajiumaWin || !slices.Equal(winnerIDs(outcome), []string{"p-4"}) {
+			t.Fatalf("eliminating the Jiki cannot override Kaguya: %+v", outcome)
+		}
+	})
+
+	t.Run("follows_cirno_only_at_game_end", func(t *testing.T) {
+		game, _ := build(model.RoleCirno)
+		kill(game, "p-3")
+		outcome, ok := rules.Evaluate(game, fixedRoles(), true)
+		if !ok || outcome.Reason != model.ReasonYajiumaWin || !slices.Equal(winnerIDs(outcome), []string{"p-1", "p-4"}) {
+			t.Fatalf("Eirin must share her right neighbor Cirno's win: %+v", outcome)
+		}
+	})
+
 	t.Run("dead_right_neighbor_is_not_skipped", func(t *testing.T) {
 		game, _ := build(model.RoleCirno)
 		kill(game, "p-4")

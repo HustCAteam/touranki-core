@@ -143,6 +143,36 @@ func TestArea_EienteiMirrorResumesOnce(t *testing.T) {
 	}
 }
 
+func TestArea_EirinMirrorRespectsOrnament(t *testing.T) {
+	for _, tc := range []struct {
+		mode engine.AreaMode
+		want int
+	}{
+		{engine.AreaDamage, 7},
+		{engine.AreaHeal, 6},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			e := newEngine()
+			g := prepareTurn(t, e, 2, 3, model.PlaceEientei, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+			owner := g.Turn.Player
+			others := otherPlayers(g, owner)
+			forceRole(g, owner, model.RoleReimu)
+			target, eirin := playerByID(g, others[0]), playerByID(g, others[1])
+			target.Role, target.Damage = model.RoleRemilia, 2
+			eirin.Role, eirin.Revealed, eirin.Damage = model.RoleEirin, true, 7
+			eirin.Equipment = []string{model.CardFrogSnakeOrnament}
+			doOK(t, e, g, engine.Action{Type: engine.ActionArea, From: owner, Place: model.PlaceEientei, Target: target.ID, AreaMode: tc.mode})
+			if g.Pending == nil || g.Pending.Player != eirin.ID || g.Pending.Context.Reason != "eirin_mirror" {
+				t.Fatalf("expected mirror: %+v", g.Pending)
+			}
+			doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: eirin.ID, PromptID: g.Pending.ID, Value: model.OptionValue{Bool: new(true)}})
+			if !eirin.Alive || eirin.Damage != tc.want || g.Pending != nil || g.Turn.Step != model.StepAttack {
+				t.Fatalf("Eirin=%+v turn=%+v", eirin, g.Turn)
+			}
+		})
+	}
+}
+
 func TestArea_MagicForest(t *testing.T) {
 	t.Run("steals_equipment", func(t *testing.T) {
 		e := newEngine()
@@ -491,6 +521,7 @@ func TestArea_OneShotCardUsesDrawDeck(t *testing.T) {
 			e := newEngine()
 			g := prepareTurn(t, e, 2, 3, tc.place, model.Ruleset{Mode: model.ModeBasic})
 			g.Decks[tc.source].Cards = []string{tc.card}
+			setDamage(t, g, g.Turn.Player, 2) // 酒能正常回复，不经过无效牌询问。
 			events := doOK(t, e, g, engine.Action{Type: engine.ActionArea, From: g.Turn.Player, Place: tc.place, Deck: tc.requested})
 			drawn, ok := findEvent(events, model.EventCardDrawn)
 			if !ok || drawn.Data.Deck != tc.source || drawn.Data.Card == nil || drawn.Data.Card.ID != tc.card {
@@ -508,7 +539,7 @@ func TestArea_OneShotCardUsesDrawDeck(t *testing.T) {
 				events = doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: prompt.Player, PromptID: prompt.ID, Value: model.OptionValue{Str: target}})
 			}
 			resolved, ok := findEvent(events, model.EventCardResolved)
-			if !ok || resolved.Data.Deck != tc.source || resolved.Data.Card == nil || resolved.Data.Card.ID != tc.card {
+			if !ok || resolved.Data.Deck != tc.source || resolved.Data.Card == nil || resolved.Data.Card.ID != tc.card || resolved.Data.Reason != "" {
 				t.Errorf("card_resolved = %+v, want %s from %s", resolved.Data, tc.card, tc.source)
 			}
 			for id, deck := range g.Decks {

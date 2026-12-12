@@ -185,7 +185,7 @@ func (d *decision) eientei(p *seat, mode string) float64 {
 	if slices.Contains(p.Equipment, model.CardFrogSnakeOrnament) {
 		return 0
 	}
-	return d.harm(p, 2, false)
+	return d.harm(p, 2)
 }
 
 func (d *decision) equipment(cardID string) float64 {

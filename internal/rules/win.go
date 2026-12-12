@@ -58,18 +58,23 @@ func Evaluate(g *model.Game, roles map[string]model.Role, gameEnd bool) (Outcome
 		return Outcome{}, false
 	}
 	cp := &checkpoint{game: g, roles: roles, gameEnd: gameEnd}
-	camp, reason := CampVictory(cp.campWipedOut(model.CampJiki), cp.campWipedOut(model.CampBoss), cp.deadCount(model.CampYajiuma))
 	winners := make(map[string]bool)
 	for _, p := range g.Players {
 		if p != nil && cp.personalWin(p) {
 			winners[p.ID] = true
 		}
 	}
-	if camp == "" && len(winners) == 0 {
-		return Outcome{}, false
-	}
 
-	// 永琳看的是邻座是否达标；不能先把阵营从候选中移除，也不能把邻座整队带入最终名单。
+	// 先裁定不依赖邻座的胜者，包括终局才生效的存活、场所条件。
+	// 有个人胜者时，阵营已经出局，永琳不能通过跟随该阵营重新获胜。
+	var camp model.Camp
+	var reason string
+	if len(winners) == 0 {
+		camp, reason = cp.campVictory()
+		if camp == "" {
+			return Outcome{}, false
+		}
+	}
 	cp.resolveFollow(winners, camp)
 	if len(winners) > 0 {
 		reason = model.ReasonYajiumaWin
@@ -77,9 +82,6 @@ func Evaluate(g *model.Game, roles map[string]model.Role, gameEnd bool) (Outcome
 		cp.addCamp(winners, camp)
 	}
 
-	if len(winners) == 0 {
-		return Outcome{}, false
-	}
 	return Outcome{Winners: cp.winnerList(winners), Reason: reason}, true
 }
 
@@ -90,7 +92,7 @@ func Evaluate(g *model.Game, roles map[string]model.Role, gameEnd bool) (Outcome
 //   - roles map[string]model.Role：角色表。
 //   - playerID string：玩家 id。
 //
-// 返回值：是否允许主动公开。蕾米莉亚的通常能力不受可选规则 reveal_condition 控制。
+// 返回值：是否允许主动公开。妖梦与蕾米莉亚的伤害限制不受可选规则 reveal_condition 控制。
 //
 // 注意事项：本函数只回答「公开限制是否允许」；是否已公开、是否存活、是否轮到自己由调用方判断。
 func CanReveal(g *model.Game, roles map[string]model.Role, playerID string) bool {
@@ -98,7 +100,7 @@ func CanReveal(g *model.Game, roles map[string]model.Role, playerID string) bool
 	if p == nil {
 		return false
 	}
-	if p.RevealPermission || (!g.Ruleset.RevealCondition && p.Role != model.RoleRemilia) {
+	if p.RevealPermission {
 		return true
 	}
 	role, ok := roles[p.Role]
@@ -116,7 +118,7 @@ func CanReveal(g *model.Game, roles map[string]model.Role, playerID string) bool
 	case model.RevealYukariDamage:
 		return true // 八云紫只有强制公开，没有主动公开限制
 	case model.RevealKanakoLimit:
-		return kanakoCanReveal(g, p)
+		return !g.Ruleset.RevealCondition || kanakoCanReveal(g, p)
 	}
 	return true
 }
@@ -190,37 +192,31 @@ func (cp *checkpoint) kaguyaThreshold() int {
 	return KaguyaEquipmentNormal
 }
 
-// deadCount 返回某阵营的死亡人数。
-func (cp *checkpoint) deadCount(camp model.Camp) int {
-	count := 0
-	for _, p := range cp.game.Players {
-		if p == nil || p.Alive {
-			continue
-		}
-		if role, ok := cp.roleOf(p); ok && role.Camp == camp {
-			count++
-		}
-	}
-	return count
-}
-
-// campWipedOut 报告某阵营是否已经全灭；该阵营没有任何玩家时返回 false。
-func (cp *checkpoint) campWipedOut(camp model.Camp) bool {
-	total := 0
+// 困难局的审判员留牌不参战。缺席阵营既不算全灭，也不能占掉另一阵营的胜利。
+func (cp *checkpoint) campVictory() (model.Camp, string) {
+	var jiki, boss, jikiAlive, bossAlive bool
+	deaths := 0
 	for _, p := range cp.game.Players {
 		if p == nil {
 			continue
 		}
-		role, ok := cp.roleOf(p)
-		if !ok || role.Camp != camp {
-			continue
-		}
-		total++
-		if p.Alive {
-			return false
+		switch cp.roles[p.Role].Camp {
+		case model.CampJiki:
+			jiki = true
+			jikiAlive = jikiAlive || p.Alive
+		case model.CampBoss:
+			boss = true
+			bossAlive = bossAlive || p.Alive
+		case model.CampYajiuma:
+			if !p.Alive {
+				deaths++
+			}
 		}
 	}
-	return total > 0
+	if !boss {
+		return "", ""
+	}
+	return CampVictory(jiki && !jikiAlive, jiki && !bossAlive, deaths)
 }
 
 // aliveCount 返回仍存活（未退场）的玩家数。
@@ -336,7 +332,7 @@ func (cp *checkpoint) parseeLastTwo(p *model.Player) bool {
 	return p.Alive && cp.aliveCount() == 2
 }
 
-// resolveFollow 按固定座位跟随达标的个人或候选阵营成员，不跳过死者。
+// resolveFollow 只跟随胜出的个人或阵营，两者互斥。固定座位，不跳过死者。
 func (cp *checkpoint) resolveFollow(winners map[string]bool, camp model.Camp) {
 	players := cp.game.Players
 	for changed := true; changed; {

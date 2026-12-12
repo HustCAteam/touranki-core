@@ -13,6 +13,7 @@ const (
 	PromptChooseEquipment PromptKind = "choose_equipment"  // 夺取装备 / 战利品：选一件
 	PromptChooseDice      PromptKind = "choose_dice"       // 灵梦改骰：选骰子与点数
 	PromptRollDice        PromptKind = "roll_dice"         // 必须由持有者确认后掷骰，不选择骰目
+	PromptDiscardCard     PromptKind = "discard_card"      // 抽卡者确认舍弃未生效的神社卡
 	PromptYesNo           PromptKind = "yes_no"            // 是否发动可选能力
 	PromptKleinResolve    PromptKind = "klein_resolve"     // 命莲寺卡：遵从 / 宣言「什么都不会发生」
 )
@@ -34,7 +35,7 @@ type DiceChoice struct {
 // 注意事项：不使用 any，保证 Pending 可无损 JSON roundtrip（docs/READING.md）。
 type OptionValue struct {
 	Int  *int        `json:"int,omitempty"`  // choose_place / choose_place_card：场所格编号
-	Str  string      `json:"str,omitempty"`  // choose_player / choose_deck / choose_mode / choose_equipment / klein_resolve
+	Str  string      `json:"str,omitempty"`  // choose_player / choose_deck / choose_mode / choose_equipment / klein_resolve / discard_card
 	Bool *bool       `json:"bool,omitempty"` // yes_no / roll_dice（只能为 true）
 	Dice *DiceChoice `json:"dice,omitempty"` // choose_dice
 }

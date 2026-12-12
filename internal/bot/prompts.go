@@ -111,10 +111,7 @@ func (d *decision) choosePlayer(ctx *proto.PendingContext, card model.Card, p *s
 	case content.HandlerKleinjiNoEffect: // 法力经典回合开始时，尚未抽出要交付的卡。
 		return d.hourin(p)
 	case content.HandlerMoriyaLittleDevil:
-		if p.role.ID == model.RoleKaguya && len(p.Equipment)+1 >= d.threshold() {
-			return -5000
-		}
-		return -15 * p.enemy
+		return d.giveEquipment(p)
 	case content.HandlerHakureiEienteiHeal, content.HandlerHakureiEienteiBad, content.HandlerMoriyaServantFlier, content.HandlerMoriyaPatchouliMagic, content.HandlerMoriyaCursedDoll:
 		return d.shrineTarget(card.Handler, p)
 	}
@@ -162,8 +159,11 @@ func (d *decision) accept(ctx *proto.PendingContext, card model.Card) float64 {
 	case "eirin_mirror":
 		return d.mirror(ctx)
 	case "card_effect":
-		if card.Handler == content.HandlerMoriyaKaguyaTreasure {
+		switch card.Handler {
+		case content.HandlerMoriyaKaguyaTreasure:
 			return d.bestSteal()
+		case content.HandlerHakureiShavedIce, content.HandlerHakureiIncidentResolved, content.HandlerMoriyaIncidentOccurs:
+			return d.resetValue()
 		}
 	}
 	if d.mode == Conservative {
@@ -173,16 +173,8 @@ func (d *decision) accept(ctx *proto.PendingContext, card model.Card) float64 {
 	case "kanako_reveal":
 		return d.kanakoReveal() - exposureCost
 	case "card_effect":
-		switch card.Handler {
-		case content.HandlerMoriyaServantFlier:
-			if d.abilities() && !d.me.Revealed && d.me.Damage < d.me.hp {
-				return d.heal(d.me, 2) - exposureCost
-			}
-		case content.HandlerHakureiShavedIce, content.HandlerHakureiIncidentResolved, content.HandlerMoriyaIncidentOccurs:
-			if d.me.role.ID == model.RoleCirno {
-				return -1 // 保留濒死自救
-			}
-			return d.heal(d.me, d.me.Damage) - exposureCost
+		if card.Handler == content.HandlerMoriyaServantFlier && d.abilities() && !d.me.Revealed && d.me.Damage < d.me.hp {
+			return d.heal(d.me, 2) - exposureCost
 		}
 	}
 	switch ctx.Ability {
@@ -195,7 +187,7 @@ func (d *decision) accept(ctx *proto.PendingContext, card model.Card) float64 {
 			return -1
 		}
 		// 再攻时自己已扣血，反击致死风险必须按余血计算。
-		cost := d.harm(d.me, 2, false)
+		cost := d.harm(d.me, 2)
 		d.me.Damage += 2
 		value := d.attack([]string{ctx.Player}, false)
 		d.me.Damage -= 2
@@ -225,7 +217,7 @@ func (d *decision) bestHeal(amount int) float64 {
 func (d *decision) mirror(ctx *proto.PendingContext) float64 {
 	switch ctx.Effect {
 	case "damage":
-		return d.harm(d.me, ctx.Amount, false)
+		return d.harm(d.me, ctx.Amount)
 	case "heal":
 		return d.heal(d.me, ctx.Amount)
 	case "set_damage":

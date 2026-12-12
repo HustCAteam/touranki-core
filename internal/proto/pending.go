@@ -17,6 +17,7 @@ const (
 	PromptChooseEquipment = "choose_equipment"
 	PromptChooseDice      = "choose_dice"
 	PromptRollDice        = "roll_dice"
+	PromptDiscardCard     = "discard_card"
 	PromptYesNo           = "yes_no"
 	PromptKleinResolve    = "klein_resolve"
 )

@@ -162,6 +162,50 @@ func TestVillageDrawRiskProtectionAndRefill(t *testing.T) {
 	}
 }
 
+func TestPublicDiscardsAndRevealPermissionDetermineDraw(t *testing.T) {
+	for _, tc := range []struct {
+		role, deck, card string
+		blocked, allowed int
+	}{
+		{model.RoleYoumu, "hakurei", "hakurei_incident_resolved", 7, 8},
+		{model.RoleRemilia, "moriya", "moriya_incident_occurs", 8, 9},
+	} {
+		v := boardView(tc.role, model.RoleMarisa, model.RoleYuyuko, model.RoleKaguya)
+		v.Ruleset.Mode = string(model.ModeLunatic)
+		me := &v.State.Players[0]
+		me.Role, me.Revealed, v.Private.RoleCard.Revealed = nil, false, false
+		me.Damage = tc.blocked
+		deck := proto.DeckState{Remaining: 1, DiscardVisible: true}
+		for id, card := range content.Cards() {
+			if string(card.Deck) == tc.deck && id != tc.card && card.Dealable() {
+				for range card.Copies {
+					deck.DiscardCards = append(deck.DiscardCards, id)
+				}
+			}
+		}
+		deck.Discard = len(deck.DiscardCards)
+		v.State.Decks[tc.deck] = deck
+		v.Legal = []proto.ActionDTO{{Type: proto.ActionPass}, {Type: proto.ActionArea, Place: "human_village", Deck: tc.deck}}
+		pickAbility(t, v, Competitive, proto.ActionPass)
+		me.Damage = tc.allowed
+		v.Legal = append(v.Legal, proto.ActionDTO{Type: proto.ActionReveal})
+		pickAbility(t, v, Competitive, proto.ActionArea)
+		me.Damage = tc.blocked
+		me.Equipment = []string{model.CardGungnir}
+		if tc.deck == "hakurei" {
+			for i, id := range deck.DiscardCards {
+				if id == model.CardGungnir {
+					deck.DiscardCards = append(deck.DiscardCards[:i], deck.DiscardCards[i+1:]...)
+					deck.Discard--
+					break
+				}
+			}
+			v.State.Decks[tc.deck] = deck
+		}
+		pickAbility(t, v, Competitive, proto.ActionArea) // 卡面特许，不能在策略中再套一层伤害阈值。
+	}
+}
+
 func TestKleinHandUsesConditionalDamageAndPrivateKnowledge(t *testing.T) {
 	v := boardView(model.RoleMarisa, "", model.RoleKaguya)
 	v.Legal = []proto.ActionDTO{{Type: proto.ActionPass}, {Type: proto.ActionPlayCard, Card: "kleinji_c2"}}

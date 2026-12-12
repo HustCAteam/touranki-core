@@ -390,6 +390,9 @@ func (r *runner) effectiveDamage(target *model.Player, amount int, cause string)
 	if r.eirinImmune(target, cause) {
 		return 0
 	}
+	if cause == model.CausePlace && target.HasEquipment(model.CardFrogSnakeOrnament) {
+		return 0
+	}
 	if cause == model.CauseAttack {
 		return rules.AttackTaken(amount, r.engine.content.EquipmentDamageTaken(target), target.AttackImmuneUntilMove)
 	}
@@ -401,20 +404,22 @@ func (r *runner) effectiveDamage(target *model.Player, amount int, cause string)
 	return amount
 }
 
+func (r *runner) Dying(p *model.Player) bool {
+	hp := r.roleHP(p)
+	return hp > 0 && p.Damage >= hp
+}
+
 // pushDeathIfNeeded 在伤害达到角色 HP 时压入死亡帧。
 func (r *runner) pushDeathIfNeeded(target, by, cause string) {
 	p := playerByID(r.game, target)
-	if p == nil || !p.Alive {
-		return
-	}
-	if hp := r.roleHP(p); hp > 0 && p.Damage >= hp {
+	if p != nil && p.Alive && r.Dying(p) {
 		r.pushFrame(model.Frame{Kind: model.FrameDeath, Player: target, By: by, Cause: cause})
 	}
 }
 
 // stepDamage 处理伤害帧：施加伤害 → 触发反应能力 → 死亡结算。
 //
-// 阶段：空串=待结算；stageCounter=反击已询问（致死时反击先于死亡，规则 §四・妖梦）；
+// 阶段：空串=待结算；stageCounter=非致死攻击的反击已询问；
 // stageApplied=已全部处理，可弹出。
 func (r *runner) stepDamage() (frameStatus, error) {
 	idx := len(r.game.Stack) - 1
@@ -427,6 +432,12 @@ func (r *runner) stepDamage() (frameStatus, error) {
 	case stageCounter:
 		r.pushDeathIfNeeded(frame.Player, frame.By, frame.Cause)
 		r.setStage(idx, stageApplied)
+		return frameBusy, nil
+	}
+
+	// 群攻的自伤也预先入栈，先前目标的反击可能已使攻击者退场。
+	if victim := playerByID(r.game, frame.Player); victim != nil && !victim.Alive {
+		r.popFrame()
 		return frameBusy, nil
 	}
 
@@ -482,7 +493,7 @@ func (r *runner) canCounter(frame model.Frame) bool {
 	if victim == nil || !victim.Alive {
 		return false
 	}
-	if hp := r.roleHP(victim); hp > 0 && victim.Damage >= hp {
+	if r.Dying(victim) {
 		return false
 	}
 	attacker := playerByID(r.game, frame.By)
@@ -517,6 +528,7 @@ func (r *runner) Heal(target string, amount int, cause, by string) error {
 		After:  new(p.Damage),
 	})
 	r.recordEirinMirror("heal", target, amount, by, cause)
+	r.checkForcedReveal()
 	return nil
 }
 
@@ -650,6 +662,7 @@ func (r *runner) offerEirinMirror() {
 	}
 	if r.cardID != "" {
 		ctx.Card = &model.CardRef{ID: r.cardID}
+		ctx.Owner = r.cardOwner
 	}
 	r.pushPrompt(model.PromptYesNo, eirin.ID, "是否受到相同的效果？",
 		[]model.Option{boolOption(true, "受到相同效果"), boolOption(false, "不使用")},
@@ -1028,6 +1041,18 @@ func (r *runner) AskCardRollDice(owner, cardID, text string) error {
 			Params:  cloneStringMap(r.cardParams),
 			Reason:  "card_effect",
 		})
+	return nil
+}
+
+// AskCardDiscard 只保留待舍弃的牌，不再携带能重入 handler 的选择参数。
+func (r *runner) AskCardDiscard(owner, cardID, reason string) error {
+	card, ok := r.engine.content.Card(cardID)
+	if !ok || r.game.Pending != nil {
+		return fmt.Errorf("engine: discard card %q: %w", cardID, ErrIllegalAction)
+	}
+	r.pushPrompt(model.PromptDiscardCard, owner, reason,
+		[]model.Option{strOption("discard", "弃牌")},
+		model.PromptContext{Card: &model.CardRef{ID: card.ID, Text: card.Text}})
 	return nil
 }
 

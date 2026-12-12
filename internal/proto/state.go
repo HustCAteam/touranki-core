@@ -1,6 +1,8 @@
 package proto
 
 import (
+	"slices"
+
 	"touranki-core/internal/content"
 	"touranki-core/internal/model"
 )
@@ -77,9 +79,10 @@ type RoleBrief struct {
 
 // DeckState 是一副卡组的公开信息。
 type DeckState struct {
-	Remaining      int  `json:"remaining"`
-	Discard        int  `json:"discard"`
-	DiscardVisible bool `json:"discard_visible"`
+	Remaining      int      `json:"remaining"`
+	Discard        int      `json:"discard"`
+	DiscardVisible bool     `json:"discard_visible"`
+	DiscardCards   []string `json:"discard_cards,omitempty"` // 仅公开弃牌，按入堆顺序，保留同名副本
 }
 
 // ResultState 是终局结果（docs/engine.md）。
@@ -202,11 +205,15 @@ func buildDecks(g *model.Game) map[string]DeckState {
 		if deck == nil {
 			continue
 		}
-		decks[string(id)] = DeckState{
+		state := DeckState{
 			Remaining:      deck.Remaining(),
 			Discard:        len(deck.Discard),
 			DiscardVisible: discardVisible[id],
 		}
+		if state.DiscardVisible {
+			state.DiscardCards = slices.Clone(deck.Discard)
+		}
+		decks[string(id)] = state
 	}
 	return decks
 }

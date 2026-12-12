@@ -57,33 +57,69 @@ func Handlers() map[string]CardHandler {
 // handleSake 实现博丽神社卡「酒」：回复 2 点伤害值。
 //
 // 注意事项：卡面未要求指定目标（对抽到者自己生效）。
-func handleSake(effects Effects, _ model.Card, owner string, _ map[string]string) error {
+func handleSake(effects Effects, card model.Card, owner string, _ map[string]string) error {
+	if effects.ImmuneToCurrentCard(owner) {
+		return effects.AskCardDiscard(owner, card.ID, immuneToCard)
+	}
+	if effects.Player(owner).Damage == 0 {
+		return effects.AskCardDiscard(owner, card.ID, "你的伤害值已是 0，无法回复。")
+	}
 	return effects.Heal(owner, sakeHeal, model.CauseCard, owner)
 }
 
+const (
+	immuneToCard = "你免疫这张牌的效果。"
+	noOtherAlive = "没有其他存活玩家可供指定。"
+	noCardDamage = "所有目标都免疫这张牌的伤害。"
+)
+
+// 免疫仍可能产生伤害事件；按实际受到的伤害判断，群体效果只需命中一人。
+func dealCardDamage(effects Effects, owner string, target *model.Player, amount, d4, d6 int) (bool, error) {
+	before := target.Damage
+	err := effects.DamageWithDice(target.ID, amount, model.CauseCard, owner, d4, d6)
+	return target.Damage > before, err
+}
+
 // handleLastJudgement 实现博丽神社卡「审判「Last Judgement」」：除自己以外的玩家各受到 2 点伤害。
-func handleLastJudgement(effects Effects, _ model.Card, owner string, _ map[string]string) error {
+func handleLastJudgement(effects Effects, card model.Card, owner string, _ map[string]string) error {
+	var targeted, hit bool
 	for _, player := range effects.Game().Players {
 		if !player.Alive || player.ID == owner {
 			continue
 		}
-		if err := effects.Damage(player.ID, lastJudgementDamage, model.CauseCard, owner); err != nil {
+		targeted = true
+		damaged, err := dealCardDamage(effects, owner, player, lastJudgementDamage, 0, 0)
+		if err != nil {
 			return err
 		}
+		hit = hit || damaged
+	}
+	if !targeted {
+		return effects.AskCardDiscard(owner, card.ID, noOtherAlive)
+	}
+	if !hit {
+		return effects.AskCardDiscard(owner, card.ID, noCardDamage)
 	}
 	return nil
 }
 
 // handlePocketWatch 实现博丽神社卡「咲夜的怀表」：本回合结束后立即追加一个回合。
-func handlePocketWatch(effects Effects, _ model.Card, owner string, _ map[string]string) error {
-	if !effects.ImmuneToCurrentCard(owner) {
-		effects.AddExtraTurns(1)
+func handlePocketWatch(effects Effects, card model.Card, owner string, _ map[string]string) error {
+	if effects.ImmuneToCurrentCard(owner) {
+		return effects.AskCardDiscard(owner, card.ID, immuneToCard)
 	}
+	effects.AddExtraTurns(1)
 	return nil
 }
 
 // handleSangetsuHideout 使使用者免疫攻击伤害，直到其下一次移动开始。
-func handleSangetsuHideout(effects Effects, _ model.Card, owner string, _ map[string]string) error {
+func handleSangetsuHideout(effects Effects, card model.Card, owner string, _ map[string]string) error {
+	if effects.ImmuneToCurrentCard(owner) {
+		return effects.AskCardDiscard(owner, card.ID, immuneToCard)
+	}
+	if effects.Player(owner).AttackImmuneUntilMove {
+		return effects.AskCardDiscard(owner, card.ID, "你已免疫攻击伤害，直到下次移动开始。")
+	}
 	effects.GrantAttackImmunity(owner)
 	return nil
 }
@@ -91,34 +127,31 @@ func handleSangetsuHideout(effects Effects, _ model.Card, owner string, _ map[st
 // handleShavedIce 实现「琪露诺的刨冰」的阵营 HP 门槛与可选公开归零。
 func handleShavedIce(effects Effects, card model.Card, owner string, params map[string]string) error {
 	player := effects.Player(owner)
-	if player == nil {
-		return nil
-	}
 	if effects.ImmuneToCurrentCard(owner) {
-		return nil
+		return effects.AskCardDiscard(owner, card.ID, immuneToCard)
 	}
 	role, ok := Roles()[player.Role]
 	if !ok {
-		return nil
+		return effects.AskCardDiscard(owner, card.ID, "当前角色不满足刨冰的使用条件。")
 	}
 	limit := shavedIceLimitMain
 	if role.Camp == model.CampYajiuma {
 		limit = shavedIceLimitYajiu
 	}
 	if role.HP-player.Damage > limit {
-		return nil
+		return effects.AskCardDiscard(owner, card.ID, "你当前的 HP 高于卡面规定的上限。")
 	}
 	return offerRevealAndReset(effects, card, player, params)
 }
 
 // handleSatoriThirdEye 实现博丽神社卡「觉的第三只眼睛」：BOSS 阵营（封兽鵺除外）必须立即公开身份。
-func handleSatoriThirdEye(effects Effects, _ model.Card, owner string, _ map[string]string) error {
+func handleSatoriThirdEye(effects Effects, card model.Card, owner string, _ map[string]string) error {
 	player := effects.Player(owner)
-	if player == nil || player.Role == model.RoleNue || player.Revealed {
-		return nil
+	if player.Revealed {
+		return effects.AskCardDiscard(owner, card.ID, "你的身份已经公开。")
 	}
-	if role, ok := Roles()[player.Role]; !ok || role.Camp != model.CampBoss {
-		return nil
+	if role, ok := Roles()[player.Role]; !ok || role.Camp != model.CampBoss || player.Role == model.RoleNue {
+		return effects.AskCardDiscard(owner, card.ID, "你的角色不在卡面要求公开身份的范围内。")
 	}
 	return effects.Reveal(owner)
 }
@@ -137,15 +170,25 @@ func handleUndergroundRose(effects Effects, card model.Card, owner string, param
 	})
 	slot, ok := effects.Game().Board.DiceMap[d4+d6]
 	if !ok {
-		return nil
+		return effects.AskCardDiscard(owner, card.ID, "骰目合计为 7，没有对应的场所。")
 	}
+	var occupied, hit bool
 	for _, player := range effects.Game().Players {
 		if !player.Alive || player.Slot != slot {
 			continue
 		}
-		if err := effects.DamageWithDice(player.ID, undergroundRoseDmg, model.CauseCard, owner, d4, d6); err != nil {
+		occupied = true
+		damaged, err := dealCardDamage(effects, owner, player, undergroundRoseDmg, d4, d6)
+		if err != nil {
 			return err
 		}
+		hit = hit || damaged
+	}
+	if !occupied {
+		return effects.AskCardDiscard(owner, card.ID, "骰目对应的场所没有存活玩家。")
+	}
+	if !hit {
+		return effects.AskCardDiscard(owner, card.ID, noCardDamage)
 	}
 	return nil
 }
@@ -161,14 +204,11 @@ func handleIncidentOccurs(effects Effects, card model.Card, owner string, params
 
 func revealCampAndReset(effects Effects, card model.Card, owner string, camp model.Camp, params map[string]string) error {
 	player := effects.Player(owner)
-	if player == nil {
-		return nil
-	}
 	if effects.ImmuneToCurrentCard(owner) {
-		return nil
+		return effects.AskCardDiscard(owner, card.ID, immuneToCard)
 	}
 	if role, ok := Roles()[player.Role]; !ok || role.Camp != camp {
-		return nil
+		return effects.AskCardDiscard(owner, card.ID, "你的阵营不符合卡面要求。")
 	}
 	return offerRevealAndReset(effects, card, player, params)
 }
@@ -176,7 +216,10 @@ func revealCampAndReset(effects Effects, card model.Card, owner string, camp mod
 // 「可以公开」不是无视公开限制。已经公开的角色仍可选择归零。
 func offerRevealAndReset(effects Effects, card model.Card, player *model.Player, params map[string]string) error {
 	if !player.Revealed && !effects.CanReveal(player.ID) {
-		return nil
+		return effects.AskCardDiscard(player.ID, card.ID, "你尚未满足公开身份的条件。")
+	}
+	if player.Revealed && player.Damage == 0 {
+		return effects.AskCardDiscard(player.ID, card.ID, "你的身份已经公开，伤害值也已是 0。")
 	}
 	if params["confirm"] != "true" {
 		return effects.AskCardYesNo(player.ID, card.ID, "是否公开身份并将伤害值置为 0？")
@@ -202,15 +245,29 @@ func handleEienteiHeal(effects Effects, card model.Card, owner string, params ma
 	if target == "" {
 		candidates := otherAliveIDs(effects, owner)
 		if len(candidates) == 0 {
-			return nil
+			return effects.AskCardDiscard(owner, card.ID, noOtherAlive)
 		}
 		if len(candidates) == 1 {
 			target = candidates[0]
-		} else {
+		} else if canAdjustDamage(effects, candidates, 0) {
 			return effects.AskCardPlayer(owner, card.ID, "选择一名其他玩家，回复其 1d6 的伤害值", candidates)
 		}
 	}
-	return effects.Heal(target, effects.RollFace(eienteiHealDice), model.CauseCard, owner)
+	// 有存活候选时仍按卡面只投一次；无论回复是否生效，弃牌时都不再投骰。
+	amount := effects.RollFace(eienteiHealDice)
+	effects.Emit(model.EventDiceRolled, model.EventData{
+		Player: owner, Cause: model.CauseCard, CardID: card.ID, D6: amount, Sum: amount,
+	})
+	if target == "" {
+		return effects.AskCardDiscard(owner, card.ID, "其他存活玩家都已无伤或免疫治疗。")
+	}
+	if effects.ImmuneToCurrentCard(target) {
+		return effects.AskCardDiscard(owner, card.ID, "目标免疫这张牌的治疗。")
+	}
+	if effects.Player(target).Damage == 0 {
+		return effects.AskCardDiscard(owner, card.ID, "目标的伤害值已是 0，无法回复。")
+	}
+	return effects.Heal(target, amount, model.CauseCard, owner)
 }
 
 // handleEienteiMalpractice 实现博丽神社卡「永远亭的医疗事故」：将一名玩家的伤害值调至 7。
@@ -220,11 +277,19 @@ func handleEienteiMalpractice(effects Effects, card model.Card, owner string, pa
 		candidates := aliveIDs(effects)
 		if len(candidates) == 1 {
 			target = candidates[0]
-		} else {
+		} else if canAdjustDamage(effects, candidates, malpracticeDamage) {
 			return effects.AskCardPlayer(owner, card.ID, "选择一名玩家，将其伤害值调至 7", candidates)
+		} else {
+			return effects.AskCardDiscard(owner, card.ID, "所有存活玩家的伤害值已是 7 或免疫这张牌。")
 		}
 	}
-	return setDamageTo(effects, owner, target, malpracticeDamage)
+	if effects.ImmuneToCurrentCard(target) {
+		return effects.AskCardDiscard(owner, card.ID, "目标免疫这张牌的效果。")
+	}
+	if effects.Player(target).Damage == malpracticeDamage {
+		return effects.AskCardDiscard(owner, card.ID, "目标的伤害值已是 7。")
+	}
+	return effects.SetDamage(target, malpracticeDamage, model.CauseCard, owner)
 }
 
 // handleServantFlier 实现守矢神社卡「Servant flier」。
@@ -247,17 +312,21 @@ func handleServantFlier(effects Effects, card model.Card, owner string, params m
 		}
 	}
 	targetPlayer := effects.Player(target)
-	before := 0
-	if targetPlayer != nil {
-		before = targetPlayer.Damage
-	}
-	if err := effects.Damage(target, servantFlierDamage, model.CauseCard, owner); err != nil {
+	hit, err := dealCardDamage(effects, owner, targetPlayer, servantFlierDamage, 0, 0)
+	if err != nil {
 		return err
+	}
+	if !hit && effects.Player(owner).Damage == 0 {
+		return effects.AskCardDiscard(owner, card.ID, "目标免疫伤害，你的伤害值已是 0，无法回复。")
+	}
+	// 先伤害、后回复。自伤致死时唯一的自救会把伤害归零，不能先减 1 跳过自救。
+	if target == owner && effects.Dying(targetPlayer) {
+		return nil
 	}
 	if err := effects.Heal(owner, servantFlierHeal, model.CauseCard, owner); err != nil {
 		return err
 	}
-	if targetPlayer != nil && targetPlayer.Role == model.RoleRemilia && !targetPlayer.Revealed && targetPlayer.Damage > before {
+	if hit && targetPlayer.Role == model.RoleRemilia && !targetPlayer.Revealed {
 		effects.GrantRevealPermission(target)
 		params["resolved"] = "true"
 		return effects.AskCardYesNo(target, card.ID, "是否立即公开蕾米莉亚的身份？")
@@ -271,6 +340,14 @@ func handleLittleDevil(effects Effects, card model.Card, owner string, params ma
 	if len(mine) == 0 {
 		return effects.Damage(owner, littleDevilDamage, model.CauseCard, owner)
 	}
+	target := params["target"]
+	var candidates []string
+	if target == "" {
+		candidates = otherAliveIDs(effects, owner)
+		if len(candidates) == 0 {
+			return effects.AskCardDiscard(owner, card.ID, "没有其他存活玩家可以接收装备。")
+		}
+	}
 	cardID := params["card"]
 	if cardID == "" {
 		if len(mine) == 1 {
@@ -279,12 +356,7 @@ func handleLittleDevil(effects Effects, card model.Card, owner string, params ma
 			return effects.AskCardEquipment(owner, card.ID, "选择要交出的一件装备", mine)
 		}
 	}
-	target := params["target"]
 	if target == "" {
-		candidates := otherAliveIDs(effects, owner)
-		if len(candidates) == 0 {
-			return nil
-		}
 		if len(candidates) == 1 {
 			target = candidates[0]
 		} else {
@@ -303,7 +375,7 @@ func handlePatchouliMagic(effects Effects, card model.Card, owner string, params
 	if target == "" {
 		candidates := otherAliveIDs(effects, owner)
 		if len(candidates) == 0 {
-			return nil
+			return effects.AskCardDiscard(owner, card.ID, noOtherAlive)
 		}
 		if len(candidates) == 1 {
 			target = candidates[0]
@@ -311,10 +383,18 @@ func handlePatchouliMagic(effects Effects, card model.Card, owner string, params
 			return effects.AskCardPlayer(owner, card.ID, "指定一名其他玩家，与你同时受到 2 点伤害", candidates)
 		}
 	}
-	if err := effects.Damage(owner, patchouliMagicDamage, model.CauseCard, owner); err != nil {
+	selfHit, err := dealCardDamage(effects, owner, effects.Player(owner), patchouliMagicDamage, 0, 0)
+	if err != nil {
 		return err
 	}
-	return effects.Damage(target, patchouliMagicDamage, model.CauseCard, owner)
+	targetHit, err := dealCardDamage(effects, owner, effects.Player(target), patchouliMagicDamage, 0, 0)
+	if err != nil {
+		return err
+	}
+	if !selfHit && !targetHit {
+		return effects.AskCardDiscard(owner, card.ID, noCardDamage)
+	}
+	return nil
 }
 
 // handleCursedDoll 实现守矢神社卡「诅咒的毒人偶」：指定一名其他玩家并掷六面骰；
@@ -324,7 +404,7 @@ func handleCursedDoll(effects Effects, card model.Card, owner string, params map
 	if target == "" {
 		candidates := otherAliveIDs(effects, owner)
 		if len(candidates) == 0 {
-			return nil
+			return effects.AskCardDiscard(owner, card.ID, noOtherAlive)
 		}
 		if len(candidates) == 1 {
 			target = candidates[0]
@@ -337,14 +417,21 @@ func handleCursedDoll(effects Effects, card model.Card, owner string, params map
 	if face > cursedDollThreshold {
 		victim = owner
 	}
-	return effects.DamageWithDice(victim, cursedDollDamage, model.CauseCard, owner, 0, face)
+	hit, err := dealCardDamage(effects, owner, effects.Player(victim), cursedDollDamage, 0, face)
+	if err != nil {
+		return err
+	}
+	if !hit {
+		return effects.AskCardDiscard(owner, card.ID, "骰目命中的玩家免疫这张牌的伤害。")
+	}
+	return nil
 }
 
 // handleKaguyaTreasure 让使用者决定是否取得场上任意一件装备。
 func handleKaguyaTreasure(effects Effects, card model.Card, owner string, params map[string]string) error {
 	candidates := equipmentOfOthers(effects, owner)
 	if len(candidates) == 0 {
-		return nil
+		return effects.AskCardDiscard(owner, card.ID, "其他存活玩家没有可取得的装备。")
 	}
 	if params["confirm"] != "true" {
 		return effects.AskCardYesNo(owner, card.ID, "是否获得场上的一件装备？")
@@ -359,7 +446,7 @@ func handleKaguyaTreasure(effects Effects, card model.Card, owner string, params
 	}
 	holder := holderOfEquipment(effects, cardID)
 	if holder == "" {
-		return nil
+		return effects.AskCardDiscard(owner, card.ID, "所选装备已不在场上。")
 	}
 	if err := effects.LoseEquipment(holder, cardID); err != nil {
 		return err
@@ -404,7 +491,7 @@ func equipmentOf(effects Effects, playerID string) []string {
 func equipmentOfOthers(effects Effects, owner string) []string {
 	ids := make([]string, 0, 4)
 	for _, player := range effects.Game().Players {
-		if player.ID == owner {
+		if !player.Alive || player.ID == owner {
 			continue
 		}
 		ids = append(ids, player.Equipment...)
@@ -422,7 +509,12 @@ func holderOfEquipment(effects Effects, cardID string) string {
 	return ""
 }
 
-// setDamageTo 把玩家的伤害值调整到指定值。
-func setDamageTo(effects Effects, by, playerID string, value int) error {
-	return effects.SetDamage(playerID, value, model.CauseCard, by)
+// 无人会受影响时不要求玩家做无意义的目标选择；有选择时保留卡面允许的所有目标。
+func canAdjustDamage(effects Effects, candidates []string, value int) bool {
+	for _, id := range candidates {
+		if effects.Player(id).Damage != value && !effects.ImmuneToCurrentCard(id) {
+			return true
+		}
+	}
+	return false
 }

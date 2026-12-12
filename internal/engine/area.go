@@ -117,26 +117,25 @@ func (r *runner) finishAreaAt(idx int) {
 
 // completeAreaCard 在死亡/胜负检查之前完成一次性场地牌的公开弃牌与步骤推进。
 // 这保证致死牌即使立刻结束对局，也会产生 card_resolved，前端演出可以正常收尾。
-func (r *runner) completeAreaCard(idx int, frame model.Frame, card model.Card) {
+func (r *runner) completeAreaCard(idx int, frame model.Frame, ref model.CardRef, reason string) {
 	deck := shrineDeck(frame)
-	ref := model.CardRef{ID: card.ID, Text: card.Text}
-	r.Discard(deck, card.ID)
+	r.Discard(deck, ref.ID)
 	r.emit(model.EventCardResolved, model.VisibilityPublic, nil, model.EventData{
-		Player: frame.Player, Deck: deck, Card: &ref,
+		Player: frame.Player, Deck: deck, Card: &ref, Reason: reason,
 	})
 	r.finishAreaAt(idx)
 }
 
 // completePromptedAreaCard 找到正在等待该卡选择的场所帧并立即完成收尾。
 // 返回 false 表示该卡来自其他流程（例如持久手牌），调用方无需处理。
-func (r *runner) completePromptedAreaCard(card model.Card, owner string) bool {
+func (r *runner) completePromptedAreaCard(card model.CardRef, owner, reason string) bool {
 	for idx := len(r.game.Stack) - 1; idx >= 0; idx-- {
 		frame := r.game.Stack[idx]
 		if frame.Kind != model.FrameArea || frame.Stage != stagePrompt ||
 			frame.Card != card.ID || frame.Player != owner {
 			continue
 		}
-		r.completeAreaCard(idx, frame, card)
+		r.completeAreaCard(idx, frame, card, reason)
 		return true
 	}
 	return false
@@ -168,7 +167,7 @@ func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 		if !ok {
 			return frameWaiting, fmt.Errorf("engine: resolving card %q: %w", frame.Card, ErrIllegalAction)
 		}
-		r.completeAreaCard(idx, frame, card)
+		r.completeAreaCard(idx, frame, model.CardRef{ID: card.ID, Text: card.Text}, "")
 		return frameBusy, nil
 	}
 
@@ -199,7 +198,7 @@ func (r *runner) areaShrine(idx int, frame model.Frame) (frameStatus, error) {
 			r.setStage(idx, stagePrompt)
 			return frameBusy, nil
 		}
-		r.completeAreaCard(idx, frame, card)
+		r.completeAreaCard(idx, frame, ref, "")
 		return frameBusy, nil
 	}
 	r.finishArea()
@@ -231,11 +230,7 @@ func (r *runner) areaEientei(idx int, frame model.Frame) (frameStatus, error) {
 
 	switch AreaMode(frame.Mode) {
 	case AreaDamage:
-		amount := eienteiDamage
-		if target.HasEquipment(model.CardFrogSnakeOrnament) {
-			amount = 0
-		}
-		if err := r.Damage(frame.Target, amount, model.CausePlace, frame.Player); err != nil {
+		if err := r.Damage(frame.Target, eienteiDamage, model.CausePlace, frame.Player); err != nil {
 			return frameWaiting, err
 		}
 	case AreaHeal:

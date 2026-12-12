@@ -80,6 +80,44 @@ func TestAbilityBatchSettlesBeforeGameOver(t *testing.T) {
 	}
 }
 
+func TestHardModeAllDeadWithJikiReserved(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		roles  []string
+		reason string
+	}{
+		{"no_eligible_winner", []string{model.RoleKaguya, model.RoleKomachi}, model.ReasonNoSurvivors},
+		{"third_bystander", []string{model.RoleKaguya, model.RoleKomachi, model.RoleCirno}, model.ReasonYajiumaDeaths},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEngine()
+			g := startGame(t, e, 7, len(tc.roles)+1, model.Ruleset{Mode: model.ModeHard, Abilities: true})
+			clearPending(t, e, g)
+			owner := g.Turn.Player
+			forceRole(g, owner, model.RoleUtsuho)
+			for i, other := range otherPlayers(g, owner) {
+				forceRole(g, other, tc.roles[i])
+			}
+			for _, p := range g.Players {
+				p.Slot, p.Revealed, p.Damage = 0, true, e.Content().Roles[p.Role].HP-1
+			}
+			events := doOK(t, e, g, engine.Action{Type: engine.ActionAbility, From: owner, Ability: content.AbilityUtsuhoMegaFlare, Params: map[string]string{"slot": "0"}})
+			assertEventCount(t, events, model.EventDied, len(g.Players))
+			assertEventCount(t, events, model.EventGameOver, 1)
+			if g.Phase != model.PhaseFinished || g.Result == nil || g.Result.Reason != tc.reason {
+				t.Fatalf("phase=%s result=%+v", g.Phase, g.Result)
+			}
+			if tc.reason == model.ReasonNoSurvivors {
+				if len(g.Result.Winners) != 0 {
+					t.Fatalf("invented winner: %+v", g.Result)
+				}
+			} else if len(g.Result.Winners) != 1 || g.Result.Winners[0].Player != owner {
+				t.Fatalf("missing boss winner: %+v", g.Result)
+			}
+		})
+	}
+}
+
 func TestMove_DiceMove(t *testing.T) {
 	_, g, events := findSeedForPlainMove(t)
 	seqBefore := g.Seq - 1 // findSeedForPlainMove 已完成移动，这里只校验「一次移动一个版本号」

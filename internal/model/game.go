@@ -128,6 +128,7 @@ const (
 	ReasonJikiAllDead   = "jiki_all_dead"  // 自机阵营全灭：BOSS 方获胜
 	ReasonYajiumaDeaths = "yajiuma_deaths" // 野次马死亡 3 人以上：BOSS 方获胜
 	ReasonYajiumaWin    = "yajiuma_win"    // 野次马达成个人胜利条件
+	ReasonNoSurvivors   = "no_survivors"   // 全员退场且没有胜者
 )
 
 // FrameKind 是结算栈帧的种类，对应 docs/READING.md 的主要帧类型。

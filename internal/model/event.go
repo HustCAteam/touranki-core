@@ -76,7 +76,7 @@ type EventData struct {
 	CardID    string   `json:"card_id,omitempty"`   // 单张卡牌 id（弃置、拾取）
 	Cards     []string `json:"cards,omitempty"`     // 多张卡牌 id（装备列表、弃牌）
 	Direction string   `json:"direction,omitempty"` // 命莲寺卡记忆方向，取值见 KleinDirectionDrawn 等常量
-	Reason    string   `json:"reason,omitempty"`    // 终局原因，取值见 ReasonBossAllDead 等常量
+	Reason    string   `json:"reason,omitempty"`    // 终局原因；card_resolved 只标注未生效，不披露公开资格
 	Winners   []Winner `json:"winners,omitempty"`   // 终局胜者列表
 	Judge     string   `json:"judge,omitempty"`     // 审判员玩家 id
 	Round     int      `json:"round,omitempty"`     // 轮次

@@ -37,8 +37,11 @@ func TestCanReveal_Youmu(t *testing.T) {
 			game, youmu := revealGame(model.RoleYoumu)
 			youmu.Damage = tt.damage
 
-			if got := rules.CanReveal(game, fixedRoles(), "p-1"); got != tt.want {
-				t.Errorf("CanReveal(damage=%d) = %v, want %v", tt.damage, got, tt.want)
+			for _, restricted := range []bool{false, true} {
+				game.Ruleset.RevealCondition = restricted
+				if got := rules.CanReveal(game, fixedRoles(), youmu.ID); got != tt.want {
+					t.Errorf("reveal_condition=%t: CanReveal = %v, want %v", restricted, got, tt.want)
+				}
 			}
 		})
 	}
@@ -131,13 +134,16 @@ func TestCanReveal_Kanako(t *testing.T) {
 	}
 }
 
-func TestCanReveal_WithoutRevealConditionRule(t *testing.T) {
+func TestCanReveal_YoumuGungnirException(t *testing.T) {
 	game, youmu := revealGame(model.RoleYoumu)
-	youmu.Damage = 1
-	game.Ruleset.RevealCondition = false
-
-	if !rules.CanReveal(game, fixedRoles(), "p-1") {
-		t.Error("CanReveal without reveal_condition = false, want true")
+	youmu.Damage = 7
+	youmu.Equipment = []string{model.CardGungnir}
+	if !rules.CanReveal(game, fixedRoles(), youmu.ID) {
+		t.Fatal("Gungnir must override Youmu's damage restriction")
+	}
+	youmu.Equipment = nil
+	if rules.CanReveal(game, fixedRoles(), youmu.ID) {
+		t.Fatal("losing Gungnir must also remove the exception")
 	}
 }
 

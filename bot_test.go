@@ -143,6 +143,37 @@ func TestKleinDeclarationsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestYoumuBotAndPlayerShareRevealWindow(t *testing.T) {
+	policy := core.NewBotPolicy()
+	for damage := range 13 {
+		t.Run(fmt.Sprintf("damage_%d", damage), func(t *testing.T) {
+			f := newLegalFixture(t)
+			f.patch(t, func(g *model.Game) {
+				settle(g)
+				g.Players[0].Role, g.Players[0].Damage = model.RoleYoumu, damage
+				g.Players[1].Role, g.Players[2].Role = model.RoleRemilia, model.RoleKaguya
+				g.Stack = []model.Frame{{Kind: model.FrameTurn, Player: g.Turn.Player}}
+			})
+			v := botView(t, f, f.submit(t, "", proto.ActionDTO{Type: proto.ActionState}), proto.RulesetDTO{Mode: "normal", Abilities: true})
+			reveal := core.LegalAction{Type: proto.ActionReveal}
+			if slices.Contains([]int{4, 5, 6, 8, 9}, damage) {
+				has(t, v.Legal, reveal)
+				r := f.submit(t, v.PlayerID, reveal)
+				if !r.OK || !r.State.Players[0].Revealed {
+					t.Fatalf("legal reveal failed: %+v", r.Error)
+				}
+			} else {
+				lacks(t, v.Legal, reveal)
+				f.rejectIllegal(t, v.PlayerID, reveal)
+				choice := botChoice(t, policy, v)
+				if choice.Type != proto.ActionMove || playBotChoice(t, f, v, choice).State.Players[0].Revealed {
+					t.Fatalf("expected hidden move, got %s", encodeAction(choice))
+				}
+			}
+		})
+	}
+}
+
 func TestRemiliaBotAndPlayerShareRevealThreshold(t *testing.T) {
 	policy := core.NewBotPolicy()
 	for _, tc := range []struct {

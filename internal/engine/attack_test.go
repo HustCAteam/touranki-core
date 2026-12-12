@@ -375,6 +375,31 @@ func TestGameOver_BossWinsAllJikiDead(t *testing.T) {
 	}
 }
 
+func TestGameOver_EirinCannotFollowJikiWhenCirnoWins(t *testing.T) {
+	e := newEngine()
+	g := startGame(t, e, 41, 5, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
+	clearPending(t, e, g)
+	attacker := playerByID(g, g.Turn.Player)
+	seat := func(offset int) *model.Player { return g.Players[(attacker.Seat+offset)%len(g.Players)] }
+	// 永琳的固定右邻是击倒最后一个 BOSS 的灵梦。
+	attacker.Role, seat(1).Role, seat(2).Role = model.RoleReimu, model.RoleEirin, model.RoleCirno
+	boss := seat(3)
+	boss.Role, seat(4).Role = model.RoleRemilia, model.RoleMarisa
+	attacker.Equipment = []string{"moriya_phoenix", "moriya_reaper_scythe"}
+	setDamage(t, g, boss.ID, 12)
+	killTurnViaAttack(t, e, g, attacker.ID, boss.ID)
+
+	want := model.Winner{Player: seat(2).ID, Camp: model.CampYajiuma}
+	if boss.Alive || g.Result == nil || g.Result.Reason != model.ReasonYajiumaWin ||
+		len(g.Result.Winners) != 1 || g.Result.Winners[0] != want {
+		t.Fatalf("only Cirno should win, not Eirin or Jiki: %+v", g.Result)
+	}
+	event, ok := findEvent(g.Events, model.EventGameOver)
+	if !ok || event.Data.Reason != g.Result.Reason || len(event.Data.Winners) != 1 || event.Data.Winners[0] != want {
+		t.Fatalf("game_over disagrees with settlement: %+v", event)
+	}
+}
+
 func TestGameOver_SurvivingCirnoOverridesCamp(t *testing.T) {
 	e := newEngine()
 	g := startGame(t, e, 41, 4, model.Ruleset{Mode: model.ModeNormal, Abilities: true})

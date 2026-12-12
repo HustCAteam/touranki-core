@@ -146,6 +146,53 @@ func TestNuclearUsesRolledPlaceAndCanPrevent(t *testing.T) {
 	wantReply(t, v, Competitive, `"prevent"`)
 }
 
+func TestNuclearJudgesWholeSlotBeforeChoosing(t *testing.T) {
+	v := combatView(model.RoleUtsuho, model.RoleMarisa, model.RoleSakuya, model.RoleNue, model.RoleCirno)
+	v.State.Board.Places = []proto.PlaceState{{Slot: 0, Numbers: []int{4}}}
+	v.State.Players[0].Slot = 2
+	v.State.Players[1].Damage, v.State.Players[2].Damage = 9, 11
+	boardPrompt(&v, proto.PromptChooseMode, "", `"prevent"`, `"apply"`)
+	v.Pending.Context = &proto.PendingContext{Ability: content.AbilityUtsuhoNuclearRampage, D4: 2, D6: 2}
+	wantReply(t, v, Competitive, `"prevent"`) // 自机全灭反会让琪露诺胜出。
+	v.State.Players[4].Alive = false
+	wantReply(t, v, Competitive, `"apply"`)
+}
+
+func TestPatchouliSelfDamageRespectsFirstDeath(t *testing.T) {
+	v := boardView(model.RoleParsee, model.RoleYuyuko, model.RoleMarisa)
+	v.State.Players[0].Damage = 9
+	v.State.Players[1].Damage = 12
+	boardPrompt(&v, proto.PromptChoosePlayer, "moriya_patchouli_magic", `"next"`, `"third"`)
+	wantReply(t, v, Competitive, `"third"`) // 指定的目标若也致死，会先于自己退场。
+	v.State.Players[1].Damage, v.State.Players[2].Damage = 0, 10
+	wantReply(t, v, Competitive, `"next"`)
+}
+
+func TestGivingEquipmentCanWinWithFollowedKaguya(t *testing.T) {
+	v := boardView(model.RoleEirin, model.RoleMarisa, model.RoleYuyuko, model.RoleKaguya)
+	v.Ruleset.Mode = string(model.ModeLunatic)
+	v.State.Players[0].Equipment = []string{model.CardGungnir}
+	v.State.Players[3].Equipment = []string{model.CardPhoenix, model.CardMasterSpark, model.CardOfferingBox}
+	boardPrompt(&v, proto.PromptChoosePlayer, "moriya_little_devil", `"fourth"`, `"next"`, `"third"`)
+	wantReply(t, v, Competitive, `"fourth"`)
+	v.Private.Abilities = []proto.AbilityState{{ID: content.AbilityEirinChuutenNoTenchi, Used: true}}
+	wantReply(t, v, Competitive, `"next"`)
+}
+
+func TestShavedIceReservesOnlyAvailableCirnoRescue(t *testing.T) {
+	v := boardView(model.RoleCirno, model.RoleMarisa, model.RoleYuyuko)
+	v.State.Players[0].Damage = 8
+	boardPrompt(&v, proto.PromptYesNo, "hakurei_shaved_ice", `false`, `true`)
+	v.Pending.Context = &proto.PendingContext{Reason: "card_effect"}
+	wantReply(t, v, Competitive, `true`)
+	v.State.Players[0].Revealed, v.Private.RoleCard.Revealed = false, false
+	v.State.Players[0].Role = nil
+	wantReply(t, v, Competitive, `false`)
+	v.Ruleset.Abilities = false
+	wantReply(t, v, Competitive, `true`)
+	wantReply(t, v, Conservative, `false`)
+}
+
 func TestNueKleinOptOutUsesPrivateCard(t *testing.T) {
 	v := promptView(model.RoleNue, proto.PromptKleinResolve, "", `"obey"`, `"nothing"`)
 	v.Private.RoleCard.Revealed = false

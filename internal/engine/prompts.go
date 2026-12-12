@@ -32,6 +32,12 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 			return r.execAbilityParams(pending, option)
 		}
 		return r.applyLootChoice(pending, option)
+	case model.PromptDiscardCard:
+		// 只公开未生效的标记，不转发私有提示，也不重放牌效。
+		if pending.Context.Card == nil || !r.completePromptedAreaCard(*pending.Context.Card, pending.Player, "ineffective") {
+			return fmt.Errorf("engine: discard without area card %q: %w", pending.ID, ErrIllegalAction)
+		}
+		return nil
 	case model.PromptRollDice:
 		if option.Value.Bool == nil || !*option.Value.Bool {
 			return fmt.Errorf("engine: card roll %q: %w", pending.ID, ErrInvalidOption)
@@ -46,7 +52,13 @@ func (r *runner) resolvePrompt(pending *model.Pending, option model.Option) erro
 		case "take_all_loot":
 			return r.applyTakeAllLoot(pending, option)
 		case "eirin_mirror":
-			return r.applyEirinMirror(pending, option)
+			if err := r.applyEirinMirror(pending, option); err != nil {
+				return err
+			}
+			if pending.Context.Card != nil {
+				r.finishCardPrompt(pending)
+			}
+			return nil
 		case kanakoReveal:
 			if *option.Value.Bool {
 				return r.Reveal(pending.Player)
@@ -115,7 +127,7 @@ func (r *runner) applyCardChoice(pending *model.Pending, key, chosen string) err
 	// 目标选择可能已经压入死亡帧；若牌效不再等待输入，必须在胜负检查
 	// 清空结算栈之前完成该场地牌的弃牌与 card_resolved 事件。
 	if r.game.Pending == nil {
-		r.completePromptedAreaCard(card, owner)
+		r.completePromptedAreaCard(model.CardRef{ID: card.ID, Text: card.Text}, owner, "")
 	}
 	return nil
 }
@@ -126,21 +138,28 @@ func (r *runner) applyCardConfirm(pending *model.Pending, option model.Option) e
 		return fmt.Errorf("engine: card confirm %q: %w", pending.ID, ErrInvalidOption)
 	}
 	if !*option.Value.Bool {
-		// 部分卡牌会先造成致死伤害，再询问可选后续（例如 Servant flier
-		// 询问蕾米莉亚是否公开）。拒绝后也必须先完成场地牌收尾，不能让
-		// 随后的胜负检查清栈并吞掉弃牌与 card_resolved。
-		if pending.Context.Card != nil {
-			if card, ok := r.engine.content.Card(pending.Context.Card.ID); ok {
-				owner := pending.Context.Owner
-				if owner == "" {
-					owner = pending.Player
-				}
-				r.completePromptedAreaCard(card, owner)
-			}
-		}
+		r.finishCardPrompt(pending)
 		return nil
 	}
 	return r.applyCardChoice(pending, "confirm", "true")
+}
+
+// 复制与可选效果的最后一个回答也必须在死亡判胜清栈前结清原牌。
+func (r *runner) finishCardPrompt(pending *model.Pending) {
+	ctx := pending.Context
+	card, ok := r.engine.content.Card(ctx.Card.ID)
+	if !ok {
+		return
+	}
+	reason := ""
+	switch card.Handler {
+	case content.HandlerHakureiShavedIce, content.HandlerHakureiIncidentResolved, content.HandlerMoriyaIncidentOccurs:
+		// 旁观者不能从战报区分「可以公开但拒绝」和「身份不符」。
+		if ctx.Reason == "card_effect" {
+			reason = "ineffective"
+		}
+	}
+	r.completePromptedAreaCard(model.CardRef{ID: card.ID, Text: card.Text}, ctx.Owner, reason)
 }
 
 func cloneStringMap(src map[string]string) map[string]string {

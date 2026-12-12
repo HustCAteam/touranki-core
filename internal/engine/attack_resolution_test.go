@@ -140,6 +140,27 @@ func TestAttack_VampireAfterBareCounterAndLoot(t *testing.T) {
 	assertVampireHeal(t, g.Events[start:], a, 4, 5)
 }
 
+func TestAttack_CounterKillsGroupAttackerBeforeSelfHit(t *testing.T) {
+	e, g, attacker, youmu, next := fixedAttack(t, model.RoleRemilia)
+	attacker.Equipment = []string{model.CardMasterSpark, model.CardExpandedOnbashira}
+	attacker.Damage = 10
+	youmu.Role, youmu.Revealed = model.RoleYoumu, true
+	next.Role = model.RoleReimu
+	start := len(g.Events)
+	doOK(t, e, g, engine.Action{Type: engine.ActionAttack, From: attacker.ID, AttackAll: true, Targets: []string{youmu.ID, next.ID}})
+	if g.Pending == nil || g.Pending.Context.Ability != content.AbilityYoumuSatelliteSlash {
+		t.Fatalf("missing counter: %+v", g.Pending)
+	}
+	doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: youmu.ID, PromptID: g.Pending.ID, Value: model.OptionValue{Bool: new(true)}})
+	if g.Pending == nil || g.Pending.Kind != model.PromptChooseEquipment || g.Pending.Player != youmu.ID {
+		t.Fatalf("missing loot after counter: %+v", g.Pending)
+	}
+	doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: youmu.ID, PromptID: g.Pending.ID, Value: g.Pending.Options[0].Value})
+	if attacker.Alive || attacker.Damage != 13 || next.Damage != 1 || !slices.Equal(damageAmounts(g.Events[start:]), []int{1, 3, 1}) {
+		t.Fatalf("attacker=%+v, later target damage=%d, hits=%v", attacker, next.Damage, damageAmounts(g.Events[start:]))
+	}
+}
+
 func TestAttack_AllDeathsSettleBeforeGameOver(t *testing.T) {
 	for _, tc := range []struct {
 		name                string

@@ -26,6 +26,8 @@ type Effects interface {
 	Damage(target string, amount int, cause string, by string) error
 	// DamageWithDice 与 Damage 相同，但把来源骰目记入事件（R-3：魔理沙 / 笑夜 / 空等能力伤害）。
 	DamageWithDice(target string, amount int, cause string, by string, d4, d6 int) error
+	// Dying 报告玩家的伤害是否已达退场阈值，此时应先结算濒死反应。
+	Dying(player *model.Player) bool
 	// Heal 为玩家回复伤害（钳制到 0）。
 	Heal(target string, amount int, cause string, by string) error
 	// SetDamage 把目标伤害值调整到指定数值。
@@ -65,6 +67,8 @@ type Effects interface {
 	AskCardYesNo(owner, cardID, text string) error
 	// AskCardRollDice 挂起必须由持有者确认的掷骰询问；回应 true 后以 params["roll"]=true 续接。
 	AskCardRollDice(owner, cardID, text string) error
+	// AskCardDiscard 告知抽卡者本次神社卡未生效的原因，等其确认后由场所帧收尾。
+	AskCardDiscard(owner, cardID, reason string) error
 	// AskPlaceCard 挂起「指定一张场所卡」的询问；回应后以 params["slot"] 再次调用 handler。
 	AskPlaceCard(owner, abilityID, text string, slots []int) error
 	// AskOption 挂起「从给定选项里选一个」的询问；回应后以 params["option"]（与之前选定的 target）再次调用 handler。

@@ -147,14 +147,15 @@ func (d *decision) bloom() float64 {
 }
 
 func (d *decision) flare(slot, amount int) float64 {
-	value := 0.0
-	for i := range d.players {
+	var b damageBatch
+	// 能力与群体卡按座位压入死亡帧，后压入的先退场。
+	for i := len(d.players) - 1; i >= 0; i-- {
 		p := &d.players[i]
-		if p.Alive && p.Slot == slot {
-			value += d.harm(p, amount, false)
+		if p.Slot == slot {
+			d.hit(&b, p, amount)
 		}
 	}
-	return value
+	return d.settle(&b)
 }
 
 func (d *decision) nuclear() float64 {
@@ -172,7 +173,7 @@ func (d *decision) setDamage(p *seat, amount int) float64 {
 	if amount < p.Damage {
 		return d.heal(p, p.Damage-amount)
 	}
-	return d.harm(p, amount-p.Damage, false)
+	return d.harm(p, amount-p.Damage)
 }
 
 func (d *decision) skillTarget(id, option string, p *seat) float64 {
@@ -184,7 +185,7 @@ func (d *decision) skillTarget(id, option string, p *seat) float64 {
 		if option == "heal" {
 			return d.heal(p, 1)
 		}
-		return d.harm(p, 1, false)
+		return d.harm(p, 1)
 	case content.AbilityEirinLifeGame:
 		return d.setDamage(p, 7)
 	case content.AbilityMarisaMasterSpark, content.AbilitySakuyaEternalMeek:
@@ -201,7 +202,7 @@ func (d *decision) skillTarget(id, option string, p *seat) float64 {
 		}
 		value := 0.0
 		for amount := 1; amount <= faces; amount++ {
-			value += d.harm(p, amount, false)
+			value += d.harm(p, amount)
 		}
 		return value / float64(faces)
 	}
@@ -237,6 +238,10 @@ func (d *decision) neighborValue(p *seat) float64 {
 		return 0
 	}
 	if !p.Alive {
+		// 神奈子退场后场所固定，若就在神社则不会再失去终局条件。
+		if p.role.ID == model.RoleKanako && d.kanakoAtShrine(p) {
+			return 5000
+		}
 		// 阵营胜利可以包含已退场的成员。
 		if p.role.Camp == model.CampJiki || p.role.Camp == model.CampBoss {
 			for i := range d.players {
@@ -252,7 +257,7 @@ func (d *decision) neighborValue(p *seat) float64 {
 	case model.RoleKaguya:
 		value += 25 / float64(max(1, d.threshold()-len(p.Equipment)))
 	case model.RoleKanako:
-		if d.place(p.Slot) == string(model.PlaceMoriya) {
+		if d.kanakoAtShrine(p) {
 			value += 15
 		}
 	case model.RoleCirno:
