@@ -96,6 +96,53 @@ func TestBotCoreRoundTrip(t *testing.T) {
 	}
 }
 
+func TestKleinDeclarationsRoundTrip(t *testing.T) {
+	policy := core.NewBotPolicy()
+	for _, tc := range []struct {
+		role, card, want string
+		optional         bool
+	}{
+		{model.RoleSakuya, "kleinji_a1", `"obey"`, false},
+		{model.RoleCirno, "kleinji_a1", `"nothing"`, false},
+		{model.RoleNue, "kleinji_a1", `"nothing"`, true},
+		{model.RoleNue, "kleinji_namusam", `"obey"`, false},
+	} {
+		t.Run(tc.role+"/"+tc.card, func(t *testing.T) {
+			f := newLegalFixture(t)
+			f.patch(t, func(g *model.Game) {
+				settle(g)
+				g.Players[0].Hand = []string{tc.card}
+				g.Players[1].Role = tc.role
+				g.Stack = []model.Frame{{Kind: model.FrameTurn, Player: g.Turn.Player}}
+			})
+			draw := f.submit(t, "p-1", core.LegalAction{Type: proto.ActionPlayCard, Card: tc.card})
+			if !draw.OK || draw.Pending == nil {
+				t.Fatalf("play card: %+v", draw.Error)
+			}
+			delivery := f.submit(t, "p-1", core.LegalAction{Type: proto.ActionRespond, PromptID: draw.Pending.PromptID, Value: []byte(`"p-2"`)})
+			v := botView(t, f, delivery, proto.RulesetDTO{Mode: "normal", Abilities: true})
+			for _, value := range []string{`"obey"`, `"nothing"`} {
+				a := core.LegalAction{Type: proto.ActionRespond, PromptID: v.Pending.PromptID, Value: []byte(value)}
+				if tc.optional || value == tc.want {
+					has(t, v.Legal, a)
+					continue
+				}
+				lacks(t, v.Legal, a)
+				before := f.raw(t)
+				rejected := f.submit(t, v.PlayerID, a)
+				if rejected.OK || rejected.Error == nil || rejected.Error.Code != proto.CodeInvalidOption || f.raw(t) != before {
+					t.Fatalf("illegal declaration changed the game or was accepted: %+v", rejected.Error)
+				}
+			}
+			a := botChoice(t, policy, v)
+			if string(a.Value) != tc.want {
+				t.Fatalf("bot chose %s, want %s", encodeAction(a), tc.want)
+			}
+			playBotChoice(t, f, v, a)
+		})
+	}
+}
+
 func TestRemiliaBotAndPlayerShareRevealThreshold(t *testing.T) {
 	policy := core.NewBotPolicy()
 	for _, tc := range []struct {

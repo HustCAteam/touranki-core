@@ -39,7 +39,6 @@ func Handlers() map[string]CardHandler {
 		HandlerHakureiSatoriEye:        handleSatoriThirdEye,
 		HandlerMoriyaUndergroundRose:   handleUndergroundRose,
 		HandlerMoriyaIncidentOccurs:    handleIncidentOccurs,
-		HandlerKleinjiDamageOne:        handleKleinjiDamageOne,
 		HandlerHakureiEienteiHeal:      handleEienteiHeal,
 		HandlerHakureiEienteiBad:       handleEienteiMalpractice,
 		HandlerMoriyaServantFlier:      handleServantFlier,
@@ -48,7 +47,7 @@ func Handlers() map[string]CardHandler {
 		HandlerMoriyaCursedDoll:        handleCursedDoll,
 		HandlerMoriyaKaguyaTreasure:    handleKaguyaTreasure,
 		HandlerKleinjiInstruction:      handleKleinInstruction,
-		HandlerKleinjiEquipment:        handleKleinEquipment,
+		HandlerKleinjiEquipment:        handleKleinInstruction,
 		HandlerKleinjiReveal:           handleKleinReveal,
 		HandlerKleinjiNoEffect:         handleKleinNoEffect,
 		HandlerKleinjiHourin:           handleHourinScripture,
@@ -193,20 +192,6 @@ func offerRevealAndReset(effects Effects, card model.Card, player *model.Player,
 // resetDamage 把玩家的伤害值置为 0。
 func resetDamage(effects Effects, playerID string) error {
 	return effects.ResetDamage(playerID, model.CauseCard, playerID)
-}
-
-// handleKleinjiDamageOne 实现早期协议的命莲寺文本示例卡：判定一致时受到 1 点伤害（历史说明见 docs/PROGRESS.md）。
-//
-// 注意事项：本卡是文档示例与测试夹具，不参与发牌；真实命莲寺卡的判定见 KleinEffect。
-func handleKleinjiDamageOne(effects Effects, card model.Card, owner string, params map[string]string) error {
-	if card.Klein == nil || card.Klein.Damage == 0 {
-		return nil
-	}
-	target := params["target"]
-	if target == "" {
-		target = owner
-	}
-	return effects.Damage(target, card.Klein.Damage, model.CauseCard, owner)
 }
 
 // ---- 需要目标选择的卡（引擎挂起 choose_player / choose_equipment，回应后以 target 再次调用）----

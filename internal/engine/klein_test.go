@@ -1,7 +1,9 @@
 package engine_test
 
 import (
+	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"touranki-core/internal/content"
@@ -76,6 +78,37 @@ func kleinSetup(t *testing.T, e *engine.Engine, seed int64, role string) (*model
 	return g, g.Turn.Player, target
 }
 
+// 同时检查收卡者的私有询问、可提交动作和伪造回复。违规宣言不能推进游戏或写入记忆。
+func assertKleinDeclarations(t *testing.T, e *engine.Engine, g *model.Game, want ...string) {
+	t.Helper()
+	p := g.Pending
+	if p == nil || p.Kind != model.PromptKleinResolve || p.AllowPass {
+		t.Fatalf("expected mandatory declaration, got %+v", p)
+	}
+	var offered, legal []string
+	for _, option := range p.Options {
+		offered = append(offered, option.Value.Str)
+	}
+	for _, a := range e.LegalActions(g, p.Player) {
+		if a.Type == engine.ActionRespond {
+			legal = append(legal, a.Value.Str)
+		}
+	}
+	if !slices.Equal(offered, want) || !slices.Equal(legal, want) {
+		t.Fatalf("options=%v legal=%v want=%v", offered, legal, want)
+	}
+	for _, declaration := range []string{"obey", "nothing"} {
+		if slices.Contains(want, declaration) {
+			continue
+		}
+		before := g.Seq
+		events, err := e.Do(g, engine.Action{Type: engine.ActionRespond, From: p.Player, PromptID: p.ID, Value: model.OptionValue{Str: declaration}})
+		if !errors.Is(err, engine.ErrInvalidOption) || len(events) != 0 || g.Seq != before || g.Pending != p {
+			t.Fatalf("forged %q: err=%v events=%v pending=%+v", declaration, err, events, g.Pending)
+		}
+	}
+}
+
 // TestKleinji_InstructionCards 逐张验收「判定后受到伤害 / 回复」的命莲寺卡。
 func TestKleinji_InstructionCards(t *testing.T) {
 	tests := []struct {
@@ -88,20 +121,32 @@ func TestKleinji_InstructionCards(t *testing.T) {
 		note     string
 	}{
 		{
-			name: "a2 阵营不匹配时无伤", card: "kleinji_a2", role: model.RoleRemilia,
-			declared: "obey", want: 0,
+			name: "a2 阵营不匹配时只能宣言无事", card: "kleinji_a2", role: model.RoleRemilia,
+			declared: "nothing", want: 0,
 		},
 		{
-			name: "非鵺宣言无事仍按真实条件结算", card: "kleinji_a1", role: model.RoleSakuya,
-			declared: "nothing", want: 1,
+			name: "咲夜命中 a1 必须遵从", card: "kleinji_a1", role: model.RoleSakuya,
+			declared: "obey", want: 1,
 		},
 		{
 			name: "鵺可以无视本应生效的指示", card: "kleinji_a1", role: model.RoleNue,
 			declared: "nothing", want: 0,
 		},
 		{
-			name: "b1 当前 HP 未超过 12 时无伤", card: "kleinji_b1", role: model.RoleKanako,
+			name: "b1 当前 HP 降至 12 时无事", card: "kleinji_b1", role: model.RoleYuyuko,
+			damage: 2, declared: "nothing", want: 2,
+		},
+		{
+			name: "b1 当前 HP 为 13 时必须受伤", card: "kleinji_b1", role: model.RoleYuyuko,
+			damage: 1, declared: "obey", want: 2,
+		},
+		{
+			name: "b2 满血时仍须遵从回复指示", card: "kleinji_b2", role: model.RoleCirno,
 			declared: "obey", want: 0,
+		},
+		{
+			name: "b2 不符回复条件时仍须遵从受伤分支", card: "kleinji_b2", role: model.RoleMarisa,
+			declared: "obey", want: 1,
 		},
 		{
 			name: "b1 当前 HP 超过 12 时受 1 点", card: "kleinji_b1", role: model.RoleYuyuko,
@@ -139,6 +184,11 @@ func TestKleinji_InstructionCards(t *testing.T) {
 			events := drawKleinji(t, e, g, tt.card, target)
 			if g.Pending == nil || g.Pending.Player != target {
 				t.Fatalf("pending = %+v, want the receiver %q to decide", g.Pending, target)
+			}
+			if tt.role == model.RoleNue {
+				assertKleinDeclarations(t, e, g, "obey", "nothing")
+			} else {
+				assertKleinDeclarations(t, e, g, tt.declared)
 			}
 			events = append(events, respondKlein(t, e, g, tt.declared)...)
 
@@ -228,6 +278,7 @@ func TestKleinji_EquipmentTransfer(t *testing.T) {
 		playerByID(g, target).Equipment = []string{"moriya_reaper_scythe"}
 
 		drawKleinji(t, e, g, "kleinji_e1", target)
+		assertKleinDeclarations(t, e, g, "obey")
 		events := respondKlein(t, e, g, "obey")
 
 		if got := playerByID(g, target).Equipment; len(got) != 0 {
@@ -251,6 +302,7 @@ func TestKleinji_EquipmentTransfer(t *testing.T) {
 		playerByID(g, giver).Equipment = []string{"moriya_chainsaw"}
 
 		drawKleinji(t, e, g, "kleinji_e1", target)
+		assertKleinDeclarations(t, e, g, "obey")
 		respondKlein(t, e, g, "obey")
 
 		if got := playerByID(g, giver).Equipment; len(got) != 0 {
@@ -261,11 +313,39 @@ func TestKleinji_EquipmentTransfer(t *testing.T) {
 		}
 	})
 
+	t.Run("反向取装备：遵从后仍由收卡者选择", func(t *testing.T) {
+		e := newEngine()
+		g, giver, target := kleinSetup(t, e, 103, model.RoleRemilia)
+		playerByID(g, giver).Equipment = []string{model.CardMasterSpark, model.CardGungnir}
+		drawKleinji(t, e, g, "kleinji_e1", target)
+		assertKleinDeclarations(t, e, g, "obey")
+		respondKlein(t, e, g, "obey")
+		if g.Pending == nil || g.Pending.Kind != model.PromptChooseEquipment || g.Pending.Player != target {
+			t.Fatalf("expected receiver to select equipment: %+v", g.Pending)
+		}
+		doOK(t, e, g, engine.Action{Type: engine.ActionRespond, From: target, PromptID: g.Pending.ID, Value: model.OptionValue{Str: model.CardGungnir}})
+		if !slices.Equal(playerByID(g, target).Equipment, []string{model.CardGungnir}) ||
+			!slices.Equal(playerByID(g, giver).Equipment, []string{model.CardMasterSpark}) {
+			t.Fatalf("wrong transfer: giver=%v receiver=%v", playerByID(g, giver).Equipment, playerByID(g, target).Equipment)
+		}
+	})
+
+	t.Run("判定不成立且递卡者没有装备：无事发生", func(t *testing.T) {
+		e := newEngine()
+		g, _, target := kleinSetup(t, e, 103, model.RoleRemilia)
+		drawKleinji(t, e, g, "kleinji_e1", target)
+		assertKleinDeclarations(t, e, g, "nothing")
+		events := respondKlein(t, e, g, "nothing")
+		assertEventCount(t, events, model.EventEquipmentGained, 0)
+		assertEventCount(t, events, model.EventDamage, 0)
+	})
+
 	t.Run("判定成立但自己没有装备：受固定伤害", func(t *testing.T) {
 		e := newEngine()
 		g, _, target := kleinSetup(t, e, 104, model.RoleSakuya)
 
 		drawKleinji(t, e, g, "kleinji_e1", target)
+		assertKleinDeclarations(t, e, g, "obey")
 		respondKlein(t, e, g, "obey")
 
 		if got := playerByID(g, target).Damage; got != 1 {
@@ -419,6 +499,8 @@ func TestKleinji_HourinScriptureHandOver(t *testing.T) {
 	if got := playerByID(g, giver).Equipment; len(got) != 0 {
 		t.Errorf("选择交付后装备区 = %v, want 空", got)
 	}
+	assertKleinDeclarations(t, e, g, "nothing")
+	respondKlein(t, e, g, "nothing")
 }
 
 // drawnRecords 统计某玩家私有记忆里「抽到」的记录条数。
@@ -476,14 +558,15 @@ func TestKleinji_DeckIsFullyImplemented(t *testing.T) {
 	}
 }
 
-func TestKleinji_NueNothingStillShowsRoleToGiver(t *testing.T) {
+func TestKleinji_NueMustObeyNamusam(t *testing.T) {
 	e := newEngine()
 	g, giver, target := kleinSetup(t, e, 105, model.RoleNue)
 	drawKleinji(t, e, g, "kleinji_namusam", target)
-	events := respondKlein(t, e, g, "nothing")
+	assertKleinDeclarations(t, e, g, "obey")
+	events := respondKlein(t, e, g, "obey")
 	assertEventCount(t, events, model.EventKleinResolved, 1)
 	resolved, _ := findEvent(events, model.EventKleinResolved)
-	if resolved.Data.Direction != "nothing" || resolved.Data.By != giver || resolved.Data.Player != target || resolved.Data.CardID != "kleinji_namusam" {
+	if resolved.Data.Direction != "obey" || resolved.Data.By != giver || resolved.Data.Player != target || resolved.Data.CardID != "kleinji_namusam" {
 		t.Fatalf("wrong declaration: %+v", resolved)
 	}
 	assertEventCount(t, events, model.EventRevealed, 1)

@@ -52,17 +52,10 @@ func (d *decision) respond(a proto.ActionDTO) float64 {
 	case proto.PromptChooseDeck:
 		return d.deck(value)
 	case proto.PromptKleinResolve:
-		if value == "nothing" {
-			return 0
+		// 普通收卡者只有一个合法宣言，不能根据收益猜测是否有指示。
+		if value == "obey" && d.me.role.ID == model.RoleNue && d.abilities() {
+			return d.klein(card.Klein, d.player(ctx.Player), d.me)
 		}
-		gain := d.obey(card.ID)
-		if d.me.role.ID == model.RoleNue && d.abilities() {
-			return gain // 只有鵺的宣言能实际阻止指示，且不能阻止南无三。
-		}
-		if gain != 0 || card.Klein != nil && card.Klein.RevealToGiver {
-			return 1
-		}
-		return -1
 	}
 	return 0
 }

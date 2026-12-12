@@ -81,6 +81,8 @@ type Effects interface {
 	//
 	// 注意事项：这是一次性的私有告知，不改变公开身份状态（Player.Revealed 不变）。
 	ShowRoleTo(player, viewer string) error
+	// KleinInstruction 按本局角色表和双方当前状态判定命莲寺卡的指示。
+	KleinInstruction(effect *model.KleinEffect, giver, receiver string) KleinInstruction
 	// GiveKleinjiCard 抽一张命莲寺卡交给 target（命莲寺卡流程：抽卡者看到卡面，收卡者宣言）。
 	GiveKleinjiCard(giver, target string) error
 	// AddUse 记一次能力使用（handler 在真正生效时调用；次数限制由引擎预先校验）。

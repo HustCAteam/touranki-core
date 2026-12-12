@@ -302,7 +302,7 @@ func TestSetup_ShortTimeRound(t *testing.T) {
 			Type:     engine.ActionRespond,
 			From:     g.Pending.Player,
 			PromptID: g.Pending.ID,
-			Value:    model.OptionValue{Str: "nothing"},
+			Value:    g.Pending.Options[0].Value,
 		})
 	}
 

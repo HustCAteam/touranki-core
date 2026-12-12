@@ -235,9 +235,14 @@ func TestAbilityNueUnknownSeed_KleinOnly(t *testing.T) {
 			if g.Pending == nil || g.Pending.Kind != model.PromptKleinResolve {
 				t.Fatalf("expected Klein declaration, got %+v", g.Pending)
 			}
-			doOK(t, e, g, engine.Action{
-				Type: engine.ActionRespond, From: nue.ID, PromptID: g.Pending.ID, Value: model.OptionValue{Str: "nothing"},
-			})
+			reply := engine.Action{Type: engine.ActionRespond, From: nue.ID, PromptID: g.Pending.ID, Value: model.OptionValue{Str: "nothing"}}
+			if !tt.enabled {
+				if _, err := e.Do(g, reply); !errors.Is(err, engine.ErrInvalidOption) {
+					t.Fatalf("disabled ability accepted opt-out: %v", err)
+				}
+				reply.Value.Str = "obey"
+			}
+			doOK(t, e, g, reply)
 			if nue.Damage != tt.wantDamage || nue.Revealed != tt.revealed {
 				t.Fatalf("damage=%d revealed=%v, want %d/%v", nue.Damage, nue.Revealed, tt.wantDamage, tt.revealed)
 			}

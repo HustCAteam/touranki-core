@@ -180,8 +180,11 @@ actions, err := core.LegalActions(gameID, playerID)
 
 `klein_resolved` 只发一条公开宣言，公开 `data` 保留 `player` 和 `direction`；
 只有递卡者和收卡者的版本有 `card_id`，旁人即使终局后补看历史也拿不到该卡号。
-宣言本身不改变卡面判定；开启能力时鵺可用 `nothing` 忽略指示，但「南无三」仍只向递卡者
-发送含角色身份的私有 `revealed`，不会因此公开收卡者。
+`klein_resolve` 只向收卡者提供合法宣言。普通角色有指示只能 `obey`，无事发生只能
+`nothing`；不在选项中的回复返回 `INVALID_OPTION`，不推进结算。按当前 HP、阵营和双方装备
+选择卡面分支：例如 E 类未命中但递卡者有装备时仍须取装备，交付「法力经典」则无事发生。
+开启能力的封兽鵺无须公开即可选择遵从或无视，但「南无三」对所有人都只有 `obey`，
+只向递卡者发送含角色身份的私有 `revealed`，不会因此公开收卡者。
 
 `views[player].private.klein_memory` 逐次保存本人抽到／收到的卡面：
 `{seq, direction, card_id, text, judgment?, held?}`。`direction` 为 `drawn` 或 `received`。

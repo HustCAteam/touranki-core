@@ -307,7 +307,7 @@ func Cards() map[string]model.Card {
 		"kleinji-07": {
 			ID: "kleinji-07", Name: "命莲寺卡（文档示例）", Deck: model.DeckKleinji, Kind: model.CardOnce, Set: model.SetBase, Copies: 1,
 			Text:    "你其实是『ボス』吧。受到 1 点伤害。",
-			Handler: HandlerKleinjiDamageOne,
+			Handler: HandlerKleinjiInstruction,
 			Klein:   &model.KleinEffect{Camps: []model.Camp{model.CampBoss}, Damage: 1},
 			Pending: "迁移期夹具卡（协议示例用）",
 		},

@@ -71,7 +71,11 @@ func TestKleinji_DirectDeliveryPreservesRetainedCopy(t *testing.T) {
 			e := newEngine()
 			g := prepareTurn(t, e, 106, 3, model.PlaceKleinji, model.Ruleset{Mode: model.ModeBasic})
 			giver := g.Turn.Player
-			target := otherPlayer(g)
+			others := otherPlayers(g, giver)
+			target, other := others[0], others[1]
+			playerByID(g, giver).Role = model.RoleRemilia
+			playerByID(g, target).Role = model.RoleKaguya // A1 对野次马无效。
+			playerByID(g, other).Role = model.RoleMarisa  // 留存的 A1、A2 都对自机生效。
 			putKleinCardsFirst(t, g, held, "kleinji_a1")
 			doOK(t, e, g, engine.Action{Type: engine.ActionArea, From: giver, Place: model.PlaceKleinji})
 			before := slices.Clone(playerByID(g, giver).Hand)
@@ -115,7 +119,7 @@ func TestKleinji_DirectDeliveryPreservesRetainedCopy(t *testing.T) {
 
 			// The retained instance can still be played, and its own older draw
 			// receives the later declaration instead of overwriting the direct draw.
-			playHeldKlein(t, e, g, giver, held, target)
+			playHeldKlein(t, e, g, giver, held, other)
 			respondKlein(t, e, g, "obey")
 			memory = playerByID(g, giver).KleinMemory
 			if len(playerByID(g, giver).Hand) != 0 || memory[0].Judgment == nil ||
@@ -146,6 +150,9 @@ func TestKleinji_DuplicateHandDeclarationsFollowEachDraw(t *testing.T) {
 			targets = append(targets, p.ID)
 		}
 	}
+	playerByID(g, giver).Role = model.RoleKaguya
+	playerByID(g, targets[0]).Role = model.RoleRemilia
+	playerByID(g, targets[1]).Role = model.RoleMarisa
 	for i, declaration := range []string{"nothing", "obey"} {
 		playHeldKlein(t, e, g, giver, "kleinji_a2", targets[i])
 		var err error

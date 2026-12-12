@@ -235,56 +235,25 @@ func (d *decision) give(cardID string, target *seat) float64 {
 	return score
 }
 
-func (d *decision) obey(cardID string) float64 {
-	card, _ := d.set.Card(cardID)
-	if card.Klein == nil || card.Klein.RevealToGiver {
-		return 0
-	}
-	var giver *seat
-	if ctx := d.view.Pending.Context; ctx != nil {
-		giver = d.player(ctx.Player)
-	}
-	return d.klein(card.Klein, giver, d.me)
-}
-
 func (d *decision) klein(effect *model.KleinEffect, giver, receiver *seat) float64 {
-	hp := receiver.role.HP - receiver.Damage
-	matches := (len(effect.Camps) == 0 || slices.Contains(effect.Camps, receiver.role.Camp)) &&
-		hp >= effect.MinHP && (effect.MaxHP == 0 || hp <= effect.MaxHP)
-	// 鵺即使暗置也能拒绝负面指示。估算别人收卡时考虑豁免，本人则交给答复策略比较。
+	var giverEquipment []string
+	if giver != nil {
+		giverEquipment = giver.Equipment
+	}
+	instruction := content.ResolveKlein(effect, receiver.role, receiver.Damage, receiver.Equipment, giverEquipment)
+	// 估算别人收卡时考虑鵺的豁免；本人则在合法宣言中比较收益。
 	canIgnore := receiver != d.me && receiver.role.ID == model.RoleNue && d.abilities()
-	if !matches {
-		if effect.TakeEquipment > 0 && giver != nil {
-			return d.kleinTransfer(giver, receiver, receiver)
-		}
-		return 0
+	switch {
+	case instruction.TakeEquipment:
+		return d.kleinTransfer(giver, receiver, receiver)
+	case instruction.GiveEquipment && giver != nil && !canIgnore:
+		return d.kleinTransfer(receiver, giver, receiver)
+	case instruction.Damage > 0 && !canIgnore:
+		return d.harm(receiver, instruction.Damage, false)
+	case instruction.Heal > 0:
+		return d.heal(receiver, instruction.Heal)
 	}
-	if effect.GiveEquipment > 0 {
-		if canIgnore {
-			return 0
-		}
-		if len(receiver.Equipment) == 0 {
-			return d.harm(receiver, effect.GiveEquipment, false)
-		}
-		if giver != nil {
-			return d.kleinTransfer(receiver, giver, receiver)
-		}
-		return 0
-	}
-	damage, heal := effect.Damage, effect.Heal
-	for _, branch := range effect.Branches {
-		if branch.MaxHP == 0 || hp <= branch.MaxHP {
-			damage, heal = branch.Damage, branch.Heal
-			break
-		}
-	}
-	if heal > 0 && receiver.Damage == 0 && effect.ZeroDamageDamage > 0 {
-		damage, heal = effect.ZeroDamageDamage, 0
-	}
-	if damage > 0 && !canIgnore {
-		return d.harm(receiver, damage, false)
-	}
-	return d.heal(receiver, heal)
+	return 0
 }
 
 // E 系列总是由收卡者挑装备：被索取时交出价值最低的，反拿时取最好的。

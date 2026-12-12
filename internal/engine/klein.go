@@ -178,6 +178,29 @@ func (r *runner) validateKleinRecipient(giver, target string) error {
 	return nil
 }
 
+// KleinInstruction 在交付与结算时读取本局真值，不把条件或身份传给其他玩家。
+func (r *runner) KleinInstruction(effect *model.KleinEffect, giver, receiver string) content.KleinInstruction {
+	p := r.Player(receiver)
+	return content.ResolveKlein(effect, r.engine.content.Roles[p.Role], p.Damage, p.Equipment, r.Player(giver).Equipment)
+}
+
+// 询问选项同时约束 LegalActions 和实际提交；只有鵺能拒绝本应执行的指示。
+func (r *runner) kleinDeclarations(card model.Card, giver, receiver string) []model.Option {
+	obey := strOption("obey", "遵从指示")
+	nothing := strOption("nothing", "宣言「什么都不会发生」")
+	instruction := r.KleinInstruction(card.Klein, giver, receiver)
+	switch {
+	case instruction.RevealToGiver:
+		return []model.Option{obey}
+	case r.game.Ruleset.Abilities && r.hasAbility(r.Player(receiver), content.AbilityNueUnknownSeed):
+		return []model.Option{obey, nothing}
+	case instruction == (content.KleinInstruction{}):
+		return []model.Option{nothing}
+	default:
+		return []model.Option{obey}
+	}
+}
+
 // kleinDeliver 把**已抽到**的命莲寺卡交给 target：私有卡面 + 遵从宣言询问。
 //
 // 注意事项：klein_drawn 由 kleinGive 的 announceKleinDraw 发过，这里不重复。
@@ -197,10 +220,7 @@ func (r *runner) kleinDeliver(giver, target string, card model.Card, source *mod
 	}
 
 	r.pushPrompt(model.PromptKleinResolve, target, "命莲寺卡：请按卡片指示处理",
-		[]model.Option{
-			strOption("obey", "遵从指示"),
-			strOption("nothing", "宣言「什么都不会发生」"),
-		},
+		r.kleinDeclarations(card, giver, target),
 		// 上下文记下递卡者：E 系列的「拿走我的一件装备」与南无三的「交给递卡者」都要用到。
 		model.PromptContext{Card: &ref, Player: giver, Klein: &context},
 	)
@@ -237,8 +257,7 @@ func (r *runner) rememberKleinJudgment(player, direction, cardID string, recordI
 
 // applyKleinResolve 处理命莲寺卡的公开宣言。
 //
-// 引擎按卡面真实条件结算，不信任宣言；只有拥有「正体不明之种」的鵺宣言
-// 「什么都不会发生」时忽略指示。无论是否忽略，卡牌都进入弃牌堆。
+// 只有通过询问校验的宣言才能公开并写入双方记忆。两种结果均弃牌。
 func (r *runner) applyKleinResolve(pending *model.Pending, option model.Option) error {
 	declared := option.Value.Str
 	if declared != "obey" && declared != "nothing" {
@@ -276,16 +295,8 @@ func (r *runner) applyKleinResolve(pending *model.Pending, option model.Option) 
 		r.rememberKleinJudgment(judgment.Receiver, model.KleinDirectionReceived, card.ID, source.ReceivedRecord, judgment)
 	}
 
-	// 鵺的暗置豁免仅适用于命莲寺宣言。
-	ignore := declared == "nothing" && r.game.Ruleset.Abilities &&
-		r.hasAbility(receiver, content.AbilityNueUnknownSeed)
-	if !ignore || (card.Klein != nil && card.Klein.RevealToGiver) {
-		giver := pending.Context.Player
-		if giver == "" {
-			giver = receiver.ID
-		}
-		// owner 是递卡者（卡面中的「我」），target 是收卡者。
-		if err := r.applyCardEffect(card, giver, receiver.ID); err != nil {
+	if declared == "obey" {
+		if err := r.applyCardEffect(card, pending.Context.Player, receiver.ID); err != nil {
 			return err
 		}
 	}

@@ -245,9 +245,10 @@ func TestArea_KleinjiObeyAndNueIgnore(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newEngine()
 			g := prepareTurn(t, e, 4, 3, model.PlaceKleinji, model.Ruleset{Mode: model.ModeNormal, Abilities: true})
-
+			putKleinCardsFirst(t, g, "kleinji_a1")
 			turn := g.Turn.Player
 			target := otherPlayer(g)
+			playerByID(g, target).Role = model.RoleMarisa
 			if tt.nue {
 				playerByID(g, target).Role = model.RoleNue
 				playerByID(g, target).Revealed = false
@@ -291,8 +292,8 @@ func TestArea_KleinjiObeyAndNueIgnore(t *testing.T) {
 				t.Errorf("missing klein_resolved in %v", eventTypes(events))
 			}
 			after := playerByID(g, target).Damage
-			if tt.declared == "nothing" && after != before {
-				t.Errorf("damage after Nue ignores instruction = %d, want %d", after, before)
+			if tt.nue && after != before || !tt.nue && after != before+1 {
+				t.Errorf("damage after %s = %d (before %d)", tt.declared, after, before)
 			}
 			if g.Pending != nil {
 				t.Errorf("pending = %+v, want nil", g.Pending)
@@ -399,7 +400,7 @@ func TestArea_KleinjiDeckRefill(t *testing.T) {
 			}
 			doOK(t, e, g, engine.Action{
 				Type: engine.ActionRespond, From: g.Pending.Player,
-				PromptID: g.Pending.ID, Value: model.OptionValue{Str: "nothing"},
+				PromptID: g.Pending.ID, Value: g.Pending.Options[0].Value,
 			})
 			if got := g.Decks[model.DeckKleinji].Remaining(); got != 0 {
 				t.Errorf("kleinji remaining = %d, want 0", got)
